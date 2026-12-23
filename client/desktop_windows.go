@@ -334,6 +334,8 @@ type gdiDesktop struct {
 	hBitmap uintptr
 	oldObj  uintptr
 	bitsPtr uintptr
+	surfW   int
+	surfH   int
 }
 
 func (d *gdiDesktop) resolveCaptureBoundsLocked() (capX, capY, w, h int, monitors []dpMonitorInfo) {
@@ -398,10 +400,14 @@ func (d *gdiDesktop) releaseSurface() {
 		d.memDC = 0
 	}
 	d.bitsPtr = 0
+	d.surfW = 0
+	d.surfH = 0
 }
 
 func (d *gdiDesktop) ensureSurface(screenDC uintptr, w, h int) error {
-	if d.memDC != 0 && d.hBitmap != 0 && d.bitsPtr != 0 && d.width == w && d.height == h {
+	if d.memDC != 0 && d.hBitmap != 0 && d.bitsPtr != 0 && d.surfW == w && d.surfH == h {
+		d.width = w
+		d.height = h
 		return nil
 	}
 	d.releaseSurface()
@@ -436,6 +442,8 @@ func (d *gdiDesktop) ensureSurface(screenDC uintptr, w, h int) error {
 	d.hBitmap = hBitmap
 	d.oldObj = oldObj
 	d.bitsPtr = bitsPtr
+	d.surfW = w
+	d.surfH = h
 	d.width = w
 	d.height = h
 	return nil
@@ -656,6 +664,9 @@ func (d *gdiDesktop) CaptureBGRA(dst []byte) ([]byte, int, int, error) {
 		}
 	}
 
+	if d.bitsPtr == 0 || d.surfW != w || d.surfH != h {
+		return nil, 0, 0, errors.New("несоответствие размера буфера захвата GDI")
+	}
 	total := w * h * 4
 	if cap(dst) < total {
 		dst = make([]byte, total)
