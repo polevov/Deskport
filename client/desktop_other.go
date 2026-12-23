@@ -30,6 +30,10 @@ type desktopBackend interface {
 	Close()
 }
 
+type diffCaptureBackend interface {
+	CaptureBGRADiff(dst []byte) (frame []byte, w, h int, unchanged bool, err error)
+}
+
 type placeholderDesktop struct {
 	w int
 	h int
