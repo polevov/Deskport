@@ -42,6 +42,7 @@ type Peer struct {
 		CanControl      bool `json:"canControl"`
 		CanClipboard    bool `json:"canClipboard"`
 		CanFileTransfer bool `json:"canFileTransfer"`
+		CanRestart      bool `json:"canRestart"`
 		RequireApproval bool `json:"requireApproval"`
 	} `json:"capabilities"`
 }
@@ -60,6 +61,7 @@ type SessionResponse struct {
 		CanControl      bool `json:"canControl"`
 		CanClipboard    bool `json:"canClipboard"`
 		CanFileTransfer bool `json:"canFileTransfer"`
+		CanRestart      bool `json:"canRestart"`
 		RequireApproval bool `json:"requireApproval"`
 	} `json:"capabilities"`
 }

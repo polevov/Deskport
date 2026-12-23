@@ -109,6 +109,7 @@ type TicketVerifyResponse struct {
 		CanControl      bool `json:"canControl"`
 		CanClipboard    bool `json:"canClipboard"`
 		CanFileTransfer bool `json:"canFileTransfer"`
+		CanRestart      bool `json:"canRestart"`
 		RequireApproval bool `json:"requireApproval"`
 	} `json:"capabilities"`
 	Error string `json:"error,omitempty"`
@@ -1570,7 +1571,7 @@ func handleVNCConnection(
 							jpgImg, jpgBytes, jErr = encodeRectJPEG(curFrame, w, r.x, r.y, r.w, r.h, effJPEGQ, jpgImg, &jpgBuf)
 							if jErr == nil && len(jpgBytes) > 0 {
 								if hasDPJPEG {
-									binary.BigEndian.PutUint32(rectHdr[8:12], uint32(dpEncJPEG))
+									binary.BigEndian.PutUint32(rectHdr[8:12], dpEncJPEGWire)
 									if _, wErr = conn.Write(rectHdr[:]); wErr != nil {
 										break
 									}
@@ -1621,7 +1622,7 @@ func handleVNCConnection(
 									}
 								}
 								if zErr == nil && zRectBuf.Len() > 0 && zRectBuf.Len() < len(encBuf) {
-									binary.BigEndian.PutUint32(rectHdr[8:12], uint32(dpEncZlib))
+									binary.BigEndian.PutUint32(rectHdr[8:12], dpEncZlibWire)
 									if _, wErr = conn.Write(rectHdr[:]); wErr != nil {
 										break
 									}

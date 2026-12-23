@@ -17,9 +17,11 @@ import (
 
 const (
 	// dpEncJPEG — пользовательское кодирование RFB для медленных каналов (полосы JPEG).
-	dpEncJPEG int32 = -1000
+	dpEncJPEG     int32  = -1000
+	dpEncJPEGWire uint32 = 0xFFFFFC18 // uint32(int32(-1000))
 	// dpEncZlib — пользовательское сжатие без потерь (независимый блок zlib на прямоугольник).
-	dpEncZlib int32 = -1001
+	dpEncZlib     int32  = -1001
+	dpEncZlibWire uint32 = 0xFFFFFC17 // uint32(int32(-1001))
 
 	// Стандартные кодирования RFB 3.8 (нативно поддерживаются noVNC и стандартными VNC-клиентами).
 	rfbEncZlib  int32 = 6
