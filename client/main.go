@@ -661,12 +661,136 @@ func parseRFBPixelFormat(b []byte) rfbPixelFormat {
 	}
 }
 
-func encodeBandPixels(srcBGRA []byte, srcW, y0, rows, outW int, pf rfbPixelFormat, dst []byte) []byte {
+type dirtyRect struct {
+	x int
+	y int
+	w int
+	h int
+}
+
+func clampRect(x, y, w, h, maxW, maxH int) (dirtyRect, bool) {
+	if maxW <= 0 || maxH <= 0 || w <= 0 || h <= 0 {
+		return dirtyRect{}, false
+	}
+	x0, y0 := x, y
+	x1, y1 := x+w, y+h
+	if x0 < 0 {
+		x0 = 0
+	}
+	if y0 < 0 {
+		y0 = 0
+	}
+	if x1 > maxW {
+		x1 = maxW
+	}
+	if y1 > maxH {
+		y1 = maxH
+	}
+	if x1 <= x0 || y1 <= y0 {
+		return dirtyRect{}, false
+	}
+	return dirtyRect{x: x0, y: y0, w: x1 - x0, h: y1 - y0}, true
+}
+
+func rectsOverlapOrTouch(a, b dirtyRect) bool {
+	return a.x <= b.x+b.w && b.x <= a.x+a.w && a.y <= b.y+b.h && b.y <= a.y+a.h
+}
+
+func unionRect(a, b dirtyRect) dirtyRect {
+	x0 := a.x
+	if b.x < x0 {
+		x0 = b.x
+	}
+	y0 := a.y
+	if b.y < y0 {
+		y0 = b.y
+	}
+	x1 := a.x + a.w
+	if b.x+b.w > x1 {
+		x1 = b.x + b.w
+	}
+	y1 := a.y + a.h
+	if b.y+b.h > y1 {
+		y1 = b.y + b.h
+	}
+	return dirtyRect{x: x0, y: y0, w: x1 - x0, h: y1 - y0}
+}
+
+func findDirtyRectInBox(cur, prev []byte, stride, x0, y0, boxW, boxH int) (dirtyRect, bool) {
+	if boxW <= 0 || boxH <= 0 {
+		return dirtyRect{}, false
+	}
+	rowLen := boxW * 4
+	xByteOff := x0 * 4
+	found := false
+	minX, maxX := boxW, -1
+	minY, maxY := y0+boxH, -1
+
+	for row := 0; row < boxH; row++ {
+		y := y0 + row
+		off := y*stride + xByteOff
+		curRow := cur[off : off+rowLen]
+		prevRow := prev[off : off+rowLen]
+		if bytes.Equal(curRow, prevRow) {
+			continue
+		}
+		if !found {
+			minY = y
+			found = true
+		}
+		maxY = y
+
+		lx := 0
+		for i := 0; i < rowLen; i += 4 {
+			if curRow[i] != prevRow[i] || curRow[i+1] != prevRow[i+1] || curRow[i+2] != prevRow[i+2] || curRow[i+3] != prevRow[i+3] {
+				lx = i / 4
+				break
+			}
+		}
+		rx := lx
+		for i := rowLen - 4; i >= lx*4; i -= 4 {
+			if curRow[i] != prevRow[i] || curRow[i+1] != prevRow[i+1] || curRow[i+2] != prevRow[i+2] || curRow[i+3] != prevRow[i+3] {
+				rx = i / 4
+				break
+			}
+		}
+		if lx < minX {
+			minX = lx
+		}
+		if rx > maxX {
+			maxX = rx
+		}
+	}
+
+	if !found {
+		return dirtyRect{}, false
+	}
+	return dirtyRect{
+		x: x0 + minX,
+		y: minY,
+		w: maxX - minX + 1,
+		h: maxY - minY + 1,
+	}, true
+}
+
+func copyRectBGRA(dst, src []byte, stride int, r dirtyRect) {
+	if r.w <= 0 || r.h <= 0 {
+		return
+	}
+	rowBytes := r.w * 4
+	xByteOff := r.x * 4
+	for row := 0; row < r.h; row++ {
+		off := (r.y+row)*stride + xByteOff
+		copy(dst[off:off+rowBytes], src[off:off+rowBytes])
+	}
+}
+
+func encodeRectPixels(srcBGRA []byte, srcW, x0, y0, rectW, rectH int, pf rfbPixelFormat, dst []byte) []byte {
 	bytesPerPx := int(pf.bpp) / 8
 	if bytesPerPx != 1 && bytesPerPx != 2 && bytesPerPx != 4 {
 		bytesPerPx = 4
 	}
-	need := outW * rows * bytesPerPx
+	need := rectW * rectH * bytesPerPx
 	if cap(dst) < need {
 		dst = make([]byte, need)
 	} else {
@@ -677,15 +801,16 @@ func encodeBandPixels(srcBGRA []byte, srcW, y0, rows, outW int, pf rfbPixelForma
 	if bytesPerPx == 4 && pf.bigEndian == 0 && pf.trueColor != 0 &&
 		pf.rMax == 255 && pf.gMax == 255 && pf.bMax == 255 &&
 		pf.rShift == 16 && pf.gShift == 8 && pf.bShift == 0 {
-		if outW == srcW {
+		if x0 == 0 && rectW == srcW {
 			start := y0 * srcW * 4
 			copy(dst, srcBGRA[start:start+need])
 			return dst
 		}
-		for row := 0; row < rows; row++ {
-			sOff := (y0 + row) * srcW * 4
-			dOff := row * outW * 4
-			copy(dst[dOff:dOff+outW*4], srcBGRA[sOff:sOff+outW*4])
+		rowBytes := rectW * 4
+		for row := 0; row < rectH; row++ {
+			sOff := ((y0+row)*srcW + x0) * 4
+			dOff := row * rowBytes
+			copy(dst[dOff:dOff+rowBytes], srcBGRA[sOff:sOff+rowBytes])
 		}
 		return dst
 	}
@@ -694,10 +819,10 @@ func encodeBandPixels(srcBGRA []byte, srcW, y0, rows, outW int, pf rfbPixelForma
 	if bytesPerPx == 4 && pf.bigEndian == 0 && pf.trueColor != 0 &&
 		pf.rMax == 255 && pf.gMax == 255 && pf.bMax == 255 &&
 		pf.rShift == 0 && pf.gShift == 8 && pf.bShift == 16 {
-		for row := 0; row < rows; row++ {
-			sOff := (y0 + row) * srcW * 4
-			dOff := row * outW * 4
-			for x := 0; x < outW; x++ {
+		for row := 0; row < rectH; row++ {
+			sOff := ((y0+row)*srcW + x0) * 4
+			dOff := row * rectW * 4
+			for x := 0; x < rectW; x++ {
 				dst[dOff+0] = srcBGRA[sOff+2] // R
 				dst[dOff+1] = srcBGRA[sOff+1] // G
 				dst[dOff+2] = srcBGRA[sOff+0] // B
@@ -713,10 +838,10 @@ func encodeBandPixels(srcBGRA []byte, srcW, y0, rows, outW int, pf rfbPixelForma
 	rMax := uint32(pf.rMax)
 	gMax := uint32(pf.gMax)
 	bMax := uint32(pf.bMax)
-	for row := 0; row < rows; row++ {
-		sOff := (y0 + row) * srcW * 4
-		dOff := row * outW * bytesPerPx
-		for x := 0; x < outW; x++ {
+	for row := 0; row < rectH; row++ {
+		sOff := ((y0+row)*srcW + x0) * 4
+		dOff := row * rectW * bytesPerPx
+		for x := 0; x < rectW; x++ {
 			b := uint32(srcBGRA[sOff+0])
 			g := uint32(srcBGRA[sOff+1])
 			r := uint32(srcBGRA[sOff+2])
@@ -752,20 +877,20 @@ func encodeBandPixels(srcBGRA []byte, srcW, y0, rows, outW int, pf rfbPixelForma
 	return dst
 }
 
-func encodeBandJPEG(srcBGRA []byte, srcW, y0, rows, outW, quality int, img *image.RGBA, buf *bytes.Buffer) (*image.RGBA, []byte, error) {
+func encodeRectJPEG(srcBGRA []byte, srcW, x0, y0, rectW, rectH, quality int, img *image.RGBA, buf *bytes.Buffer) (*image.RGBA, []byte, error) {
 	if quality < 20 {
 		quality = 20
 	} else if quality > 95 {
 		quality = 95
 	}
-	if img == nil || img.Bounds().Dx() != outW || img.Bounds().Dy() != rows {
-		img = image.NewRGBA(image.Rect(0, 0, outW, rows))
+	if img == nil || img.Bounds().Dx() != rectW || img.Bounds().Dy() != rectH {
+		img = image.NewRGBA(image.Rect(0, 0, rectW, rectH))
 	}
 	pix := img.Pix
-	for row := 0; row < rows; row++ {
-		sOff := (y0 + row) * srcW * 4
+	for row := 0; row < rectH; row++ {
+		sOff := ((y0+row)*srcW + x0) * 4
 		dOff := row * img.Stride
-		for x := 0; x < outW; x++ {
+		for x := 0; x < rectW; x++ {
 			pix[dOff+0] = srcBGRA[sOff+2] // R
 			pix[dOff+1] = srcBGRA[sOff+1] // G
 			pix[dOff+2] = srcBGRA[sOff+0] // B
@@ -929,6 +1054,10 @@ func handleVNCConnection(
 		minIntervalMs  = 40
 		pendingFull    bool
 		pendingInc     bool
+		cursorX        int
+		cursorY        int
+		hasCursor      bool
+		lastInputAt    time.Time
 		updateCh       = make(chan struct{}, 1)
 		senderWG       sync.WaitGroup
 	)
@@ -960,6 +1089,13 @@ func handleVNCConnection(
 	// чтобы веб-консоль (noVNC) не обрывала соединение на неизвестном типе 249.
 	defer clipMgr.Close()
 
+	wakeSender := func() {
+		select {
+		case updateCh <- struct{}{}:
+		default:
+		}
+	}
+
 	notifyUpdate := func(full bool) {
 		stateMu.Lock()
 		if full {
@@ -968,10 +1104,7 @@ func handleVNCConnection(
 			pendingInc = true
 		}
 		stateMu.Unlock()
-		select {
-		case updateCh <- struct{}{}:
-		default:
-		}
+		wakeSender()
 	}
 
 	writeFrame := func(payload []byte) error {
@@ -985,23 +1118,30 @@ func handleVNCConnection(
 	go func() {
 		defer senderWG.Done()
 
-		var (
-			curFrame  []byte
-			prevFrame []byte
-			encBuf    []byte
-			jpgImg    *image.RGBA
-			jpgBuf    bytes.Buffer
-			curW      = fbW
-			curH      = fbH
-			prevW     int
-			prevH     int
-			lastSend  time.Time
+		const (
+			cursorHalfSize     = 96
+			cursorFastInterval = 16 * time.Millisecond
+			cursorActiveWindow = 500 * time.Millisecond
+			activeIdlePoll     = 20 * time.Millisecond
+			idlePoll           = 45 * time.Millisecond
 		)
 
-		type dirtyBand struct {
-			y0   int
-			rows int
-		}
+		var (
+			curFrame     []byte
+			prevFrame    []byte
+			encBuf       []byte
+			jpgImg       *image.RGBA
+			jpgBuf       bytes.Buffer
+			curW         = fbW
+			curH         = fbH
+			prevW        int
+			prevH        int
+			lastFullSend time.Time
+			lastFastSend time.Time
+			lastCursorX  int
+			lastCursorY  int
+			hasLastCur   bool
+		)
 
 		for {
 			select {
@@ -1022,18 +1162,50 @@ func handleVNCConnection(
 				wantJPEG := qualityMode == "jpeg" && supportsJPEG
 				activeJPEGQ := jpegQuality
 				activeIntervalMs := minIntervalMs
+				curX := cursorX
+				curY := cursorY
+				curHasCursor := hasCursor
+				inputAt := lastInputAt
 				pendingFull = false
 				pendingInc = false
 				stateMu.Unlock()
 
-				if activeIntervalMs > 0 && !lastSend.IsZero() {
-					if wait := time.Until(lastSend.Add(time.Duration(activeIntervalMs) * time.Millisecond)); wait > 0 {
-						timer := time.NewTimer(wait)
-						select {
-						case <-sessCtx.Done():
-							timer.Stop()
-							return
-						case <-timer.C:
+				now := time.Now()
+				fullInterval := time.Duration(activeIntervalMs) * time.Millisecond
+				inputActive := !inputAt.IsZero() && now.Sub(inputAt) < cursorActiveWindow
+				fastEligible := !wantFull && curHasCursor && inputActive && len(prevFrame) > 0
+				fullDue := wantFull || lastFullSend.IsZero() || fullInterval <= 0 || now.Sub(lastFullSend) >= fullInterval
+
+				if !fullDue {
+					if fastEligible {
+						wait := time.Until(lastFastSend.Add(cursorFastInterval))
+						waitFull := time.Until(lastFullSend.Add(fullInterval))
+						if waitFull < wait {
+							wait = waitFull
+						}
+						if wait > 0 {
+							timer := time.NewTimer(wait)
+							select {
+							case <-sessCtx.Done():
+								timer.Stop()
+								return
+							case <-timer.C:
+							}
+						}
+					} else {
+						wait := time.Until(lastFullSend.Add(fullInterval))
+						if wait > 0 {
+							timer := time.NewTimer(wait)
+							select {
+							case <-sessCtx.Done():
+								timer.Stop()
+								return
+							case <-timer.C:
+							case <-updateCh:
+								// Немедленное пробуждение при вводе пользователя или запросе полного кадра
+								timer.Stop()
+								continue
+							}
 						}
 					}
 				}
@@ -1085,40 +1257,82 @@ func handleVNCConnection(
 					wantFull = true
 				}
 
-				bandHeight := 64
-				if wantJPEG {
-					bandHeight = 128
+				stateMu.Lock()
+				if cursorX != curX || cursorY != curY || hasCursor != curHasCursor {
+					curX = cursorX
+					curY = cursorY
+					curHasCursor = hasCursor
 				}
-				bands := make([]dirtyBand, 0, (sendH+bandHeight-1)/bandHeight)
+				if lastInputAt.After(inputAt) {
+					inputAt = lastInputAt
+				}
+				stateMu.Unlock()
+
+				nowAfterCap := time.Now()
+				inputActive = !inputAt.IsZero() && nowAfterCap.Sub(inputAt) < cursorActiveWindow
+				fullDue = wantFull || lastFullSend.IsZero() || fullInterval <= 0 || nowAfterCap.Sub(lastFullSend) >= fullInterval
+				doFastOnly := !wantFull && curHasCursor && inputActive && !fullDue
+
 				stride := w * 4
-				for y0 := 0; y0 < sendH; y0 += bandHeight {
-					rows := bandHeight
-					if y0+rows > sendH {
-						rows = sendH - y0
+				var rects []dirtyRect
+
+				if doFastOnly {
+					boxes := make([]dirtyRect, 0, 2)
+					if b1, ok := clampRect(curX-cursorHalfSize, curY-cursorHalfSize, cursorHalfSize*2, cursorHalfSize*2, sendW, sendH); ok {
+						boxes = append(boxes, b1)
 					}
-					if wantFull {
-						bands = append(bands, dirtyBand{y0: y0, rows: rows})
-						continue
-					}
-					changed := false
-					for r := 0; r < rows; r++ {
-						off := (y0 + r) * stride
-						rowBytes := sendW * 4
-						if !bytes.Equal(curFrame[off:off+rowBytes], prevFrame[off:off+rowBytes]) {
-							changed = true
-							break
+					if hasLastCur && (lastCursorX != curX || lastCursorY != curY) {
+						if b2, ok := clampRect(lastCursorX-cursorHalfSize, lastCursorY-cursorHalfSize, cursorHalfSize*2, cursorHalfSize*2, sendW, sendH); ok {
+							if len(boxes) == 1 && rectsOverlapOrTouch(boxes[0], b2) {
+								boxes[0] = unionRect(boxes[0], b2)
+							} else {
+								boxes = append(boxes, b2)
+							}
 						}
 					}
-					if changed {
-						bands = append(bands, dirtyBand{y0: y0, rows: rows})
+					rects = make([]dirtyRect, 0, len(boxes))
+					for _, box := range boxes {
+						if dr, changed := findDirtyRectInBox(curFrame, prevFrame, stride, box.x, box.y, box.w, box.h); changed {
+							rects = append(rects, dr)
+						}
+					}
+					lastCursorX, lastCursorY, hasLastCur = curX, curY, true
+				} else {
+					bandHeight := 64
+					if wantJPEG {
+						bandHeight = 128
+					}
+					rects = make([]dirtyRect, 0, (sendH+bandHeight-1)/bandHeight)
+					for y0 := 0; y0 < sendH; y0 += bandHeight {
+						rows := bandHeight
+						if y0+rows > sendH {
+							rows = sendH - y0
+						}
+						if wantFull {
+							rects = append(rects, dirtyRect{x: 0, y: y0, w: sendW, h: rows})
+							continue
+						}
+						if dr, changed := findDirtyRectInBox(curFrame, prevFrame, stride, 0, y0, sendW, rows); changed {
+							rects = append(rects, dr)
+						}
+					}
+					if curHasCursor {
+						lastCursorX, lastCursorY, hasLastCur = curX, curY, true
 					}
 				}
 
-				if len(bands) == 0 {
+				if len(rects) == 0 {
+					pollWait := idlePoll
+					if doFastOnly {
+						lastFastSend = nowAfterCap
+						pollWait = cursorFastInterval
+					} else if !inputAt.IsZero() && nowAfterCap.Sub(inputAt) < time.Second {
+						pollWait = activeIdlePoll
+					}
 					select {
 					case <-sessCtx.Done():
 						return
-					case <-time.After(60 * time.Millisecond):
+					case <-time.After(pollWait):
 						// Продолжаем ждать изменения экрана для текущего incremental-запроса
 						continue
 					}
@@ -1127,22 +1341,22 @@ func handleVNCConnection(
 				var hdr [4]byte
 				hdr[0] = 0 // FramebufferUpdate
 				hdr[1] = 0 // padding
-				binary.BigEndian.PutUint16(hdr[2:4], uint16(len(bands)))
+				binary.BigEndian.PutUint16(hdr[2:4], uint16(len(rects)))
 
 				writeMu.Lock()
 				_, wErr := conn.Write(hdr[:])
 				if wErr == nil {
 					var rectHdr [12]byte
 					var lenHdr [4]byte
-					for _, b := range bands {
-						binary.BigEndian.PutUint16(rectHdr[0:2], 0)
-						binary.BigEndian.PutUint16(rectHdr[2:4], uint16(b.y0))
-						binary.BigEndian.PutUint16(rectHdr[4:6], uint16(sendW))
-						binary.BigEndian.PutUint16(rectHdr[6:8], uint16(b.rows))
+					for _, r := range rects {
+						binary.BigEndian.PutUint16(rectHdr[0:2], uint16(r.x))
+						binary.BigEndian.PutUint16(rectHdr[2:4], uint16(r.y))
+						binary.BigEndian.PutUint16(rectHdr[4:6], uint16(r.w))
+						binary.BigEndian.PutUint16(rectHdr[6:8], uint16(r.h))
 						if wantJPEG {
 							var jpgBytes []byte
 							var jErr error
-							jpgImg, jpgBytes, jErr = encodeBandJPEG(curFrame, w, b.y0, b.rows, sendW, activeJPEGQ, jpgImg, &jpgBuf)
+							jpgImg, jpgBytes, jErr = encodeRectJPEG(curFrame, w, r.x, r.y, r.w, r.h, activeJPEGQ, jpgImg, &jpgBuf)
 							if jErr == nil && len(jpgBytes) > 0 {
 								encCode := dpEncJPEG
 								binary.BigEndian.PutUint32(rectHdr[8:12], uint32(encCode))
@@ -1163,7 +1377,7 @@ func handleVNCConnection(
 						if _, wErr = conn.Write(rectHdr[:]); wErr != nil {
 							break
 						}
-						encBuf = encodeBandPixels(curFrame, w, b.y0, b.rows, sendW, activePF, encBuf)
+						encBuf = encodeRectPixels(curFrame, w, r.x, r.y, r.w, r.h, activePF, encBuf)
 						if _, wErr = conn.Write(encBuf); wErr != nil {
 							break
 						}
@@ -1175,14 +1389,25 @@ func handleVNCConnection(
 					return
 				}
 
-				if cap(prevFrame) < len(curFrame) {
-					prevFrame = make([]byte, len(curFrame))
+				if wantFull {
+					if cap(prevFrame) < len(curFrame) {
+						prevFrame = make([]byte, len(curFrame))
+					} else {
+						prevFrame = prevFrame[:len(curFrame)]
+					}
+					copy(prevFrame, curFrame)
+					prevW, prevH = w, h
 				} else {
-					prevFrame = prevFrame[:len(curFrame)]
+					for _, r := range rects {
+						copyRectBGRA(prevFrame, curFrame, stride, r)
+					}
 				}
-				copy(prevFrame, curFrame)
-				prevW, prevH = w, h
-				lastSend = time.Now()
+
+				sentAt := time.Now()
+				lastFastSend = sentAt
+				if !doFastOnly {
+					lastFullSend = sentAt
+				}
 
 				// Если за время отправки пришёл новый запрос — обрабатываем сразу, иначе ждём updateCh
 				stateMu.Lock()
@@ -1260,6 +1485,10 @@ func handleVNCConnection(
 				down := buf[0] != 0
 				keysym := binary.BigEndian.Uint32(buf[3:7])
 				desktop.KeyEvent(down, keysym)
+				stateMu.Lock()
+				lastInputAt = time.Now()
+				stateMu.Unlock()
+				wakeSender()
 			}
 		case 5: // PointerEvent (5 байт)
 			buf := make([]byte, 5)
@@ -1271,6 +1500,13 @@ func handleVNCConnection(
 				x := int(binary.BigEndian.Uint16(buf[1:3]))
 				y := int(binary.BigEndian.Uint16(buf[3:5]))
 				desktop.PointerEvent(x, y, mask)
+				stateMu.Lock()
+				cursorX = x
+				cursorY = y
+				hasCursor = true
+				lastInputAt = time.Now()
+				stateMu.Unlock()
+				wakeSender()
 			}
 		case 6: // ClientCutText
 			hdr := make([]byte, 7)
