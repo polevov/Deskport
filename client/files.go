@@ -219,6 +219,10 @@ func newDPClipFileManager(
 }
 
 func (m *dpClipFileManager) StartWatcher() {
+	m.startWatcher(true)
+}
+
+func (m *dpClipFileManager) startWatcher(sendInitial bool) {
 	if !m.canUse || m.desktop == nil {
 		return
 	}
@@ -226,7 +230,9 @@ func (m *dpClipFileManager) StartWatcher() {
 		m.watchWG.Add(1)
 		go func() {
 			defer m.watchWG.Done()
-			m.reportClipboardState(true)
+			if sendInitial {
+				m.reportClipboardState(true)
+			}
 			ticker := time.NewTicker(2 * time.Second)
 			defer ticker.Stop()
 			for {
@@ -340,14 +346,17 @@ func (m *dpClipFileManager) Handle(subType byte, body []byte) {
 
 	switch subType {
 	case dpSubClipFilePushBegin:
+		m.startWatcher(false)
 		m.handlePushBegin(body)
 	case dpSubClipFilePushChunk:
 		m.handlePushChunk(body)
 	case dpSubClipFilePushEnd:
 		m.handlePushEnd(body)
 	case dpSubClipFileCheck:
+		m.startWatcher(false)
 		m.reportClipboardState(true)
 	case dpSubClipFilePullReq:
+		m.startWatcher(false)
 		m.handlePullReq(body)
 	}
 }

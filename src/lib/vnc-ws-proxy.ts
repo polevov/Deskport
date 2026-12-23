@@ -64,6 +64,229 @@ function closeWsWithError(ws: WebSocket, code: number, reason: string) {
   }
 }
 
+/**
+ * Strips Deskport custom RFB server->client messages (type 249) on the web proxy
+ * stream so standard browser noVNC clients do not fail with
+ * "Unexpected server message (type 249)" when connecting to agents that emit
+ * unsolicited clipboard state updates. Falls back to raw passthrough if any
+ * non-Deskport message or encoding is seen.
+ */
+function createDeskportWebRfbFilter(onOutput: (chunk: Buffer) => void) {
+  type Phase =
+    | 'version'
+    | 'sec_count'
+    | 'sec_types'
+    | 'sec_result'
+    | 'server_init'
+    | 'desktop_name'
+    | 'running'
+    | 'dp_hdr'
+    | 'dp_body'
+    | 'fbu_hdr'
+    | 'rect_hdr'
+    | 'rect_raw'
+    | 'rect_jpeg_len'
+    | 'rect_jpeg_body'
+    | 'cut_hdr'
+    | 'cut_body'
+    | 'passthrough';
+
+  let phase: Phase = 'version';
+  let pending: Buffer = Buffer.alloc(0);
+  let remaining = 0;
+  let rectsLeft = 0;
+  let bytesPerPixel = 4;
+
+  const advanceRect = () => {
+    rectsLeft -= 1;
+    phase = rectsLeft > 0 ? 'rect_hdr' : 'running';
+  };
+
+  return (incoming: Buffer) => {
+    if (incoming.length === 0) return;
+    if (phase === 'passthrough') {
+      onOutput(incoming);
+      return;
+    }
+
+    let buf = pending.length > 0 ? Buffer.concat([pending, incoming]) : incoming;
+    pending = Buffer.alloc(0);
+    let off = 0;
+    const outChunks: Buffer[] = [];
+
+    const emitSlice = (start: number, end: number) => {
+      if (end > start) {
+        outChunks.push(buf.subarray(start, end));
+      }
+    };
+
+    const flushOut = () => {
+      if (outChunks.length === 1) {
+        onOutput(outChunks[0]);
+      } else if (outChunks.length > 1) {
+        onOutput(Buffer.concat(outChunks));
+      }
+      outChunks.length = 0;
+    };
+
+    while (off < buf.length) {
+      const avail = buf.length - off;
+
+      if (phase === 'passthrough') {
+        emitSlice(off, buf.length);
+        off = buf.length;
+        break;
+      }
+
+      if (phase === 'version') {
+        if (avail < 12) break;
+        emitSlice(off, off + 12);
+        off += 12;
+        phase = 'sec_count';
+      } else if (phase === 'sec_count') {
+        const count = buf[off];
+        emitSlice(off, off + 1);
+        off += 1;
+        if (count === 0) {
+          phase = 'passthrough';
+        } else {
+          remaining = count;
+          phase = 'sec_types';
+        }
+      } else if (phase === 'sec_types') {
+        if (avail < remaining) break;
+        emitSlice(off, off + remaining);
+        off += remaining;
+        remaining = 0;
+        phase = 'sec_result';
+      } else if (phase === 'sec_result') {
+        if (avail < 4) break;
+        const result = buf.readUInt32BE(off);
+        emitSlice(off, off + 4);
+        off += 4;
+        phase = result === 0 ? 'server_init' : 'passthrough';
+      } else if (phase === 'server_init') {
+        if (avail < 24) break;
+        const bpp = buf[off + 4];
+        bytesPerPixel = bpp === 8 || bpp === 16 || bpp === 32 ? bpp / 8 : 4;
+        const nameLen = buf.readUInt32BE(off + 20);
+        emitSlice(off, off + 24);
+        off += 24;
+        remaining = nameLen;
+        phase = nameLen > 0 ? 'desktop_name' : 'running';
+      } else if (phase === 'desktop_name') {
+        const take = Math.min(avail, remaining);
+        emitSlice(off, off + take);
+        off += take;
+        remaining -= take;
+        if (remaining === 0) phase = 'running';
+      } else if (phase === 'running') {
+        const msgType = buf[off];
+        if (msgType === 249) {
+          off += 1;
+          phase = 'dp_hdr';
+        } else if (msgType === 0) {
+          emitSlice(off, off + 1);
+          off += 1;
+          phase = 'fbu_hdr';
+        } else if (msgType === 2) {
+          emitSlice(off, off + 1);
+          off += 1;
+        } else if (msgType === 3) {
+          emitSlice(off, off + 1);
+          off += 1;
+          phase = 'cut_hdr';
+        } else {
+          phase = 'passthrough';
+        }
+      } else if (phase === 'dp_hdr') {
+        if (avail < 5) break;
+        const len = buf.readUInt32BE(off + 1);
+        if (len > 1024 * 1024) {
+          phase = 'passthrough';
+          continue;
+        }
+        off += 5;
+        remaining = len;
+        phase = len > 0 ? 'dp_body' : 'running';
+      } else if (phase === 'dp_body') {
+        const take = Math.min(avail, remaining);
+        off += take;
+        remaining -= take;
+        if (remaining === 0) phase = 'running';
+      } else if (phase === 'fbu_hdr') {
+        if (avail < 3) break;
+        rectsLeft = buf.readUInt16BE(off + 1);
+        emitSlice(off, off + 3);
+        off += 3;
+        phase = rectsLeft > 0 ? 'rect_hdr' : 'running';
+      } else if (phase === 'rect_hdr') {
+        if (avail < 12) break;
+        const w = buf.readUInt16BE(off + 4);
+        const h = buf.readUInt16BE(off + 6);
+        const enc = buf.readInt32BE(off + 8);
+        emitSlice(off, off + 12);
+        off += 12;
+        if (enc === -223) {
+          advanceRect();
+        } else if (enc === 0) {
+          remaining = w * h * bytesPerPixel;
+          if (remaining > 0) {
+            phase = 'rect_raw';
+          } else {
+            advanceRect();
+          }
+        } else if (enc === -1000) {
+          phase = 'rect_jpeg_len';
+        } else {
+          phase = 'passthrough';
+        }
+      } else if (phase === 'rect_raw') {
+        const take = Math.min(avail, remaining);
+        emitSlice(off, off + take);
+        off += take;
+        remaining -= take;
+        if (remaining === 0) advanceRect();
+      } else if (phase === 'rect_jpeg_len') {
+        if (avail < 4) break;
+        const len = buf.readUInt32BE(off);
+        emitSlice(off, off + 4);
+        off += 4;
+        remaining = len;
+        if (len > 0) {
+          phase = 'rect_jpeg_body';
+        } else {
+          advanceRect();
+        }
+      } else if (phase === 'rect_jpeg_body') {
+        const take = Math.min(avail, remaining);
+        emitSlice(off, off + take);
+        off += take;
+        remaining -= take;
+        if (remaining === 0) advanceRect();
+      } else if (phase === 'cut_hdr') {
+        if (avail < 7) break;
+        const len = buf.readInt32BE(off + 3);
+        emitSlice(off, off + 7);
+        off += 7;
+        remaining = Math.abs(len);
+        phase = remaining > 0 ? 'cut_body' : 'running';
+      } else if (phase === 'cut_body') {
+        const take = Math.min(avail, remaining);
+        emitSlice(off, off + take);
+        off += take;
+        remaining -= take;
+        if (remaining === 0) phase = 'running';
+      }
+    }
+
+    if (off < buf.length) {
+      pending = Buffer.from(buf.subarray(off));
+    }
+    flushOut();
+  };
+}
+
 export function attachVncWsProxy(server: http.Server) {
   const wss = new WebSocketServer({
     noServer: true,
@@ -281,11 +504,22 @@ export function attachVncWsProxy(server: http.Server) {
         }
       });
 
+      const forwardToWs =
+        preludeMode === 'ticket'
+          ? createDeskportWebRfbFilter((out) => {
+              if (ws.readyState === WebSocket.OPEN) {
+                ws.send(out);
+              }
+            })
+          : (chunk: Buffer) => {
+              if (ws.readyState === WebSocket.OPEN) {
+                ws.send(chunk);
+              }
+            };
+
       remoteSocket.on('data', (chunk: Buffer) => {
         bytesTransferred += chunk.length;
-        if (ws.readyState === WebSocket.OPEN) {
-          ws.send(chunk);
-        }
+        forwardToWs(chunk);
       });
 
       remoteSocket.on('error', (err: Error) => {

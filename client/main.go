@@ -956,7 +956,8 @@ func handleVNCConnection(
 
 	canClipFiles := verified.Capabilities.CanClipboard && verified.Capabilities.CanFileTransfer
 	clipMgr := newDPClipFileManager(sessCtx, canClipFiles, desktop, writeDPMessage)
-	clipMgr.StartWatcher()
+	// Не запускаем фоновую рассылку RFB 249 до первого запроса от клиента,
+	// чтобы веб-консоль (noVNC) не обрывала соединение на неизвестном типе 249.
 	defer clipMgr.Close()
 
 	notifyUpdate := func(full bool) {
