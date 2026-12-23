@@ -1,0 +1,21 @@
+[Unit]
+Description=Deskport Signaling / ID Service (hbbs, x64)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=deskport
+Group=deskport
+WorkingDirectory=/var/lib/deskport/relay
+EnvironmentFile=-/etc/deskport/server.env
+ExecStart=/usr/bin/deskport-hbbs
+Restart=always
+RestartSec=3
+LimitNOFILE=65536
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/deskport /etc/deskport
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,6 @@
+{
+  "name": "RustDesk Console",
+  "description": "Консоль управления пользователями, группами доступа и группами компьютеров для RustDesk.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

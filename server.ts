@@ -1,0 +1,1134 @@
+import 'dotenv/config';
+import express, { Request, Response } from 'express';
+import http from 'http';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import {
+  AuthRequest,
+  clearSessionCookie,
+  extractCookieToken,
+  requireAuth,
+  setSessionCookie,
+  verifyCookieCsrf,
+} from './src/middleware/auth.ts';
+import {
+  authenticateWithPassword,
+  bootstrapInitialAdmin,
+  changeOwnPassword,
+  getAuthStatus,
+  revokeSession,
+} from './src/db/auth-repository.ts';
+import {
+  bulkMoveDevicesToGroup,
+  bulkMoveUsersToAccessGroup,
+  createAccessGroup,
+  createDevice,
+  createDeviceGroup,
+  createManagedUser,
+  deleteAccessGroup,
+  deleteAccessPolicy,
+  deleteDevice,
+  deleteDeviceGroup,
+  deleteManagedUser,
+  ensureAuditAppendOnlyTrigger,
+  ensureVncSchemaMigrated,
+  evaluateUserDeviceAccessFromDb,
+  getWorkspaceData,
+  runServerPocDiagnostics,
+  updateAccessGroup,
+  updateDevice,
+  updateDeviceGroup,
+  updateManagedUser,
+  updatePocGate,
+  updateWorkspaceSettings,
+  upsertAccessPolicy,
+  upsertDeviceFromAgent,
+} from './src/db/repository.ts';
+import { timingSafeStringEqual } from './src/lib/crypto.ts';
+import { createVncBrokerRouter } from './src/routes/vnc-broker.ts';
+import { createFileTransferRouter } from './src/routes/file-transfer.ts';
+import { attachVncWsProxy } from './src/lib/vnc-ws-proxy.ts';
+import { attachSshWsProxy } from './src/lib/ssh-ws-proxy.ts';
+
+const appRootDir =
+  typeof import.meta !== 'undefined' && typeof import.meta.url === 'string'
+    ? path.dirname(fileURLToPath(import.meta.url))
+    : process.cwd();
+
+const app = express();
+app.set('trust proxy', 1);
+const PORT = Number(process.env.PORT) || 3000;
+
+app.use(express.json({ limit: '1mb' }));
+app.use(express.urlencoded({ extended: false, limit: '1mb' }));
+
+// Simple sliding-window rate limiter for auth endpoints (10 failed attempts / 15 min per client)
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const LOGIN_MAX_ATTEMPTS = 10;
+const failedLoginMap = new Map<string, number[]>();
+
+function getClientKey(req: Request): string {
+  const forwarded = req.headers['x-forwarded-for'];
+  const ip =
+    typeof forwarded === 'string'
+      ? forwarded.split(',')[0].trim()
+      : req.socket.remoteAddress || 'local';
+  return ip;
+}
+
+function isRateLimited(key: string): boolean {
+  const now = Date.now();
+  const attempts = (failedLoginMap.get(key) ?? []).filter(
+    (ts) => now - ts < LOGIN_WINDOW_MS
+  );
+  failedLoginMap.set(key, attempts);
+  return attempts.length >= LOGIN_MAX_ATTEMPTS;
+}
+
+function recordFailedAttempt(key: string) {
+  const now = Date.now();
+  const attempts = (failedLoginMap.get(key) ?? []).filter(
+    (ts) => now - ts < LOGIN_WINDOW_MS
+  );
+  attempts.push(now);
+  failedLoginMap.set(key, attempts);
+}
+
+function clearFailedAttempts(key: string) {
+  failedLoginMap.delete(key);
+}
+
+function parsePositiveInt(value: unknown): number | null {
+  const num = Number(value);
+  if (!Number.isInteger(num) || num <= 0) return null;
+  return num;
+}
+
+function parseNullableInt(value: unknown): number | null {
+  if (value === null || value === undefined || value === '') return null;
+  return parsePositiveInt(value);
+}
+
+function cleanStr(value: unknown, maxLen = 200): string {
+  if (typeof value !== 'string') return '';
+  return value.trim().slice(0, maxLen);
+}
+
+function isValidUsername(username: string): boolean {
+  return /^[a-zA-Z0-9._-]{3,48}$/.test(username);
+}
+
+function sendRouteError(res: Response, error: unknown, fallback: string) {
+  const message =
+    error instanceof Error && error.message ? error.message : fallback;
+  const status =
+    message.startsWith('Указан') ||
+    message.startsWith('Текущий пароль') ||
+    message.startsWith('Пароль') ||
+    message.startsWith('Первичная') ||
+    message.startsWith('Администратор задан')
+      ? 400
+      : 500;
+  res.status(status).json({ error: message });
+}
+
+// --- Closed-Contour Authentication Routes ---
+
+app.get('/api/auth/status', async (_req, res) => {
+  try {
+    const status = await getAuthStatus();
+    res.json(status);
+  } catch (error) {
+    sendRouteError(res, error, 'Не удалось проверить состояние авторизации');
+  }
+});
+
+app.post('/api/auth/setup', async (req, res) => {
+  try {
+    const username = cleanStr(req.body?.username, 48);
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    const displayName = cleanStr(req.body?.displayName, 120);
+    const email = cleanStr(req.body?.email, 160);
+
+    if (!isValidUsername(username)) {
+      res.status(400).json({
+        error:
+          'Логин должен содержать от 3 до 48 символов (латиница, цифры, ., _, -).',
+      });
+      return;
+    }
+    if (password.length < 8 || password.length > 128) {
+      res
+        .status(400)
+        .json({ error: 'Пароль должен содержать от 8 до 128 символов.' });
+      return;
+    }
+
+    const { token, session } = await bootstrapInitialAdmin({
+      username,
+      password,
+      displayName,
+      email,
+    });
+
+    setSessionCookie(req, res, token);
+    res.status(201).json({
+      token,
+      user: {
+        username: session.username,
+        displayName: session.displayName,
+        email: session.email,
+        role: session.role,
+        accountType: session.accountType,
+      },
+    });
+  } catch (error) {
+    const message =
+      error instanceof Error ? error.message : 'Ошибка первичной настройки';
+    const status =
+      message.includes('уже выполнена') || message.includes('переменные окружения')
+        ? 403
+        : 400;
+    res.status(status).json({ error: message });
+  }
+});
+
+app.post('/api/auth/login', async (req, res) => {
+  const clientKey = getClientKey(req);
+  if (isRateLimited(clientKey)) {
+    res.status(429).json({
+      error: 'Слишком много неудачных попыток входа. Повторите через 15 минут.',
+    });
+    return;
+  }
+
+  try {
+    const username = cleanStr(req.body?.username, 64);
+    const password =
+      typeof req.body?.password === 'string' ? req.body.password : '';
+
+    if (!username || !password) {
+      res.status(400).json({ error: 'Введите логин и пароль.' });
+      return;
+    }
+
+    const result = await authenticateWithPassword(username, password);
+    if (!result) {
+      recordFailedAttempt(clientKey);
+      res.status(401).json({ error: 'Неверный логин или пароль.' });
+      return;
+    }
+
+    clearFailedAttempts(clientKey);
+    setSessionCookie(req, res, result.token);
+    res.json({
+      token: result.token,
+      user: {
+        username: result.session.username,
+        displayName: result.session.displayName,
+        email: result.session.email,
+        role: result.session.role,
+        accountType: result.session.accountType,
+      },
+    });
+  } catch (error) {
+    sendRouteError(res, error, 'Не удалось выполнить вход');
+  }
+});
+
+app.get('/api/auth/me', requireAuth, (req: AuthRequest, res) => {
+  const s = req.session!;
+  res.json({
+    username: s.username,
+    displayName: s.displayName,
+    email: s.email,
+    role: s.role,
+    accountType: s.accountType,
+  });
+});
+
+app.post('/api/auth/logout', async (req: AuthRequest, res) => {
+  try {
+    const authHeader = req.headers.authorization;
+    const bearerToken =
+      authHeader && authHeader.startsWith('Bearer ')
+        ? authHeader.slice('Bearer '.length).trim()
+        : '';
+    const cookieToken = extractCookieToken(req);
+
+    if (!bearerToken && cookieToken && !verifyCookieCsrf(req)) {
+      res.status(403).json({ error: 'Отклонён небезопасный межсайтовый запрос.' });
+      return;
+    }
+
+    const tokenToRevoke = bearerToken || cookieToken;
+    if (tokenToRevoke) {
+      await revokeSession(tokenToRevoke);
+    }
+    clearSessionCookie(req, res);
+    res.json({ ok: true });
+  } catch (error) {
+    sendRouteError(res, error, 'Ошибка завершения сессии');
+  }
+});
+
+app.post('/api/auth/change-password', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const currentPassword =
+      typeof req.body?.currentPassword === 'string'
+        ? req.body.currentPassword
+        : '';
+    const newPassword =
+      typeof req.body?.newPassword === 'string' ? req.body.newPassword : '';
+
+    if (!currentPassword || newPassword.length < 8 || newPassword.length > 128) {
+      res.status(400).json({
+        error: 'Укажите текущий пароль и новый пароль (от 8 до 128 символов).',
+      });
+      return;
+    }
+
+    await changeOwnPassword(req.session!, currentPassword, newPassword);
+    res.json({ ok: true });
+  } catch (error) {
+    sendRouteError(res, error, 'Не удалось изменить пароль');
+  }
+});
+
+// --- Workspace Read ---
+app.get('/api/workspace', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const s = req.session!;
+    const data = await getWorkspaceData(s.ownerUid);
+
+    res.json({
+      account: {
+        username: s.username,
+        displayName: s.displayName,
+        email: s.email,
+        role: s.role,
+        accountType: s.accountType,
+      },
+      agentEnrollmentConfigured: Boolean((process.env.AGENT_ENROLLMENT_TOKEN || '').trim()),
+      ...data,
+    });
+  } catch (error) {
+    sendRouteError(res, error, 'Не удалось загрузить рабочее пространство');
+  }
+});
+
+// --- Workspace Settings ---
+app.patch('/api/settings', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const rawGroupId = req.body?.defaultDeviceGroupId;
+    const defaultDeviceGroupId =
+      rawGroupId === null || rawGroupId === undefined || rawGroupId === ''
+        ? null
+        : parsePositiveInt(rawGroupId);
+
+    if (
+      rawGroupId !== null &&
+      rawGroupId !== undefined &&
+      rawGroupId !== '' &&
+      defaultDeviceGroupId === null
+    ) {
+      res.status(400).json({ error: 'Некорректный идентификатор группы по умолчанию.' });
+      return;
+    }
+
+    const ignoreAgentGroupCode = Boolean(req.body?.ignoreAgentGroupCode);
+    const updated = await updateWorkspaceSettings(
+      req.session!.ownerUid,
+      req.session!.username,
+      {
+        defaultDeviceGroupId,
+        ignoreAgentGroupCode,
+      }
+    );
+
+    res.json(updated);
+  } catch (error) {
+    sendRouteError(res, error, 'Не удалось сохранить настройки');
+  }
+});
+
+// --- Managed Users ---
+app.post('/api/users', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const username = cleanStr(req.body?.username, 64);
+    const fullName = cleanStr(req.body?.fullName, 120);
+    const email = cleanStr(req.body?.email, 160);
+    const password =
+      typeof req.body?.password === 'string' ? req.body.password : '';
+
+    if (!username || !fullName || !email) {
+      res.status(400).json({ error: 'Заполните логин, ФИО и email пользователя' });
+      return;
+    }
+    if (password && (password.length < 8 || password.length > 128)) {
+      res
+        .status(400)
+        .json({ error: 'Пароль пользователя должен быть от 8 до 128 символов.' });
+      return;
+    }
+
+    const role = ['admin', 'manager', 'user'].includes(req.body?.role)
+      ? req.body.role
+      : 'user';
+    const status = ['active', 'disabled', 'invited'].includes(req.body?.status)
+      ? req.body.status
+      : 'active';
+
+    const created = await createManagedUser(
+      req.session!.ownerUid,
+      req.session!.username,
+      {
+        username,
+        fullName,
+        email,
+        role,
+        status,
+        accessGroupId: parseNullableInt(req.body?.accessGroupId),
+        mfaEnabled: Boolean(req.body?.mfaEnabled),
+        note: cleanStr(req.body?.note, 300),
+        password: password || undefined,
+      }
+    );
+
+    res.status(201).json(created);
+  } catch (error) {
+    sendRouteError(res, error, 'Не удалось создать пользователя');
+  }
+});
+
+app.patch('/api/users/:id', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const id = parsePositiveInt(req.params.id);
+    if (!id) {
+      res.status(400).json({ error: 'Некорректный идентификатор пользователя' });
+      return;
+    }
+
+    const payload: Record<string, unknown> = {};
+    if (req.body?.username !== undefined) payload.username = cleanStr(req.body.username, 64);
+    if (req.body?.fullName !== undefined) payload.fullName = cleanStr(req.body.fullName, 120);
+    if (req.body?.email !== undefined) payload.email = cleanStr(req.body.email, 160);
+    if (['admin', 'manager', 'user'].includes(req.body?.role)) payload.role = req.body.role;
+    if (['active', 'disabled', 'invited'].includes(req.body?.status)) payload.status = req.body.status;
+    if (req.body?.accessGroupId !== undefined) payload.accessGroupId = parseNullableInt(req.body.accessGroupId);
+    if (req.body?.mfaEnabled !== undefined) payload.mfaEnabled = Boolean(req.body.mfaEnabled);
+    if (req.body?.note !== undefined) payload.note = cleanStr(req.body.note, 300);
+
+    if (req.body?.clearPassword === true) {
+      payload.clearPassword = true;
+    } else if (typeof req.body?.password === 'string' && req.body.password.length > 0) {
+      if (req.body.password.length < 8 || req.body.password.length > 128) {
+        res
+          .status(400)
+          .json({ error: 'Пароль пользователя должен быть от 8 до 128 символов.' });
+        return;
+      }
+      payload.password = req.body.password;
+    }
+
+    const updated = await updateManagedUser(
+      req.session!.ownerUid,
+      req.session!.username,
+      id,
+      payload
+    );
+    if (!updated) {
+      res.status(404).json({ error: 'Пользователь не найден' });
+      return;
+    }
+    res.json(updated);
+  } catch (error) {
+    sendRouteError(res, error, 'Не удалось обновить пользователя');
+  }
+});
+
+app.delete('/api/users/:id', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const id = parsePositiveInt(req.params.id);
+    if (!id) {
+      res.status(400).json({ error: 'Некорректный идентификатор пользователя' });
+      return;
+    }
+    const deleted = await deleteManagedUser(
+      req.session!.ownerUid,
+      req.session!.username,
+      id
+    );
+    if (!deleted) {
+      res.status(404).json({ error: 'Пользователь не найден' });
+      return;
+    }
+    res.json({ deletedId: deleted.id });
+  } catch (error) {
+    sendRouteError(res, error, 'Не удалось удалить пользователя');
+  }
+});
+
+app.post('/api/users/bulk-move', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const rawIds = Array.isArray(req.body?.userIds) ? req.body.userIds : [];
+    const userIds = rawIds
+      .map((v: unknown) => parsePositiveInt(v))
+      .filter((v: number | null): v is number => v !== null);
+    if (userIds.length === 0) {
+      res.status(400).json({ error: 'Выберите хотя бы одного пользователя' });
+      return;
+    }
+    const updated = await bulkMoveUsersToAccessGroup(
+      req.session!.ownerUid,
+      req.session!.username,
+      userIds,
+      parseNullableInt(req.body?.accessGroupId)
+    );
+    res.json({ count: updated.length });
+  } catch (error) {
+    sendRouteError(res, error, 'Не удалось перенести пользователей');
+  }
+});
+
+// --- Access Groups ---
+app.post('/api/access-groups', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const name = cleanStr(req.body?.name, 120);
+    const code = cleanStr(req.body?.code, 40).toUpperCase();
+    if (!name || !code) {
+      res.status(400).json({ error: 'Укажите название и код группы доступа' });
+      return;
+    }
+    const accessType = ['full', 'restricted', 'readonly'].includes(req.body?.accessType)
+      ? req.body.accessType
+      : 'restricted';
+
+    const perms = req.body?.defaultPermissions ?? {};
+    const created = await createAccessGroup(
+      req.session!.ownerUid,
+      req.session!.username,
+      {
+        name,
+        code,
+        description: cleanStr(req.body?.description, 400),
+        accessType,
+        allowCrossGroup: Boolean(req.body?.allowCrossGroup),
+        defaultPermissions: {
+          remoteControl: Boolean(perms.remoteControl ?? true),
+          fileTransfer: Boolean(perms.fileTransfer ?? true),
+          clipboard: Boolean(perms.clipboard ?? true),
+          audio: Boolean(perms.audio ?? false),
+          restartDevice: Boolean(perms.restartDevice ?? false),
+          recordSession: Boolean(perms.recordSession ?? true),
+          tunnelTcp: Boolean(perms.tunnelTcp ?? false),
+        },
+      }
+    );
+    res.status(201).json(created);
+  } catch (error) {
+    sendRouteError(res, error, 'Не удалось создать группу доступа');
+  }
+});
+
+app.patch('/api/access-groups/:id', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const id = parsePositiveInt(req.params.id);
+    if (!id) {
+      res.status(400).json({ error: 'Некорректный идентификатор группы доступа' });
+      return;
+    }
+
+    const payload: Record<string, unknown> = {};
+    if (req.body?.name !== undefined) payload.name = cleanStr(req.body.name, 120);
+    if (req.body?.code !== undefined) payload.code = cleanStr(req.body.code, 40).toUpperCase();
+    if (req.body?.description !== undefined) payload.description = cleanStr(req.body.description, 400);
+    if (['full', 'restricted', 'readonly'].includes(req.body?.accessType)) {
+      payload.accessType = req.body.accessType;
+    }
+    if (req.body?.allowCrossGroup !== undefined) {
+      payload.allowCrossGroup = Boolean(req.body.allowCrossGroup);
+    }
+    if (req.body?.defaultPermissions && typeof req.body.defaultPermissions === 'object') {
+      const p = req.body.defaultPermissions;
+      payload.defaultPermissions = {
+        remoteControl: Boolean(p.remoteControl),
+        fileTransfer: Boolean(p.fileTransfer),
+        clipboard: Boolean(p.clipboard),
+        audio: Boolean(p.audio),
+        restartDevice: Boolean(p.restartDevice),
+        recordSession: Boolean(p.recordSession),
+        tunnelTcp: Boolean(p.tunnelTcp),
+      };
+    }
+
+    const updated = await updateAccessGroup(
+      req.session!.ownerUid,
+      req.session!.username,
+      id,
+      payload
+    );
+    if (!updated) {
+      res.status(404).json({ error: 'Группа доступа не найдена' });
+      return;
+    }
+    res.json(updated);
+  } catch (error) {
+    sendRouteError(res, error, 'Не удалось обновить группу доступа');
+  }
+});
+
+app.delete('/api/access-groups/:id', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const id = parsePositiveInt(req.params.id);
+    if (!id) {
+      res.status(400).json({ error: 'Некорректный идентификатор группы доступа' });
+      return;
+    }
+    const deleted = await deleteAccessGroup(
+      req.session!.ownerUid,
+      req.session!.username,
+      id
+    );
+    if (!deleted) {
+      res.status(404).json({ error: 'Группа доступа не найдена' });
+      return;
+    }
+    res.json({ deletedId: deleted.id });
+  } catch (error) {
+    sendRouteError(res, error, 'Не удалось удалить группу доступа');
+  }
+});
+
+// --- Device Groups (Computer Groups) ---
+app.post('/api/device-groups', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const name = cleanStr(req.body?.name, 120);
+    const code = cleanStr(req.body?.code, 40).toUpperCase();
+    if (!name || !code) {
+      res.status(400).json({ error: 'Укажите название и код группы компьютеров' });
+      return;
+    }
+    const unattendedPassword =
+      typeof req.body?.unattendedPassword === 'string'
+        ? req.body.unattendedPassword.trim().slice(0, 128)
+        : undefined;
+    const parsedPort = Number(req.body?.vncPort);
+    const vncPort =
+      Number.isInteger(parsedPort) && parsedPort > 0 && parsedPort <= 65535
+        ? parsedPort
+        : 5950;
+    const created = await createDeviceGroup(
+      req.session!.ownerUid,
+      req.session!.username,
+      {
+        name,
+        code,
+        description: cleanStr(req.body?.description, 400),
+        networkZone: cleanStr(req.body?.networkZone, 60) || 'corp-lan',
+        relayServer: cleanStr(req.body?.relayServer, 120) || `direct-lan:${vncPort}`,
+        vncPort,
+        silentMode: req.body?.silentMode !== false,
+        require2fa: Boolean(req.body?.require2fa),
+        ...(unattendedPassword ? { unattendedPassword } : {}),
+      }
+    );
+    res.status(201).json(created);
+  } catch (error) {
+    sendRouteError(res, error, 'Не удалось создать группу компьютеров');
+  }
+});
+
+app.patch('/api/device-groups/:id', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const id = parsePositiveInt(req.params.id);
+    if (!id) {
+      res.status(400).json({ error: 'Некорректный идентификатор группы компьютеров' });
+      return;
+    }
+
+    const payload: Record<string, unknown> = {};
+    if (req.body?.name !== undefined) payload.name = cleanStr(req.body.name, 120);
+    if (req.body?.code !== undefined) payload.code = cleanStr(req.body.code, 40).toUpperCase();
+    if (req.body?.description !== undefined) payload.description = cleanStr(req.body.description, 400);
+    if (req.body?.networkZone !== undefined) payload.networkZone = cleanStr(req.body.networkZone, 60);
+    if (req.body?.relayServer !== undefined) payload.relayServer = cleanStr(req.body.relayServer, 120);
+    if (req.body?.vncPort !== undefined) {
+      const parsedPort = Number(req.body.vncPort);
+      if (!Number.isInteger(parsedPort) || parsedPort < 1 || parsedPort > 65535) {
+        res.status(400).json({ error: 'Порт VNC-агента должен быть числом от 1 до 65535.' });
+        return;
+      }
+      payload.vncPort = parsedPort;
+      payload.relayServer = `direct-lan:${parsedPort}`;
+    }
+    if (req.body?.silentMode !== undefined) payload.silentMode = Boolean(req.body.silentMode);
+    if (req.body?.require2fa !== undefined) payload.require2fa = Boolean(req.body.require2fa);
+    if (typeof req.body?.unattendedPassword === 'string' && req.body.unattendedPassword.trim()) {
+      payload.unattendedPassword = req.body.unattendedPassword.trim().slice(0, 128);
+    }
+    if (req.body?.clearUnattendedPassword === true) {
+      payload.clearUnattendedPassword = true;
+    }
+
+    const updated = await updateDeviceGroup(
+      req.session!.ownerUid,
+      req.session!.username,
+      id,
+      payload
+    );
+    if (!updated) {
+      res.status(404).json({ error: 'Группа компьютеров не найдена' });
+      return;
+    }
+    res.json(updated);
+  } catch (error) {
+    sendRouteError(res, error, 'Не удалось обновить группу компьютеров');
+  }
+});
+
+app.delete('/api/device-groups/:id', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const id = parsePositiveInt(req.params.id);
+    if (!id) {
+      res.status(400).json({ error: 'Некорректный идентификатор группы компьютеров' });
+      return;
+    }
+    const deleted = await deleteDeviceGroup(
+      req.session!.ownerUid,
+      req.session!.username,
+      id
+    );
+    if (!deleted) {
+      res.status(404).json({ error: 'Группа компьютеров не найдена' });
+      return;
+    }
+    res.json({ deletedId: deleted.id });
+  } catch (error) {
+    sendRouteError(res, error, 'Не удалось удалить группу компьютеров');
+  }
+});
+
+// --- Devices (Computers) ---
+app.post('/api/devices', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const deviceId = cleanStr(req.body?.deviceId, 32);
+    const hostname = cleanStr(req.body?.hostname, 120);
+    if (!deviceId || !hostname) {
+      res.status(400).json({ error: 'Укажите ID устройства и имя компьютера' });
+      return;
+    }
+    const status = ['online', 'offline', 'busy'].includes(req.body?.status)
+      ? req.body.status
+      : 'online';
+
+    const unattendedPassword =
+      typeof req.body?.unattendedPassword === 'string'
+        ? req.body.unattendedPassword.trim().slice(0, 128)
+        : undefined;
+    const rawOverride = req.body?.vncPortOverride;
+    const vncPortOverride =
+      rawOverride === null || rawOverride === undefined || rawOverride === ''
+        ? null
+        : parsePositiveInt(rawOverride);
+    if (vncPortOverride !== null && vncPortOverride > 65535) {
+      res.status(400).json({ error: 'Порт VNC должен быть в диапазоне 1–65535.' });
+      return;
+    }
+    const created = await createDevice(
+      req.session!.ownerUid,
+      req.session!.username,
+      {
+        deviceId,
+        hostname,
+        os: cleanStr(req.body?.os, 80) || 'Windows 11 Pro',
+        ipAddress: cleanStr(req.body?.ipAddress, 64) || '192.168.10.10',
+        status,
+        deviceGroupId: parseNullableInt(req.body?.deviceGroupId),
+        assignedUserId: parseNullableInt(req.body?.assignedUserId),
+        userFullName: cleanStr(req.body?.userFullName, 160),
+        inventoryNumber: cleanStr(req.body?.inventoryNumber, 64),
+        clientVersion: cleanStr(req.body?.clientVersion, 24) || '2.0.0',
+        tags: cleanStr(req.body?.tags, 200),
+        vncPortOverride,
+        agentCertFingerprint: cleanStr(req.body?.agentCertFingerprint, 128),
+        ...(unattendedPassword ? { unattendedPassword } : {}),
+      }
+    );
+    res.status(201).json(created);
+  } catch (error) {
+    sendRouteError(res, error, 'Не удалось добавить компьютер');
+  }
+});
+
+app.patch('/api/devices/:id', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const id = parsePositiveInt(req.params.id);
+    if (!id) {
+      res.status(400).json({ error: 'Некорректный идентификатор компьютера' });
+      return;
+    }
+
+    const payload: Record<string, unknown> = {};
+    if (req.body?.deviceId !== undefined) payload.deviceId = cleanStr(req.body.deviceId, 32);
+    if (req.body?.hostname !== undefined) payload.hostname = cleanStr(req.body.hostname, 120);
+    if (req.body?.os !== undefined) payload.os = cleanStr(req.body.os, 80);
+    if (req.body?.ipAddress !== undefined) payload.ipAddress = cleanStr(req.body.ipAddress, 64);
+    if (['online', 'offline', 'busy'].includes(req.body?.status)) payload.status = req.body.status;
+    if (req.body?.deviceGroupId !== undefined) payload.deviceGroupId = parseNullableInt(req.body.deviceGroupId);
+    if (req.body?.assignedUserId !== undefined) payload.assignedUserId = parseNullableInt(req.body.assignedUserId);
+    if (req.body?.userFullName !== undefined) payload.userFullName = cleanStr(req.body.userFullName, 160);
+    if (req.body?.inventoryNumber !== undefined) payload.inventoryNumber = cleanStr(req.body.inventoryNumber, 64);
+    if (req.body?.clientVersion !== undefined) payload.clientVersion = cleanStr(req.body.clientVersion, 24);
+    if (req.body?.tags !== undefined) payload.tags = cleanStr(req.body.tags, 200);
+    if (req.body?.vncPortOverride !== undefined) {
+      const ov =
+        req.body.vncPortOverride === null || req.body.vncPortOverride === ''
+          ? null
+          : parsePositiveInt(req.body.vncPortOverride);
+      if (ov !== null && ov > 65535) {
+        res.status(400).json({ error: 'Порт VNC должен быть в диапазоне 1–65535.' });
+        return;
+      }
+      payload.vncPortOverride = ov;
+    }
+    if (req.body?.agentCertFingerprint !== undefined) {
+      payload.agentCertFingerprint = cleanStr(req.body.agentCertFingerprint, 128);
+    }
+    if (typeof req.body?.unattendedPassword === 'string' && req.body.unattendedPassword.trim()) {
+      payload.unattendedPassword = req.body.unattendedPassword.trim().slice(0, 128);
+    }
+    if (req.body?.clearUnattendedPassword === true) {
+      payload.clearUnattendedPassword = true;
+    }
+
+    const updated = await updateDevice(
+      req.session!.ownerUid,
+      req.session!.username,
+      id,
+      payload
+    );
+    if (!updated) {
+      res.status(404).json({ error: 'Компьютер не найден' });
+      return;
+    }
+    res.json(updated);
+  } catch (error) {
+    sendRouteError(res, error, 'Не удалось обновить компьютер');
+  }
+});
+
+app.delete('/api/devices/:id', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const id = parsePositiveInt(req.params.id);
+    if (!id) {
+      res.status(400).json({ error: 'Некорректный идентификатор компьютера' });
+      return;
+    }
+    const deleted = await deleteDevice(
+      req.session!.ownerUid,
+      req.session!.username,
+      id
+    );
+    if (!deleted) {
+      res.status(404).json({ error: 'Компьютер не найден' });
+      return;
+    }
+    res.json({ deletedId: deleted.id });
+  } catch (error) {
+    sendRouteError(res, error, 'Не удалось удалить компьютер');
+  }
+});
+
+app.post('/api/devices/bulk-move', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const rawIds = Array.isArray(req.body?.deviceIds) ? req.body.deviceIds : [];
+    const deviceIds = rawIds
+      .map((v: unknown) => parsePositiveInt(v))
+      .filter((v: number | null): v is number => v !== null);
+    if (deviceIds.length === 0) {
+      res.status(400).json({ error: 'Выберите хотя бы один компьютер' });
+      return;
+    }
+    const updated = await bulkMoveDevicesToGroup(
+      req.session!.ownerUid,
+      req.session!.username,
+      deviceIds,
+      parseNullableInt(req.body?.deviceGroupId)
+    );
+    res.json({ count: updated.length });
+  } catch (error) {
+    sendRouteError(res, error, 'Не удалось перенести компьютеры');
+  }
+});
+
+// --- Access Policies ---
+app.put('/api/policies', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const accessGroupId = parsePositiveInt(req.body?.accessGroupId);
+    const deviceGroupId = parsePositiveInt(req.body?.deviceGroupId);
+    if (!accessGroupId || !deviceGroupId) {
+      res.status(400).json({ error: 'Укажите группу доступа и группу компьютеров' });
+      return;
+    }
+    const permissionLevel = ['full', 'rw', 'ro'].includes(req.body?.permissionLevel)
+      ? req.body.permissionLevel
+      : 'rw';
+
+    const saved = await upsertAccessPolicy(
+      req.session!.ownerUid,
+      req.session!.username,
+      {
+        accessGroupId,
+        deviceGroupId,
+        permissionLevel,
+        canControl: Boolean(req.body?.canControl),
+        canFileTransfer: Boolean(req.body?.canFileTransfer),
+        canClipboard: Boolean(req.body?.canClipboard),
+        canAudio: Boolean(req.body?.canAudio),
+        canRestart: Boolean(req.body?.canRestart),
+        requireApproval: Boolean(req.body?.requireApproval),
+      }
+    );
+    res.json(saved);
+  } catch (error) {
+    sendRouteError(res, error, 'Не удалось сохранить правило доступа');
+  }
+});
+
+app.delete('/api/policies/:id', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const id = parsePositiveInt(req.params.id);
+    if (!id) {
+      res.status(400).json({ error: 'Некорректный идентификатор политики' });
+      return;
+    }
+    const deleted = await deleteAccessPolicy(
+      req.session!.ownerUid,
+      req.session!.username,
+      id
+    );
+    if (!deleted) {
+      res.status(404).json({ error: 'Правило доступа не найдено' });
+      return;
+    }
+    res.json({ deletedId: deleted.id });
+  } catch (error) {
+    sendRouteError(res, error, 'Не удалось удалить правило доступа');
+  }
+});
+
+// --- Authoritative Access & Strategy Evaluation (Console Test) ---
+app.post('/api/access/evaluate', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const userId = parseNullableInt(req.body?.userId);
+    const deviceId = parseNullableInt(req.body?.deviceId);
+    const username = cleanStr(req.body?.username, 120) || undefined;
+    const peerId = cleanStr(req.body?.peerId, 32) || undefined;
+    const recordAudit = Boolean(req.body?.recordAudit);
+
+    if (userId === null && !username) {
+      res.status(400).json({ error: 'Укажите пользователя для проверки доступа.' });
+      return;
+    }
+    if (deviceId === null && !peerId) {
+      res.status(400).json({ error: 'Укажите целевой компьютер для проверки доступа.' });
+      return;
+    }
+
+    const evaluation = await evaluateUserDeviceAccessFromDb(
+      req.session!.ownerUid,
+      {
+        userId,
+        username,
+        deviceId,
+        peerId,
+        recordAudit,
+        actorLabel: req.session!.username,
+      }
+    );
+
+    res.json(evaluation);
+  } catch (error) {
+    sendRouteError(res, error, 'Не удалось выполнить проверку доступа');
+  }
+});
+
+// --- PoC v3.0 Readiness Gates (Phase 1 -> Phase 2) ---
+app.patch('/api/poc-gates/:code', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const code = cleanStr(req.params.code, 16).toUpperCase();
+    if (!/^POC-[1-7]$/.test(code)) {
+      res.status(400).json({ error: 'Некорректный код PoC-ворот (ожидается POC-1..POC-7).' });
+      return;
+    }
+
+    const status = ['pending', 'passed', 'failed', 'blocked'].includes(
+      req.body?.status
+    )
+      ? req.body.status
+      : null;
+
+    if (!status) {
+      res.status(400).json({ error: 'Некорректный статус PoC-ворот.' });
+      return;
+    }
+
+    const notes = cleanStr(req.body?.notes, 600);
+    const updated = await updatePocGate(
+      req.session!.ownerUid,
+      req.session!.username,
+      code,
+      { status, notes }
+    );
+
+    if (!updated) {
+      res.status(404).json({ error: 'Запись PoC-ворот не найдена.' });
+      return;
+    }
+
+    res.json(updated);
+  } catch (error) {
+    sendRouteError(res, error, 'Не удалось обновить статус PoC-ворот');
+  }
+});
+
+app.post('/api/poc-gates/diagnose', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const result = await runServerPocDiagnostics(
+      req.session!.ownerUid,
+      req.session!.username
+    );
+    res.json(result);
+  } catch (error) {
+    sendRouteError(res, error, 'Не удалось выполнить автопроверку PoC v3.0');
+  }
+});
+
+// --- Deskport Client Agent Registration & Heartbeat ---
+app.get('/api/client/ping', (req: Request, res: Response) => {
+  const expectedToken = (process.env.AGENT_ENROLLMENT_TOKEN || '').trim();
+  const header = req.headers.authorization || '';
+  const providedToken = header.startsWith('Bearer ')
+    ? header.slice(7).trim()
+    : '';
+
+  const payload: {
+    ok: boolean;
+    service: string;
+    enrollmentConfigured: boolean;
+    tokenValid?: boolean;
+    serverTime: string;
+  } = {
+    ok: true,
+    service: 'deskport',
+    enrollmentConfigured: Boolean(expectedToken),
+    serverTime: new Date().toISOString(),
+  };
+
+  if (providedToken) {
+    payload.tokenValid = Boolean(
+      expectedToken && timingSafeStringEqual(providedToken, expectedToken)
+    );
+  }
+
+  res.json(payload);
+});
+
+app.post('/api/client/heartbeat', async (req: Request, res: Response) => {
+  try {
+    const expectedToken = (process.env.AGENT_ENROLLMENT_TOKEN || '').trim();
+    if (!expectedToken) {
+      res.status(503).json({
+        error:
+          'Приём агентов отключён: задайте переменную окружения AGENT_ENROLLMENT_TOKEN на сервере.',
+      });
+      return;
+    }
+
+    const header = req.headers.authorization || '';
+    const providedToken = header.startsWith('Bearer ')
+      ? header.slice(7).trim()
+      : '';
+
+    if (!providedToken || !timingSafeStringEqual(providedToken, expectedToken)) {
+      res.status(401).json({ error: 'Недействительный токен агента.' });
+      return;
+    }
+
+    const deviceId = cleanStr(req.body?.deviceId, 32);
+    const hostname = cleanStr(req.body?.hostname, 120);
+    if (!deviceId || !hostname) {
+      res.status(400).json({ error: 'Требуются поля deviceId и hostname.' });
+      return;
+    }
+
+    const parsedVncPort = parsePositiveInt(req.body?.vncPort);
+    const result = await upsertDeviceFromAgent({
+      deviceId,
+      hostname,
+      os: cleanStr(req.body?.os, 80) || 'Linux',
+      ipAddress: cleanStr(req.body?.ipAddress, 64) || getClientKey(req),
+      clientVersion: cleanStr(req.body?.clientVersion, 24) || '2.0.0',
+      groupCode: cleanStr(req.body?.groupCode, 40) || undefined,
+      tags: cleanStr(req.body?.tags, 200) || undefined,
+      vncPort: parsedVncPort && parsedVncPort <= 65535 ? parsedVncPort : null,
+      certFingerprint: cleanStr(req.body?.certFingerprint, 128) || undefined,
+    });
+
+    res.json({
+      ok: true,
+      action: result.action,
+      deviceId: result.device.deviceId,
+      deviceGroupId: result.device.deviceGroupId,
+      groupCode: result.assignedGroupCode,
+      status: result.device.status,
+      serverTime: new Date().toISOString(),
+    });
+  } catch (error) {
+    sendRouteError(res, error, 'Ошибка обработки heartbeat агента');
+  }
+});
+
+// --- Deskport VNC/RFB Ticket Broker API (/api/vnc/*) ---
+app.use('/api/vnc', createVncBrokerRouter());
+
+// --- Deskport SFTP File Transfer API (/api/files/*) ---
+app.use('/api/files', createFileTransferRouter());
+
+async function startServer() {
+  if (process.env.NODE_ENV !== 'production') {
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distDir = process.env.DESKPORT_DIST_DIR
+      ? path.resolve(process.env.DESKPORT_DIST_DIR)
+      : path.resolve(appRootDir, 'dist');
+    app.use(express.static(distDir));
+    app.get('*', (_req, res) => {
+      res.sendFile(path.join(distDir, 'index.html'));
+    });
+  }
+
+  await ensureVncSchemaMigrated().catch((err) => {
+    console.error('Startup VNC schema migration failed:', err);
+  });
+
+  await ensureAuditAppendOnlyTrigger().catch((err) => {
+    console.error('Startup append-only audit trigger check failed:', err);
+  });
+
+  const httpServer = http.createServer(app);
+  attachVncWsProxy(httpServer);
+  attachSshWsProxy(httpServer);
+
+  httpServer.listen(PORT, '0.0.0.0', () => {
+    console.log(`Deskport VNC/SSH/SFTP server listening on http://0.0.0.0:${PORT}`);
+  });
+}
+
+startServer();

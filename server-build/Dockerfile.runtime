@@ -1,0 +1,43 @@
+# Промышленный Docker-образ серверной части «Дескпорт» (linux/amd64)
+# Собирает SPA + автономный server.cjs без devDependencies и node_modules в финальном слое.
+
+FROM --platform=linux/amd64 node:22-bookworm AS builder
+
+WORKDIR /workspace
+COPY package.json package-lock.json* ./
+RUN npm install --legacy-peer-deps
+
+COPY index.html tsconfig.json vite.config.ts server.ts ./
+COPY public ./public
+COPY src ./src
+
+RUN npm run build \
+ && npx esbuild server.ts \
+      --bundle \
+      --platform=node \
+      --target=node22 \
+      --format=cjs \
+      --minify \
+      --external:vite \
+      --external:pg-native \
+      --external:cpu-features \
+      --external:./crypto/build/Release/sshcrypto.node \
+      --outfile=/workspace/server.cjs
+
+FROM --platform=linux/amd64 node:22-alpine AS runner
+
+RUN addgroup -S deskport && adduser -S -G deskport deskport
+
+WORKDIR /app
+ENV NODE_ENV=production
+ENV PORT=3000
+ENV DESKPORT_DIST_DIR=/app/dist
+
+COPY --from=builder /workspace/server.cjs ./server.cjs
+COPY --from=builder /workspace/dist ./dist
+COPY server-build/db/schema.sql ./db/schema.sql
+
+USER deskport
+EXPOSE 3000
+
+CMD ["node", "/app/server.cjs"]

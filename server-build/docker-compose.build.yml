@@ -1,0 +1,15 @@
+services:
+  server-builder:
+    platform: linux/amd64
+    build:
+      context: ..
+      dockerfile: server-build/Dockerfile.builder
+    image: deskport-server-builder:x64
+    environment:
+      # Версия серверных пакетов (только x64)
+      VERSION: ${VERSION:-2.0.0}
+      # Цели сборки (только x64): all или список через пробел:
+      # windows-x64 ubuntu-x64 opensuse-x64
+      TARGETS: ${TARGETS:-all}
+    volumes:
+      - ../dist-server:/out

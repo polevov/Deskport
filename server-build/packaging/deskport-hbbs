@@ -1,0 +1,50 @@
+#!/usr/bin/env sh
+set -eu
+
+APP_DIR="/opt/deskport"
+ENV_FILE="${DESKPORT_ENV_FILE:-/etc/deskport/server.env}"
+BIN_PATH="${APP_DIR}/bin/hbbs"
+
+if [ ! -x "${BIN_PATH}" ]; then
+  echo "Ошибка: не найден бинарник ${BIN_PATH}." >&2
+  exit 1
+fi
+
+if [ -f "${ENV_FILE}" ]; then
+  set -a
+  # shellcheck disable=SC1090
+  . "${ENV_FILE}"
+  set +a
+fi
+
+DESKPORT_HTTP_PORT="${PORT:-3000}"
+
+# Не передавать HTTP-порт консоли (PORT=3000/3030) в hbbs — бинарник hbbs читает переменную PORT!
+unset PORT
+
+# Фаза 2 (D1): автоматически подключаем локальный enforcement-хук патченого deskport-hbbs
+if [ -n "${HBBS_ENFORCEMENT_SECRET:-}" ]; then
+  if [ -z "${DESKPORT_ENFORCEMENT_URL:-}" ]; then
+    DESKPORT_ENFORCEMENT_URL="http://127.0.0.1:${DESKPORT_HTTP_PORT}/api/internal/authorize-session"
+  fi
+  DESKPORT_ENFORCEMENT_MODE="${DESKPORT_ENFORCEMENT_MODE:-enforce}"
+  DESKPORT_ENFORCEMENT_TIMEOUT_MS="${DESKPORT_ENFORCEMENT_TIMEOUT_MS:-3000}"
+  export DESKPORT_ENFORCEMENT_URL DESKPORT_ENFORCEMENT_MODE DESKPORT_ENFORCEMENT_TIMEOUT_MS
+fi
+
+DATA_DIR="${RELAY_DATA_DIR:-/var/lib/deskport/relay}"
+mkdir -p "${DATA_DIR}"
+cd "${DATA_DIR}"
+
+set -- -p "${HBBS_PORT:-21116}"
+RELAY_ON="${RELAY_ENABLED:-true}"
+if [ "${RELAY_ON}" != "false" ] && [ "${RELAY_ON}" != "0" ] && [ -n "${RELAY_PUBLIC_HOST:-}" ]; then
+  set -- "$@" -r "${RELAY_PUBLIC_HOST}"
+fi
+
+REQUIRE_KEY="${RELAY_REQUIRE_KEY:-true}"
+if [ "${REQUIRE_KEY}" != "false" ] && [ "${REQUIRE_KEY}" != "0" ]; then
+  set -- "$@" -k _
+fi
+
+exec "${BIN_PATH}" "$@"

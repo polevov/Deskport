@@ -1,0 +1,271 @@
+export interface PermissionSet {
+  remoteControl: boolean;
+  fileTransfer: boolean;
+  clipboard: boolean;
+  audio: boolean;
+  restartDevice: boolean;
+  recordSession: boolean;
+  tunnelTcp: boolean;
+}
+
+export type AccessType = 'full' | 'restricted' | 'readonly';
+export type UserRole = 'admin' | 'manager' | 'user';
+export type UserStatus = 'active' | 'disabled' | 'invited';
+export type DeviceStatus = 'online' | 'offline' | 'busy';
+export type PermissionLevel = 'full' | 'rw' | 'ro';
+
+export interface AccessGroup {
+  id: number;
+  name: string;
+  code: string;
+  description: string;
+  accessType: AccessType;
+  allowCrossGroup: boolean;
+  defaultPermissions: PermissionSet;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DeviceGroup {
+  id: number;
+  name: string;
+  code: string;
+  description: string;
+  networkZone: string;
+  relayServer: string;
+  vncPort: number;
+  silentMode: boolean;
+  require2fa: boolean;
+  hasUnattendedPassword?: boolean;
+  isAllDevices?: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ManagedUser {
+  id: number;
+  username: string;
+  fullName: string;
+  email: string;
+  role: UserRole;
+  status: UserStatus;
+  accessGroupId: number | null;
+  mfaEnabled: boolean;
+  hasPassword: boolean;
+  note: string;
+  lastActiveAt: string | null;
+  createdAt: string;
+}
+
+export interface Device {
+  id: number;
+  deviceId: string;
+  hostname: string;
+  os: string;
+  ipAddress: string;
+  status: DeviceStatus;
+  deviceGroupId: number | null;
+  assignedUserId: number | null;
+  userFullName: string;
+  inventoryNumber: string;
+  clientVersion: string;
+  tags: string;
+  vncPortOverride: number | null;
+  agentCertFingerprint: string;
+  hasUnattendedPassword?: boolean;
+  lastSessionAt: string | null;
+  lastSeenAt: string;
+  createdAt: string;
+}
+
+export interface AccessPolicy {
+  id: number;
+  accessGroupId: number;
+  deviceGroupId: number;
+  permissionLevel: PermissionLevel;
+  canControl: boolean;
+  canFileTransfer: boolean;
+  canClipboard: boolean;
+  canAudio: boolean;
+  canRestart: boolean;
+  requireApproval: boolean;
+  createdAt: string;
+}
+
+export interface AuditEvent {
+  id: number;
+  actorEmail: string;
+  entityType:
+    | 'user'
+    | 'access_group'
+    | 'device_group'
+    | 'device'
+    | 'policy'
+    | 'session'
+    | 'settings';
+  action: 'create' | 'update' | 'delete' | 'move' | 'toggle' | 'deny';
+  summary: string;
+  createdAt: string;
+}
+
+export type RemoteSessionTransport = 'web' | 'desktop';
+export type RemoteSessionStatus =
+  | 'ticket_issued'
+  | 'proxy_connecting'
+  | 'awaiting_approval'
+  | 'active'
+  | 'denied'
+  | 'closed'
+  | 'expired';
+
+export interface RemoteSession {
+  id: number;
+  sessionId: string;
+  operatorUsername: string;
+  operatorDisplayName: string;
+  deviceDbId: number | null;
+  deviceCode: string;
+  hostname: string;
+  ipAddress: string;
+  vncPort: number;
+  transport: RemoteSessionTransport;
+  status: RemoteSessionStatus;
+  canControl: boolean;
+  canClipboard: boolean;
+  canFileTransfer: boolean;
+  canAudio: boolean;
+  canRestart: boolean;
+  requireApproval: boolean;
+  endReason: string;
+  bytesTransferred: number;
+  expiresAt: string;
+  startedAt: string | null;
+  endedAt: string | null;
+  createdAt: string;
+}
+
+export interface VncSessionCapabilities {
+  canControl: boolean;
+  canClipboard: boolean;
+  canFileTransfer: boolean;
+  canAudio: boolean;
+  canRestart: boolean;
+  requireApproval: boolean;
+  accessMode: 'full' | 'view' | 'custom';
+}
+
+export interface VncTicketResponse {
+  sessionId: string;
+  ticket: string;
+  expiresAt: string;
+  wsPath: string;
+  target: {
+    deviceDbId: number;
+    deviceId: string;
+    hostname: string;
+    ipAddress: string;
+    vncPort: number;
+    os: string;
+    silentMode: boolean;
+    certFingerprint: string;
+  };
+  capabilities: VncSessionCapabilities;
+  reason: string;
+}
+
+export interface SftpSessionInfo {
+  sessionId: string;
+  hostname: string;
+  ipAddress: string;
+  sshPort: number;
+  sshUser: string;
+  homeDir: string;
+  canClipboard: boolean;
+}
+
+export interface RemoteFileEntry {
+  name: string;
+  path: string;
+  isDir: boolean;
+  size: number;
+  modifiedAt: string;
+  permissions: string;
+}
+
+export type PocGateStatus = 'pending' | 'passed' | 'failed' | 'blocked';
+
+export interface PocGate {
+  id: number;
+  code: string;
+  title: string;
+  category: string;
+  status: PocGateStatus;
+  autoVerified: boolean;
+  notes: string;
+  updatedBy: string;
+  updatedAt: string;
+}
+
+export interface VncStrategyOptions {
+  'access-mode': 'full' | 'view' | 'custom';
+  'enable-keyboard': 'Y' | 'N';
+  'enable-clipboard': 'Y' | 'N';
+  'enable-file-transfer': 'Y' | 'N';
+  'enable-audio': 'Y' | 'N';
+  'enable-remote-restart': 'Y' | 'N';
+  'approve-mode': 'click' | 'password' | '';
+}
+
+export interface AccessEvaluationResponse {
+  allowed: boolean;
+  reason: string;
+  user: ManagedUser | null;
+  device: Device | null;
+  accessGroup: AccessGroup | null;
+  deviceGroup: DeviceGroup | null;
+  policy: AccessPolicy | null;
+  strategyOptions: VncStrategyOptions | null;
+}
+
+export interface PocDiagnosticsResponse {
+  checks: {
+    appendOnlyActive: boolean;
+    ticketSecretConfigured: boolean;
+    wsProxyEnabled: boolean;
+    policyCount: number;
+    deviceCount: number;
+    hasTlsPinnedHost: boolean;
+    hasLinuxHost: boolean;
+  };
+  pocGates: PocGate[];
+}
+
+export interface SessionUser {
+  username: string;
+  displayName: string;
+  email: string;
+  role: string;
+  accountType: 'console_admin' | 'managed_user' | 'env_admin';
+}
+
+export interface WorkspaceSettings {
+  defaultDeviceGroupId: number | null;
+  ignoreAgentGroupCode: boolean;
+  updatedBy: string;
+  updatedAt: string | null;
+}
+
+export interface WorkspaceData {
+  account: SessionUser;
+  accessGroups: AccessGroup[];
+  deviceGroups: DeviceGroup[];
+  users: ManagedUser[];
+  devices: Device[];
+  policies: AccessPolicy[];
+  auditEvents: AuditEvent[];
+  remoteSessions: RemoteSession[];
+  pocGates: PocGate[];
+  auditAppendOnly: boolean;
+  workspaceSettings: WorkspaceSettings;
+  agentEnrollmentConfigured: boolean;
+}

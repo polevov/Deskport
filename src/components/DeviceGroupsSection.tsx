@@ -1,0 +1,1593 @@
+import React, { useMemo, useState } from 'react';
+import {
+  Check,
+  Copy,
+  FolderOpen,
+  KeyRound,
+  MonitorPlay,
+  Pencil,
+  Plus,
+  RefreshCw,
+  Search,
+  Terminal,
+  Trash2,
+} from 'lucide-react';
+import { api } from '../lib/api.ts';
+import { isAllDevicesGroup } from '../lib/policy-engine.ts';
+import type {
+  AccessGroup,
+  AccessPolicy,
+  Device,
+  DeviceGroup,
+  DeviceStatus,
+  ManagedUser,
+} from '../types.ts';
+import { ConfirmDialog, Modal } from './Modal.tsx';
+
+interface DeviceGroupsSectionProps {
+  deviceGroups: DeviceGroup[];
+  devices: Device[];
+  users: ManagedUser[];
+  accessGroups: AccessGroup[];
+  policies: AccessPolicy[];
+  onRefresh: () => Promise<void>;
+  onNotify: (msg: string) => void;
+  onConnectDevice?: (device: Device) => void;
+  onOpenSsh?: (device: Device) => void;
+  onOpenFiles?: (device: Device) => void;
+  externalCreateTrigger?: number;
+}
+
+const DEVICE_STATUS_META: Record<
+  DeviceStatus,
+  { label: string; className: string }
+> = {
+  online: { label: 'В сети', className: 'text-emerald-700' },
+  busy: { label: 'Сессия активна', className: 'text-amber-700' },
+  offline: { label: 'Не в сети', className: 'text-slate-400' },
+};
+
+const OS_OPTIONS = [
+  'Windows 11 Pro',
+  'Windows Server 2022',
+  'Ubuntu 24.04 LTS',
+  'Debian 12',
+  'macOS 15',
+  'Astra Linux 1.8',
+];
+
+const ZONE_OPTIONS = [
+  ['production', 'production (ЦОД)'],
+  ['corp-lan', 'corp-lan (Офис)'],
+  ['branch-vpn', 'branch-vpn (Филиалы)'],
+  ['dmz', 'dmz (Стенд / DMZ)'],
+];
+
+function generateDeviceId() {
+  const part = () => String(Math.floor(100 + Math.random() * 900));
+  return `${part()} ${part()} ${part()}`;
+}
+
+interface DeviceGroupFormState {
+  name: string;
+  code: string;
+  description: string;
+  networkZone: string;
+  vncPort: string;
+  silentMode: boolean;
+  require2fa: boolean;
+  unattendedPassword: string;
+  clearUnattendedPassword: boolean;
+}
+
+const EMPTY_GROUP_FORM: DeviceGroupFormState = {
+  name: '',
+  code: '',
+  description: '',
+  networkZone: 'corp-lan',
+  vncPort: '5950',
+  silentMode: true,
+  require2fa: false,
+  unattendedPassword: '',
+  clearUnattendedPassword: false,
+};
+
+interface DeviceFormState {
+  deviceId: string;
+  hostname: string;
+  os: string;
+  ipAddress: string;
+  userFullName: string;
+  inventoryNumber: string;
+  vncPortOverride: string;
+  agentCertFingerprint: string;
+  status: DeviceStatus;
+  deviceGroupId: string;
+  assignedUserId: string;
+  clientVersion: string;
+  tags: string;
+  unattendedPassword: string;
+  clearUnattendedPassword: boolean;
+}
+
+const EMPTY_DEVICE_FORM: DeviceFormState = {
+  deviceId: '',
+  hostname: '',
+  os: 'Windows 11 Pro',
+  ipAddress: '192.168.10.10',
+  userFullName: '',
+  inventoryNumber: '',
+  vncPortOverride: '',
+  agentCertFingerprint: '',
+  status: 'online',
+  deviceGroupId: '',
+  assignedUserId: '',
+  clientVersion: '2.0.0',
+  tags: '',
+  unattendedPassword: '',
+  clearUnattendedPassword: false,
+};
+
+export function DeviceGroupsSection({
+  deviceGroups,
+  devices,
+  users,
+  accessGroups,
+  policies,
+  onRefresh,
+  onNotify,
+  onConnectDevice,
+  onOpenSsh,
+  onOpenFiles,
+  externalCreateTrigger,
+}: DeviceGroupsSectionProps) {
+  const [selectedGroupId, setSelectedGroupId] = useState<'all' | 'none' | number>(
+    'all'
+  );
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'all' | DeviceStatus>('all');
+  const [selectedDeviceIds, setSelectedDeviceIds] = useState<number[]>([]);
+  const [bulkTargetGroupId, setBulkTargetGroupId] = useState('');
+  const [copiedId, setCopiedId] = useState<number | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  // Device Group Modal
+  const [groupModalOpen, setGroupModalOpen] = useState(false);
+  const [editingGroup, setEditingGroup] = useState<DeviceGroup | null>(null);
+  const [groupForm, setGroupForm] =
+    useState<DeviceGroupFormState>(EMPTY_GROUP_FORM);
+  const [groupFormError, setGroupFormError] = useState<string | null>(null);
+  const [deletingGroup, setDeletingGroup] = useState<DeviceGroup | null>(null);
+
+  // Device Modal
+  const [deviceModalOpen, setDeviceModalOpen] = useState(false);
+  const [editingDevice, setEditingDevice] = useState<Device | null>(null);
+  const [deviceForm, setDeviceForm] =
+    useState<DeviceFormState>(EMPTY_DEVICE_FORM);
+  const [deviceFormError, setDeviceFormError] = useState<string | null>(null);
+  const [deletingDevice, setDeletingDevice] = useState<Device | null>(null);
+
+  React.useEffect(() => {
+    if (externalCreateTrigger && externalCreateTrigger > 0) {
+      openCreateDeviceModal();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [externalCreateTrigger]);
+
+  const groupMap = useMemo(
+    () => new Map(deviceGroups.map((g) => [g.id, g])),
+    [deviceGroups]
+  );
+
+  const allDevicesGroup = useMemo(
+    () => deviceGroups.find((g) => isAllDevicesGroup(g)) ?? null,
+    [deviceGroups]
+  );
+
+  const assignableDeviceGroups = useMemo(
+    () => deviceGroups.filter((g) => !isAllDevicesGroup(g)),
+    [deviceGroups]
+  );
+
+  const userMap = useMemo(
+    () => new Map(users.map((u) => [u.id, u])),
+    [users]
+  );
+
+  const accessGroupMap = useMemo(
+    () => new Map(accessGroups.map((g) => [g.id, g])),
+    [accessGroups]
+  );
+
+  const selectedGroupObj =
+    selectedGroupId === 'all'
+      ? allDevicesGroup
+      : typeof selectedGroupId === 'number'
+        ? groupMap.get(selectedGroupId) ?? null
+        : null;
+
+  const allowedAccessGroupsForSelected = useMemo(() => {
+    if (!selectedGroupObj) return [];
+    return policies
+      .filter((p) => p.deviceGroupId === selectedGroupObj.id)
+      .map((p) => ({
+        policy: p,
+        accessGroup: accessGroupMap.get(p.accessGroupId),
+      }))
+      .filter((x) => Boolean(x.accessGroup));
+  }, [policies, selectedGroupObj, accessGroupMap]);
+
+  const filteredDevices = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const qCompact = q.replace(/\s+/g, '');
+    const isAllSelected =
+      selectedGroupId === 'all' ||
+      (selectedGroupObj !== null && isAllDevicesGroup(selectedGroupObj));
+    return devices.filter((d) => {
+      if (selectedGroupId === 'none' && d.deviceGroupId !== null) return false;
+      if (
+        !isAllSelected &&
+        typeof selectedGroupId === 'number' &&
+        d.deviceGroupId !== selectedGroupId
+      ) {
+        return false;
+      }
+      if (statusFilter !== 'all' && d.status !== statusFilter) return false;
+      if (!q) return true;
+      const assignedUser = d.assignedUserId ? userMap.get(d.assignedUserId) : undefined;
+      return (
+        (d.userFullName || '').toLowerCase().includes(q) ||
+        (assignedUser?.fullName || '').toLowerCase().includes(q) ||
+        (d.inventoryNumber || '').toLowerCase().includes(q) ||
+        d.ipAddress.toLowerCase().includes(q) ||
+        d.hostname.toLowerCase().includes(q) ||
+        d.deviceId.toLowerCase().includes(q) ||
+        (qCompact.length > 0 && d.deviceId.replace(/\s+/g, '').toLowerCase().includes(qCompact)) ||
+        d.os.toLowerCase().includes(q) ||
+        d.tags.toLowerCase().includes(q)
+      );
+    });
+  }, [devices, selectedGroupId, selectedGroupObj, statusFilter, search, userMap]);
+
+  function openCreateGroupModal() {
+    setEditingGroup(null);
+    setGroupForm(EMPTY_GROUP_FORM);
+    setGroupFormError(null);
+    setGroupModalOpen(true);
+  }
+
+  function openEditGroupModal(group: DeviceGroup) {
+    setEditingGroup(group);
+    setGroupForm({
+      name: group.name,
+      code: group.code,
+      description: group.description,
+      networkZone: group.networkZone,
+      vncPort: String(group.vncPort || 5950),
+      silentMode: group.silentMode ?? true,
+      require2fa: group.require2fa,
+      unattendedPassword: '',
+      clearUnattendedPassword: false,
+    });
+    setGroupFormError(null);
+    setGroupModalOpen(true);
+  }
+
+  function openCreateDeviceModal() {
+    setEditingDevice(null);
+    const defaultGroupId =
+      typeof selectedGroupId === 'number' &&
+      (!allDevicesGroup || selectedGroupId !== allDevicesGroup.id)
+        ? String(selectedGroupId)
+        : assignableDeviceGroups[0]
+          ? String(assignableDeviceGroups[0].id)
+          : '';
+    setDeviceForm({
+      ...EMPTY_DEVICE_FORM,
+      deviceId: generateDeviceId(),
+      deviceGroupId: defaultGroupId,
+    });
+    setDeviceFormError(null);
+    setDeviceModalOpen(true);
+  }
+
+  function openEditDeviceModal(device: Device) {
+    setEditingDevice(device);
+    setDeviceForm({
+      deviceId: device.deviceId,
+      hostname: device.hostname,
+      os: device.os,
+      ipAddress: device.ipAddress,
+      userFullName: device.userFullName || '',
+      inventoryNumber: device.inventoryNumber || '',
+      vncPortOverride: device.vncPortOverride ? String(device.vncPortOverride) : '',
+      agentCertFingerprint: device.agentCertFingerprint || '',
+      status: device.status,
+      deviceGroupId: device.deviceGroupId ? String(device.deviceGroupId) : '',
+      assignedUserId: device.assignedUserId ? String(device.assignedUserId) : '',
+      clientVersion: device.clientVersion,
+      tags: device.tags,
+      unattendedPassword: '',
+      clearUnattendedPassword: false,
+    });
+    setDeviceFormError(null);
+    setDeviceModalOpen(true);
+  }
+
+  async function handleGroupSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!groupForm.name.trim() || !groupForm.code.trim()) {
+      setGroupFormError('Укажите название и код группы компьютеров.');
+      return;
+    }
+    setBusy(true);
+    setGroupFormError(null);
+    try {
+      const parsedPort = Number(groupForm.vncPort);
+      const safeVncPort =
+        Number.isInteger(parsedPort) && parsedPort >= 1 && parsedPort <= 65535
+          ? parsedPort
+          : 5950;
+      const basePayload = {
+        name: groupForm.name.trim(),
+        code: groupForm.code.trim().toUpperCase(),
+        description: groupForm.description.trim(),
+        networkZone: groupForm.networkZone.trim() || 'corp-lan',
+        vncPort: safeVncPort,
+        silentMode: groupForm.silentMode,
+        relayServer: `direct-lan:${safeVncPort}`,
+        require2fa: groupForm.require2fa,
+        ...(groupForm.unattendedPassword.trim()
+          ? { unattendedPassword: groupForm.unattendedPassword }
+          : {}),
+      };
+      if (editingGroup) {
+        await api.updateDeviceGroup(editingGroup.id, {
+          ...basePayload,
+          ...(groupForm.clearUnattendedPassword
+            ? { clearUnattendedPassword: true }
+            : {}),
+        });
+        onNotify(`Группа компьютеров «${basePayload.name}» обновлена`);
+      } else {
+        const created = await api.createDeviceGroup(basePayload);
+        setSelectedGroupId(created.id);
+        onNotify(`Группа компьютеров «${basePayload.name}» создана`);
+      }
+      setGroupModalOpen(false);
+      await onRefresh();
+    } catch (error) {
+      setGroupFormError(
+        error instanceof Error ? error.message : 'Ошибка сохранения группы'
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleDeleteGroupConfirm() {
+    if (!deletingGroup) return;
+    setBusy(true);
+    try {
+      await api.deleteDeviceGroup(deletingGroup.id);
+      if (selectedGroupId === deletingGroup.id) {
+        setSelectedGroupId('all');
+      }
+      onNotify(`Группа компьютеров «${deletingGroup.name}» удалена`);
+      setDeletingGroup(null);
+      await onRefresh();
+    } catch (error) {
+      onNotify(error instanceof Error ? error.message : 'Ошибка удаления');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleDeviceSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!deviceForm.deviceId.trim() || !deviceForm.hostname.trim()) {
+      setDeviceFormError('Укажите ID устройства и имя хоста.');
+      return;
+    }
+    setBusy(true);
+    setDeviceFormError(null);
+    try {
+      const overridePortRaw = deviceForm.vncPortOverride.trim();
+      let vncPortOverride: number | null = null;
+      if (overridePortRaw !== '') {
+        const parsedOverride = Number(overridePortRaw);
+        if (!Number.isInteger(parsedOverride) || parsedOverride < 1 || parsedOverride > 65535) {
+          setDeviceFormError('Порт VNC должен быть числом от 1 до 65535.');
+          setBusy(false);
+          return;
+        }
+        vncPortOverride = parsedOverride;
+      }
+      const payload = {
+        deviceId: deviceForm.deviceId.trim(),
+        hostname: deviceForm.hostname.trim(),
+        os: deviceForm.os.trim() || 'Windows 11 Pro',
+        ipAddress: deviceForm.ipAddress.trim() || '192.168.10.10',
+        userFullName: deviceForm.userFullName.trim(),
+        inventoryNumber: deviceForm.inventoryNumber.trim(),
+        vncPortOverride,
+        agentCertFingerprint: deviceForm.agentCertFingerprint.trim(),
+        status: deviceForm.status,
+        deviceGroupId: deviceForm.deviceGroupId
+          ? Number(deviceForm.deviceGroupId)
+          : null,
+        assignedUserId: deviceForm.assignedUserId
+          ? Number(deviceForm.assignedUserId)
+          : null,
+        clientVersion: deviceForm.clientVersion.trim() || '2.0.0',
+        tags: deviceForm.tags.trim(),
+        ...(deviceForm.unattendedPassword.trim()
+          ? { unattendedPassword: deviceForm.unattendedPassword }
+          : {}),
+      };
+      if (editingDevice) {
+        await api.updateDevice(editingDevice.id, {
+          ...payload,
+          ...(deviceForm.clearUnattendedPassword
+            ? { clearUnattendedPassword: true }
+            : {}),
+        });
+        onNotify(`Компьютер ${payload.hostname} обновлён`);
+      } else {
+        await api.createDevice(payload);
+        onNotify(`Компьютер ${payload.hostname} добавлен`);
+      }
+      setDeviceModalOpen(false);
+      await onRefresh();
+    } catch (error) {
+      setDeviceFormError(
+        error instanceof Error ? error.message : 'Ошибка сохранения компьютера'
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleDeleteDeviceConfirm() {
+    if (!deletingDevice) return;
+    setBusy(true);
+    try {
+      await api.deleteDevice(deletingDevice.id);
+      setSelectedDeviceIds((prev) =>
+        prev.filter((id) => id !== deletingDevice.id)
+      );
+      onNotify(`Компьютер ${deletingDevice.hostname} удалён`);
+      setDeletingDevice(null);
+      await onRefresh();
+    } catch (error) {
+      onNotify(error instanceof Error ? error.message : 'Ошибка удаления');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleBulkMoveDevices() {
+    if (selectedDeviceIds.length === 0) return;
+    setBusy(true);
+    try {
+      const targetId =
+        bulkTargetGroupId === '' || bulkTargetGroupId === 'none'
+          ? null
+          : Number(bulkTargetGroupId);
+      await api.bulkMoveDevices(selectedDeviceIds, targetId);
+      onNotify(`Перенесено компьютеров: ${selectedDeviceIds.length}`);
+      setSelectedDeviceIds([]);
+      setBulkTargetGroupId('');
+      await onRefresh();
+    } catch (error) {
+      onNotify(error instanceof Error ? error.message : 'Ошибка переноса');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function handleCopyDeviceId(device: Device) {
+    navigator.clipboard.writeText(device.deviceId.replace(/\s+/g, ''));
+    setCopiedId(device.id);
+    setTimeout(() => setCopiedId(null), 1500);
+  }
+
+  const allVisibleSelected =
+    filteredDevices.length > 0 &&
+    filteredDevices.every((d) => selectedDeviceIds.includes(d.id));
+
+  function toggleSelectAll() {
+    if (allVisibleSelected) {
+      const visible = new Set(filteredDevices.map((d) => d.id));
+      setSelectedDeviceIds((prev) => prev.filter((id) => !visible.has(id)));
+    } else {
+      setSelectedDeviceIds(
+        Array.from(
+          new Set([...selectedDeviceIds, ...filteredDevices.map((d) => d.id)])
+        )
+      );
+    }
+  }
+
+  function toggleOne(id: number) {
+    setSelectedDeviceIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  }
+
+  const unassignedCount = devices.filter((d) => d.deviceGroupId === null).length;
+
+  return (
+    <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+      <div className="grid grid-cols-1 divide-y divide-slate-200 lg:grid-cols-12 lg:divide-x lg:divide-y-0">
+        {/* Left rail: Computer Groups */}
+        <aside className="lg:col-span-4 xl:col-span-3 flex flex-col bg-slate-50/40">
+          <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3">
+            <span className="text-xs font-semibold text-slate-900">
+              Группы компьютеров
+            </span>
+            <button
+              type="button"
+              onClick={openCreateGroupModal}
+              className="inline-flex h-7 items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Группа
+            </button>
+          </div>
+
+          <div className="divide-y divide-slate-100">
+            {!allDevicesGroup && (
+              <button
+                type="button"
+                onClick={() => setSelectedGroupId('all')}
+                className={`flex w-full items-center justify-between px-4 py-3 text-left text-xs transition-colors ${
+                  selectedGroupId === 'all'
+                    ? 'bg-[#eef4fb] font-semibold text-[#0c1f38]'
+                    : 'text-slate-700 hover:bg-white'
+                }`}
+              >
+                <span>Все компьютеры</span>
+                <span className="font-mono text-slate-500 tabular-nums">
+                  {devices.length}
+                </span>
+              </button>
+            )}
+
+            {deviceGroups.map((dg) => {
+              const isAllGroup = isAllDevicesGroup(dg);
+              const isSelected =
+                selectedGroupId === dg.id ||
+                (isAllGroup && selectedGroupId === 'all');
+              const dgDevices = isAllGroup
+                ? devices
+                : devices.filter((d) => d.deviceGroupId === dg.id);
+              const online = dgDevices.filter((d) => d.status === 'online').length;
+              return (
+                <div
+                  key={dg.id}
+                  onClick={() => setSelectedGroupId(isAllGroup ? 'all' : dg.id)}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setSelectedGroupId(isAllGroup ? 'all' : dg.id);
+                    }
+                  }}
+                  className={`cursor-pointer px-4 py-3 transition-colors ${
+                    isSelected ? 'bg-[#eef4fb]' : 'hover:bg-white'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div
+                        className={`text-xs font-semibold truncate ${
+                          isSelected ? 'text-[#0c1f38]' : 'text-slate-900'
+                        }`}
+                      >
+                        {dg.name}
+                      </div>
+                      <div className="mt-1 flex flex-wrap items-center gap-x-1.5 text-[11px] text-slate-500">
+                        <span className="font-mono">{dg.code}</span>
+                        <span aria-hidden="true">·</span>
+                        <span>{isAllGroup ? 'Все ПК' : dg.networkZone}</span>
+                        {dg.hasUnattendedPassword && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="inline-flex items-center gap-0.5 font-medium text-emerald-700">
+                              <KeyRound className="h-2.5 w-2.5" />
+                              Пароль
+                            </span>
+                          </>
+                        )}
+                        {dg.require2fa && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="font-medium text-amber-700">2FA</span>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1">
+                      <span className="font-mono text-[11px] text-slate-500 tabular-nums mr-1">
+                        {online}/{dgDevices.length}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openEditGroupModal(dg);
+                        }}
+                        aria-label={`Редактировать группу ${dg.name}`}
+                        className="flex h-6 w-6 items-center justify-center rounded text-slate-400 hover:bg-white hover:text-slate-900"
+                      >
+                        <Pencil className="h-3 w-3" />
+                      </button>
+                      {!isAllGroup && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setDeletingGroup(dg);
+                          }}
+                          aria-label={`Удалить группу ${dg.name}`}
+                          className="flex h-6 w-6 items-center justify-center rounded text-slate-400 hover:bg-red-50 hover:text-red-600"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+
+            {unassignedCount > 0 && (
+              <button
+                type="button"
+                onClick={() => setSelectedGroupId('none')}
+                className={`flex w-full items-center justify-between px-4 py-3 text-left text-xs transition-colors ${
+                  selectedGroupId === 'none'
+                    ? 'bg-[#eef4fb] font-semibold text-[#0c1f38]'
+                    : 'text-slate-500 hover:bg-white'
+                }`}
+              >
+                <span>Без группы</span>
+                <span className="font-mono tabular-nums">{unassignedCount}</span>
+              </button>
+            )}
+          </div>
+        </aside>
+
+        {/* Right pane: Computers table */}
+        <div className="lg:col-span-8 xl:col-span-9 flex flex-col">
+          {/* Selected group metadata strip */}
+          {selectedGroupObj && (
+            <div className="border-b border-slate-200 bg-slate-50/50 px-5 py-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h2 className="text-sm font-semibold text-slate-900">
+                      {selectedGroupObj.name}
+                    </h2>
+                    <span className="font-mono text-xs text-slate-500">
+                      {selectedGroupObj.code}
+                    </span>
+                    {selectedGroupObj.hasUnattendedPassword ? (
+                      <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700">
+                        <KeyRound className="h-3 w-3" />
+                        Пароль неконтролируемого доступа задан
+                      </span>
+                    ) : (
+                      <span className="text-xs text-slate-400">
+                        Без группового пароля
+                      </span>
+                    )}
+                  </div>
+                  <p className="mt-0.5 text-xs text-slate-600">
+                    {selectedGroupObj.description || 'Описание не указано'}
+                  </p>
+                </div>
+                <div className="text-xs text-slate-500 font-mono tabular-nums">
+                  VNC :{selectedGroupObj.vncPort || 5950}
+                  {selectedGroupObj.silentMode ? ' · тихий режим' : ' · с подтверждением'}
+                  {selectedGroupObj.require2fa ? ' · Требуется 2FA' : ''}
+                </div>
+              </div>
+              <div className="mt-2 text-xs text-slate-500">
+                Группы доступа с правами на эту группу:{' '}
+                {allowedAccessGroupsForSelected.length > 0 ? (
+                  <span className="font-medium text-slate-800">
+                    {allowedAccessGroupsForSelected
+                      .map((item) => item.accessGroup!.name)
+                      .join(' · ')}
+                  </span>
+                ) : (
+                  <span className="text-amber-700">
+                    Нет назначенных правил доступа
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Toolbar */}
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-3">
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="text"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Поиск: ФИО, IP, хост, инв. №..."
+                  className="h-9 w-72 sm:w-80 rounded-lg border border-slate-200 bg-slate-50 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0052a5] focus:bg-white focus:outline-none"
+                />
+              </div>
+
+              <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-1">
+                {(
+                  [
+                    ['all', 'Все'],
+                    ['online', 'В сети'],
+                    ['busy', 'Заняты'],
+                    ['offline', 'Не в сети'],
+                  ] as const
+                ).map(([value, label]) => (
+                  <button
+                    key={value}
+                    type="button"
+                    onClick={() => setStatusFilter(value)}
+                    className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                      statusFilter === value
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={openCreateDeviceModal}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Добавить компьютер
+            </button>
+          </div>
+
+          {/* Bulk Move Bar */}
+          {selectedDeviceIds.length > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#c7dcf5] bg-[#eef4fb] px-5 py-2.5">
+              <div className="text-xs font-medium text-[#0c1f38] tabular-nums">
+                Выбрано компьютеров: {selectedDeviceIds.length}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={bulkTargetGroupId}
+                  onChange={(e) => setBulkTargetGroupId(e.target.value)}
+                  aria-label="Перенести в группу компьютеров"
+                  className="h-8 rounded-lg border border-[#c7dcf5] bg-white px-2.5 text-xs text-slate-800 focus:border-[#0052a5] focus:outline-none"
+                >
+                  <option value="">Выберите группу компьютеров...</option>
+                  <option value="none">Убрать из группы</option>
+                  {assignableDeviceGroups.map((dg) => (
+                    <option key={dg.id} value={String(dg.id)}>
+                      {dg.name} ({dg.code})
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  disabled={busy || bulkTargetGroupId === ''}
+                  onClick={handleBulkMoveDevices}
+                  className="h-8 rounded-lg bg-[#0052a5] px-3 text-xs font-medium text-white hover:bg-[#003d7d] disabled:opacity-50 whitespace-nowrap shrink-0"
+                >
+                  Перенести
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedDeviceIds([])}
+                  className="h-8 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-600 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                >
+                  Сбросить
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Devices Table */}
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead>
+                <tr className="border-b border-slate-200 bg-slate-50/60 text-xs font-medium text-slate-500">
+                  <th className="w-10 px-4 py-3">
+                    <input
+                      type="checkbox"
+                      checked={allVisibleSelected}
+                      onChange={toggleSelectAll}
+                      aria-label="Выбрать все компьютеры"
+                      className="h-4 w-4 rounded border-slate-300 text-[#0052a5] focus:ring-[#0052a5]"
+                    />
+                  </th>
+                  <th className="px-4 py-3">Компьютер / Инв. №</th>
+                  <th className="px-4 py-3">ID устройства</th>
+                  <th className="px-4 py-3">ОС / IP</th>
+                  <th className="px-4 py-3">ФИО пользователя / Группа</th>
+                  <th className="px-4 py-3">Статус</th>
+                  <th className="px-4 py-3 text-right">Действия</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {filteredDevices.map((device) => {
+                  const dg = device.deviceGroupId
+                    ? groupMap.get(device.deviceGroupId)
+                    : undefined;
+                  const assignedUser = device.assignedUserId
+                    ? userMap.get(device.assignedUserId)
+                    : undefined;
+                  const statusMeta = DEVICE_STATUS_META[device.status] ?? {
+                    label: device.status,
+                    className: 'text-slate-600',
+                  };
+                  return (
+                    <tr
+                      key={device.id}
+                      className="transition-colors hover:bg-slate-50"
+                    >
+                      <td className="px-4 py-3">
+                        <input
+                          type="checkbox"
+                          checked={selectedDeviceIds.includes(device.id)}
+                          onChange={() => toggleOne(device.id)}
+                          aria-label={`Выбрать ${device.hostname}`}
+                          className="h-4 w-4 rounded border-slate-300 text-[#0052a5] focus:ring-[#0052a5]"
+                        />
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="font-medium text-slate-900">
+                          {device.hostname}
+                        </div>
+                        <div className="text-xs text-slate-500">
+                          {device.inventoryNumber ? (
+                            <span className="font-mono text-slate-700">
+                              Инв. № {device.inventoryNumber}
+                            </span>
+                          ) : (
+                            <span>Без инв. №</span>
+                          )}
+                          {' · '}v{device.clientVersion}
+                          {device.tags ? ` · ${device.tags}` : ''}
+                          {(device.hasUnattendedPassword ||
+                            dg?.hasUnattendedPassword ||
+                            allDevicesGroup?.hasUnattendedPassword) && (
+                            <span className="ml-1.5 font-medium text-emerald-700">
+                              ·{' '}
+                              {device.hasUnattendedPassword
+                                ? 'Свой пароль'
+                                : dg?.hasUnattendedPassword
+                                  ? 'Пароль группы'
+                                  : 'Общий пароль'}
+                            </span>
+                          )}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1.5">
+                          <span className="font-mono text-xs font-medium text-slate-900 tabular-nums">
+                            {device.deviceId}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleCopyDeviceId(device)}
+                            title="Копировать ID устройства"
+                            aria-label={`Копировать ID ${device.hostname}`}
+                            className="flex h-6 w-6 items-center justify-center rounded text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                          >
+                            {copiedId === device.id ? (
+                              <Check className="h-3.5 w-3.5 text-emerald-600" />
+                            ) : (
+                              <Copy className="h-3.5 w-3.5" />
+                            )}
+                          </button>
+                        </div>
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="text-xs text-slate-800 whitespace-nowrap">
+                          {device.os}
+                        </div>
+                        <div className="font-mono text-xs text-slate-500 tabular-nums">
+                          {device.ipAddress}:{device.vncPortOverride ?? dg?.vncPort ?? 5950}
+                          {device.agentCertFingerprint ? ' · TLS' : ''}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 text-xs">
+                        <div className="font-medium text-slate-900">
+                          {device.userFullName || assignedUser?.fullName || (
+                            <span className="font-normal text-slate-400">
+                              ФИО не указано
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-slate-500">
+                          {dg ? dg.name : 'Без группы'}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 text-xs font-medium whitespace-nowrap">
+                        <span className={statusMeta.className}>
+                          {statusMeta.label}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="flex items-center justify-end gap-1">
+                          {onConnectDevice && (
+                            <button
+                              type="button"
+                              onClick={() => onConnectDevice(device)}
+                              title={`Открыть VNC-сессию к ${device.hostname}`}
+                              aria-label={`Подключиться к ${device.hostname}`}
+                              className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[#0052a5] px-2.5 text-xs font-medium text-white hover:bg-[#003d7d] whitespace-nowrap"
+                            >
+                              <MonitorPlay className="h-3.5 w-3.5" />
+                              VNC
+                            </button>
+                          )}
+                          {onOpenSsh && (
+                            <button
+                              type="button"
+                              onClick={() => onOpenSsh(device)}
+                              title={`Открыть SSH-консоль ${device.hostname}`}
+                              aria-label={`SSH ${device.hostname}`}
+                              className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 hover:text-[#0052a5]"
+                            >
+                              <Terminal className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                          {onOpenFiles && (
+                            <button
+                              type="button"
+                              onClick={() => onOpenFiles(device)}
+                              title={`Передача файлов (SFTP) ${device.hostname}`}
+                              aria-label={`Файлы ${device.hostname}`}
+                              className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 hover:text-[#0052a5]"
+                            >
+                              <FolderOpen className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => openEditDeviceModal(device)}
+                            aria-label={`Редактировать ${device.hostname}`}
+                            className="flex h-8 w-8 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDeletingDevice(device)}
+                            aria-label={`Удалить ${device.hostname}`}
+                            className="flex h-8 w-8 items-center justify-center rounded-md text-slate-500 hover:bg-red-50 hover:text-red-600"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+
+                {filteredDevices.length === 0 && (
+                  <tr>
+                    <td colSpan={7} className="px-6 py-12 text-center">
+                      <p className="text-sm font-medium text-slate-900">
+                        Компьютеры не найдены
+                      </p>
+                      <p className="mt-1 text-xs text-slate-500">
+                        Добавьте устройство с ID в выбранную группу или измените
+                        фильтр.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={openCreateDeviceModal}
+                        className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-[#0052a5] px-3.5 py-2 text-xs font-medium text-white hover:bg-[#003d7d]"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        Добавить компьютер
+                      </button>
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      {/* Create / Edit Computer Group Modal */}
+      <Modal
+        open={groupModalOpen}
+        title={
+          editingGroup
+            ? `Группа компьютеров: ${editingGroup.name}`
+            : 'Новая группа компьютеров'
+        }
+        subtitle="Сетевая зона, порт VNC-агента и политика подключения для узлов"
+        onClose={() => setGroupModalOpen(false)}
+      >
+        <form onSubmit={handleGroupSubmit} className="space-y-4">
+          {groupFormError && (
+            <div className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-700">
+              {groupFormError}
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <div className="sm:col-span-2">
+              <label className="block text-xs font-medium text-slate-700">
+                Название группы компьютеров
+              </label>
+              <input
+                type="text"
+                required
+                value={groupForm.name}
+                onChange={(e) =>
+                  setGroupForm((f) => ({ ...f, name: e.target.value }))
+                }
+                placeholder="Серверы ЦОД (Санкт-Петербург)"
+                className="mt-1 h-9 w-full rounded-lg border border-slate-200 px-3 text-sm text-slate-900 focus:border-[#0052a5] focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700">
+                Код группы
+              </label>
+              <input
+                type="text"
+                required
+                disabled={Boolean(editingGroup && isAllDevicesGroup(editingGroup))}
+                value={groupForm.code}
+                onChange={(e) =>
+                  setGroupForm((f) => ({
+                    ...f,
+                    code: e.target.value.toUpperCase(),
+                  }))
+                }
+                placeholder="DC-SPB-PROD"
+                className="mt-1 h-9 w-full rounded-lg border border-slate-200 px-3 font-mono text-sm text-slate-900 focus:border-[#0052a5] focus:outline-none disabled:bg-slate-100 disabled:text-slate-500"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-700">
+              Описание
+            </label>
+            <textarea
+              rows={2}
+              value={groupForm.description}
+              onChange={(e) =>
+                setGroupForm((f) => ({ ...f, description: e.target.value }))
+              }
+              placeholder="Назначение компьютеров, сегмент сети, регламент обслуживания"
+              className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-[#0052a5] focus:outline-none"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div>
+              <label className="block text-xs font-medium text-slate-700">
+                Сетевая зона
+              </label>
+              <select
+                value={groupForm.networkZone}
+                onChange={(e) =>
+                  setGroupForm((f) => ({ ...f, networkZone: e.target.value }))
+                }
+                className="mt-1 h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-[#0052a5] focus:outline-none"
+              >
+                {ZONE_OPTIONS.map(([val, label]) => (
+                  <option key={val} value={val}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700">
+                Порт VNC-агента (TCP)
+              </label>
+              <input
+                type="number"
+                min={1}
+                max={65535}
+                value={groupForm.vncPort}
+                onChange={(e) =>
+                  setGroupForm((f) => ({ ...f, vncPort: e.target.value }))
+                }
+                placeholder="5950"
+                className="mt-1 h-9 w-full rounded-lg border border-slate-200 px-3 font-mono text-sm text-slate-900 focus:border-[#0052a5] focus:outline-none tabular-nums"
+              />
+            </div>
+          </div>
+
+          <div className="space-y-2 pt-1">
+            <label className="flex items-center gap-2.5 text-sm text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={groupForm.silentMode}
+                onChange={(e) =>
+                  setGroupForm((f) => ({ ...f, silentMode: e.target.checked }))
+                }
+                className="h-4 w-4 rounded border-slate-300 text-[#0052a5] focus:ring-[#0052a5]"
+              />
+              <span>Тихий режим (подключение оператора без всплывающего окна на ПК)</span>
+            </label>
+
+            <label className="flex items-center gap-2.5 text-sm text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={groupForm.require2fa}
+                onChange={(e) =>
+                  setGroupForm((f) => ({ ...f, require2fa: e.target.checked }))
+                }
+                className="h-4 w-4 rounded border-slate-300 text-[#0052a5] focus:ring-[#0052a5]"
+              />
+              <span>Требовать MFA/2FA у пользователя для подключения к узлам группы</span>
+            </label>
+          </div>
+
+          <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3.5 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <label className="block text-xs font-semibold text-slate-800">
+                Локальный пароль настроек агента
+              </label>
+              {editingGroup?.hasUnattendedPassword && (
+                <span className="text-[11px] font-medium text-emerald-700">
+                  Пароль сохранён
+                </span>
+              )}
+            </div>
+            <input
+              type="password"
+              autoComplete="new-password"
+              disabled={groupForm.clearUnattendedPassword}
+              value={groupForm.unattendedPassword}
+              onChange={(e) =>
+                setGroupForm((f) => ({ ...f, unattendedPassword: e.target.value }))
+              }
+              placeholder={
+                editingGroup?.hasUnattendedPassword
+                  ? 'Оставьте пустым, чтобы не менять текущий пароль'
+                  : 'Пароль администратора для доступа к настройкам агента'
+              }
+              className="h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-[#0052a5] focus:outline-none disabled:bg-slate-100 disabled:text-slate-400"
+            />
+            <p className="text-[11px] text-slate-500">
+              VNC-сессии авторизуются одноразовыми подписанными билетами (TTL 60 с), а не статическим паролем. Этот пароль защищает только окно локальных настроек агента на рабочей станции.
+            </p>
+            {editingGroup?.hasUnattendedPassword && (
+              <label className="flex items-center gap-2 text-xs text-red-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={groupForm.clearUnattendedPassword}
+                  onChange={(e) =>
+                    setGroupForm((f) => ({
+                      ...f,
+                      clearUnattendedPassword: e.target.checked,
+                      ...(e.target.checked ? { unattendedPassword: '' } : {}),
+                    }))
+                  }
+                  className="h-3.5 w-3.5 rounded border-slate-300 text-red-600 focus:ring-red-600"
+                />
+                <span>Очистить сохранённый пароль группы</span>
+              </label>
+            )}
+          </div>
+
+          <div className="flex items-center justify-end gap-3 border-t border-slate-100 pt-4">
+            <button
+              type="button"
+              onClick={() => setGroupModalOpen(false)}
+              className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+            >
+              Отмена
+            </button>
+            <button
+              type="submit"
+              disabled={busy}
+              className="rounded-lg bg-[#0052a5] px-4 py-2 text-sm font-medium text-white hover:bg-[#003d7d] disabled:opacity-50"
+            >
+              {busy
+                ? 'Сохранение...'
+                : editingGroup
+                  ? 'Сохранить'
+                  : 'Создать группу'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Create / Edit Device Modal */}
+      <Modal
+        open={deviceModalOpen}
+        title={
+          editingDevice
+            ? `Компьютер: ${editingDevice.hostname}`
+            : 'Добавить компьютер'
+        }
+        subtitle="Регистрация хоста и привязка к группе компьютеров"
+        onClose={() => setDeviceModalOpen(false)}
+      >
+        <form onSubmit={handleDeviceSubmit} className="space-y-4">
+          {deviceFormError && (
+            <div className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-700">
+              {deviceFormError}
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div>
+              <label className="block text-xs font-medium text-slate-700">
+                Имя компьютера (Hostname)
+              </label>
+              <input
+                type="text"
+                required
+                value={deviceForm.hostname}
+                onChange={(e) =>
+                  setDeviceForm((f) => ({ ...f, hostname: e.target.value }))
+                }
+                placeholder="WS-HR-041"
+                className="mt-1 h-9 w-full rounded-lg border border-slate-200 px-3 text-sm text-slate-900 focus:border-[#0052a5] focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700">
+                ID устройства
+              </label>
+              <div className="mt-1 flex items-center gap-1.5">
+                <input
+                  type="text"
+                  required
+                  value={deviceForm.deviceId}
+                  onChange={(e) =>
+                    setDeviceForm((f) => ({ ...f, deviceId: e.target.value }))
+                  }
+                  placeholder="418 290 614"
+                  className="h-9 flex-1 rounded-lg border border-slate-200 px-3 font-mono text-sm text-slate-900 focus:border-[#0052a5] focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() =>
+                    setDeviceForm((f) => ({
+                      ...f,
+                      deviceId: generateDeviceId(),
+                    }))
+                  }
+                  title="Сгенерировать ID устройства"
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div>
+              <label className="block text-xs font-medium text-slate-700">
+                ФИО пользователя
+              </label>
+              <input
+                type="text"
+                value={deviceForm.userFullName}
+                onChange={(e) =>
+                  setDeviceForm((f) => ({ ...f, userFullName: e.target.value }))
+                }
+                placeholder="Иванов Иван Иванович"
+                className="mt-1 h-9 w-full rounded-lg border border-slate-200 px-3 text-sm text-slate-900 focus:border-[#0052a5] focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700">
+                Инвентарный номер
+              </label>
+              <input
+                type="text"
+                value={deviceForm.inventoryNumber}
+                onChange={(e) =>
+                  setDeviceForm((f) => ({ ...f, inventoryNumber: e.target.value }))
+                }
+                placeholder="ИНВ-001234"
+                className="mt-1 h-9 w-full rounded-lg border border-slate-200 px-3 font-mono text-sm text-slate-900 focus:border-[#0052a5] focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div>
+              <label className="block text-xs font-medium text-slate-700">
+                Операционная система
+              </label>
+              <select
+                value={deviceForm.os}
+                onChange={(e) =>
+                  setDeviceForm((f) => ({ ...f, os: e.target.value }))
+                }
+                className="mt-1 h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-[#0052a5] focus:outline-none"
+              >
+                {OS_OPTIONS.map((os) => (
+                  <option key={os} value={os}>
+                    {os}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700">
+                IP-адрес
+              </label>
+              <input
+                type="text"
+                value={deviceForm.ipAddress}
+                onChange={(e) =>
+                  setDeviceForm((f) => ({ ...f, ipAddress: e.target.value }))
+                }
+                placeholder="10.10.4.115"
+                className="mt-1 h-9 w-full rounded-lg border border-slate-200 px-3 font-mono text-sm text-slate-900 focus:border-[#0052a5] focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div>
+              <label className="block text-xs font-medium text-slate-700">
+                Группа компьютеров
+              </label>
+              <select
+                value={deviceForm.deviceGroupId}
+                onChange={(e) =>
+                  setDeviceForm((f) => ({
+                    ...f,
+                    deviceGroupId: e.target.value,
+                  }))
+                }
+                className="mt-1 h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-[#0052a5] focus:outline-none"
+              >
+                <option value="">Без группы</option>
+                {assignableDeviceGroups.map((dg) => (
+                  <option key={dg.id} value={String(dg.id)}>
+                    {dg.name} ({dg.code})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700">
+                Ответственный пользователь
+              </label>
+              <select
+                value={deviceForm.assignedUserId}
+                onChange={(e) =>
+                  setDeviceForm((f) => ({
+                    ...f,
+                    assignedUserId: e.target.value,
+                  }))
+                }
+                className="mt-1 h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-[#0052a5] focus:outline-none"
+              >
+                <option value="">Не закреплён</option>
+                {users.map((u) => (
+                  <option key={u.id} value={String(u.id)}>
+                    {u.fullName} ({u.username})
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <div>
+              <label className="block text-xs font-medium text-slate-700">
+                Статус
+              </label>
+              <select
+                value={deviceForm.status}
+                onChange={(e) =>
+                  setDeviceForm((f) => ({
+                    ...f,
+                    status: e.target.value as DeviceStatus,
+                  }))
+                }
+                className="mt-1 h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-[#0052a5] focus:outline-none"
+              >
+                <option value="online">В сети</option>
+                <option value="busy">Сессия активна</option>
+                <option value="offline">Не в сети</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700">
+                Версия клиента
+              </label>
+              <input
+                type="text"
+                value={deviceForm.clientVersion}
+                onChange={(e) =>
+                  setDeviceForm((f) => ({
+                    ...f,
+                    clientVersion: e.target.value,
+                  }))
+                }
+                placeholder="1.3.7"
+                className="mt-1 h-9 w-full rounded-lg border border-slate-200 px-3 font-mono text-sm text-slate-900 focus:border-[#0052a5] focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700">
+                Теги
+              </label>
+              <input
+                type="text"
+                value={deviceForm.tags}
+                onChange={(e) =>
+                  setDeviceForm((f) => ({ ...f, tags: e.target.value }))
+                }
+                placeholder="офис, этаж-3"
+                className="mt-1 h-9 w-full rounded-lg border border-slate-200 px-3 text-sm text-slate-900 focus:border-[#0052a5] focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <div>
+              <label className="block text-xs font-medium text-slate-700">
+                Порт VNC (переопред.)
+              </label>
+              <input
+                type="number"
+                min={1}
+                max={65535}
+                value={deviceForm.vncPortOverride}
+                onChange={(e) =>
+                  setDeviceForm((f) => ({ ...f, vncPortOverride: e.target.value }))
+                }
+                placeholder="Из группы (5950)"
+                className="mt-1 h-9 w-full rounded-lg border border-slate-200 px-3 font-mono text-sm text-slate-900 focus:border-[#0052a5] focus:outline-none tabular-nums"
+              />
+            </div>
+
+            <div className="sm:col-span-2">
+              <label className="block text-xs font-medium text-slate-700">
+                Отпечаток TLS-сертификата агента (SHA-256, необязательно)
+              </label>
+              <input
+                type="text"
+                value={deviceForm.agentCertFingerprint}
+                onChange={(e) =>
+                  setDeviceForm((f) => ({
+                    ...f,
+                    agentCertFingerprint: e.target.value,
+                  }))
+                }
+                placeholder="SHA256:... (для pinning внутри LAN)"
+                className="mt-1 h-9 w-full rounded-lg border border-slate-200 px-3 font-mono text-xs text-slate-900 focus:border-[#0052a5] focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3.5 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <label className="block text-xs font-semibold text-slate-800">
+                Индивидуальный пароль настроек агента (необязательно)
+              </label>
+              {editingDevice?.hasUnattendedPassword && (
+                <span className="text-[11px] font-medium text-emerald-700">
+                  Задан индивидуальный пароль
+                </span>
+              )}
+            </div>
+            <input
+              type="password"
+              autoComplete="new-password"
+              disabled={deviceForm.clearUnattendedPassword}
+              value={deviceForm.unattendedPassword}
+              onChange={(e) =>
+                setDeviceForm((f) => ({
+                  ...f,
+                  unattendedPassword: e.target.value,
+                }))
+              }
+              placeholder={
+                editingDevice?.hasUnattendedPassword
+                  ? 'Оставьте пустым, чтобы сохранить текущий'
+                  : 'Переопределяет пароль группы / «Все компьютеры»'
+              }
+              className="h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-[#0052a5] focus:outline-none disabled:bg-slate-100 disabled:text-slate-400"
+            />
+            <p className="text-[11px] text-slate-500">
+              Приоритет подстановки: пароль компьютера → пароль группы компьютера → пароль группы «Все компьютеры».
+            </p>
+            {editingDevice?.hasUnattendedPassword && (
+              <label className="flex items-center gap-2 text-xs text-red-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={deviceForm.clearUnattendedPassword}
+                  onChange={(e) =>
+                    setDeviceForm((f) => ({
+                      ...f,
+                      clearUnattendedPassword: e.target.checked,
+                      ...(e.target.checked ? { unattendedPassword: '' } : {}),
+                    }))
+                  }
+                  className="h-3.5 w-3.5 rounded border-slate-300 text-red-600 focus:ring-red-600"
+                />
+                <span>Очистить индивидуальный пароль (использовать пароль группы)</span>
+              </label>
+            )}
+          </div>
+
+          <div className="flex items-center justify-end gap-3 border-t border-slate-100 pt-4">
+            <button
+              type="button"
+              onClick={() => setDeviceModalOpen(false)}
+              className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+            >
+              Отмена
+            </button>
+            <button
+              type="submit"
+              disabled={busy}
+              className="rounded-lg bg-[#0052a5] px-4 py-2 text-sm font-medium text-white hover:bg-[#003d7d] disabled:opacity-50"
+            >
+              {busy
+                ? 'Сохранение...'
+                : editingDevice
+                  ? 'Сохранить'
+                  : 'Добавить компьютер'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      <ConfirmDialog
+        open={Boolean(deletingGroup)}
+        title="Удалить группу компьютеров?"
+        description={
+          deletingGroup
+            ? `Группа «${deletingGroup.name}» и все правила доступа к ней будут удалены. Компьютеры группы останутся в каталоге без привязки к группе.`
+            : ''
+        }
+        busy={busy}
+        onCancel={() => setDeletingGroup(null)}
+        onConfirm={handleDeleteGroupConfirm}
+      />
+
+      <ConfirmDialog
+        open={Boolean(deletingDevice)}
+        title="Удалить компьютер?"
+        description={
+          deletingDevice
+            ? `Устройство ${deletingDevice.hostname} (ID: ${deletingDevice.deviceId}) будет удалено из консоли.`
+            : ''
+        }
+        busy={busy}
+        onCancel={() => setDeletingDevice(null)}
+        onConfirm={handleDeleteDeviceConfirm}
+      />
+    </div>
+  );
+}

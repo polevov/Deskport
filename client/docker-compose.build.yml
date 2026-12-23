@@ -1,0 +1,18 @@
+services:
+  client-builder:
+    build:
+      context: .
+      dockerfile: Dockerfile.builder
+    image: deskport-client-builder:latest
+    environment:
+      # Версия клиентских пакетов
+      VERSION: ${VERSION:-2.0.0}
+      # Значения по умолчанию, вшиваемые в бинарник (переопределяются agent.json)
+      DEFAULT_SERVER_URL: ${DEFAULT_SERVER_URL:-https://deskport.corp.local}
+      DEFAULT_VNC_PORT: ${DEFAULT_VNC_PORT:-5950}
+      DEFAULT_GROUP_CODE: ${DEFAULT_GROUP_CODE:-}
+      # Цели сборки: all или список через пробел:
+      # windows-x64 windows-x32 ubuntu-x64 ubuntu-x32 opensuse-x64 opensuse-x32
+      TARGETS: ${TARGETS:-all}
+    volumes:
+      - ../dist-clients:/out

@@ -1,0 +1,1776 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Дескпорт — ОАО «Уралтрубпром»</title>
+  <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+  <link rel="icon" type="image/x-icon" sizes="16x16 32x32" href="/favicon.ico" />
+  <link rel="shortcut icon" href="/favicon.ico" />
+  <style>
+    :root {
+      --navy: #04254a;
+      --navy-2: #0a3c74;
+      --navy-dark: #041b36;
+      --blue: #0b66b8;
+      --blue-hover: #09559b;
+      --cta-1: #1187d4;
+      --cta-2: #0c72b8;
+      --cyan: #5ec2f2;
+      --bg: #f1f6fb;
+      --card: #ffffff;
+      --border: #dbe7f3;
+      --text: #04254a;
+      --muted: #546e8a;
+      --ok: #15803d;
+      --ok-bg: #dcfce7;
+      --warn: #b45309;
+      --warn-bg: #fef3c7;
+      --err: #b91c1c;
+      --err-bg: #fee2e2;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Roboto, Arial, sans-serif;
+      background: var(--bg); color: var(--text); font-size: 14px; overflow: hidden;
+    }
+    .hidden { display: none !important; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+
+    /* Фирменный ребристый стальной баннер ОАО «Уралтрубпром» */
+    .corp-ribbed {
+      background:
+        repeating-linear-gradient(
+          90deg,
+          rgba(255, 255, 255, 0.038) 0px,
+          rgba(255, 255, 255, 0.038) 1px,
+          transparent 1px,
+          transparent 22px
+        ),
+        linear-gradient(105deg, #07182f 0%, #06244f 36%, #0a4c8d 66%, #07182f 100%);
+      border-bottom: 1px solid #0e3a6d;
+      color: #fff;
+    }
+    .corp-lockup { display: flex; align-items: center; gap: 14px; flex-shrink: 0; }
+    .corp-motto { text-align: right; font-size: 10.5px; line-height: 1.28; color: rgba(214, 233, 251, 0.82); }
+    .corp-wordmark { text-align: right; line-height: 1; }
+    .corp-wordmark-main { font-size: 17px; font-weight: 800; letter-spacing: 0.04em; color: #fff; }
+    .corp-wordmark-sub { margin-top: 2px; font-size: 8.5px; font-weight: 600; letter-spacing: 0.06em; color: var(--cyan); }
+    .corp-divider { width: 1px; height: 26px; background: rgba(255, 255, 255, 0.22); flex-shrink: 0; }
+    @media (max-width: 900px) { .corp-motto { display: none; } }
+
+    /* Login */
+    #loginView {
+      min-height: 100%; display: flex; flex-direction: column;
+      background: var(--bg); overflow: auto;
+    }
+    .login-banner {
+      padding: 10px 24px; display: flex; align-items: center; justify-content: space-between;
+      gap: 16px; flex-shrink: 0;
+    }
+    .login-banner-left { display: flex; align-items: center; gap: 10px; }
+    .login-banner-left img { width: 28px; height: 28px; border-radius: 6px; }
+    .login-banner-title { font-size: 15px; font-weight: 700; color: #fff; }
+    .login-banner-sub { font-size: 11px; color: #b9d4ee; }
+    .login-stage {
+      flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
+      padding: 28px 16px 36px;
+    }
+    .login-card {
+      width: 100%; max-width: 440px; background: var(--card);
+      border-radius: 16px; box-shadow: 0 12px 36px rgba(10, 38, 74, 0.12);
+      overflow: hidden; border: 1px solid var(--border); border-top: 3px solid var(--cta-1);
+    }
+    .login-head {
+      background: #fff; color: var(--navy); padding: 24px 28px 6px;
+      display: flex; align-items: center; gap: 14px;
+    }
+    .login-icon-box {
+      width: 48px; height: 48px; border-radius: 12px;
+      background: #e8f3fc; border: 1px solid #b6d9f6;
+      display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+    }
+    .login-head img { width: 28px; height: 28px; border-radius: 6px; }
+    .login-head h1 { margin: 0; font-size: 20px; font-weight: 700; color: var(--navy); letter-spacing: -0.01em; }
+    .login-head p { margin: 2px 0 0; font-size: 12px; color: var(--muted); }
+    .login-body { padding: 18px 28px 26px; }
+    .login-foot { margin-top: 18px; font-size: 12px; color: #64809e; text-align: center; }
+    .field { margin-bottom: 13px; }
+    .field label { display: block; font-size: 12px; font-weight: 600; color: #0f2947; margin-bottom: 5px; }
+    .input {
+      width: 100%; height: 38px; padding: 0 12px; border: 1px solid #c8d9e9;
+      border-radius: 8px; font-size: 13.5px; background: #fff; color: var(--navy); outline: none;
+      transition: border-color .15s, box-shadow .15s;
+    }
+    .input:focus { border-color: var(--cta-1); box-shadow: 0 0 0 3px rgba(17, 135, 212, 0.16); }
+    .pwd-wrap { position: relative; }
+    .pwd-toggle {
+      position: absolute; right: 6px; top: 50%; transform: translateY(-50%);
+      border: 0; background: transparent; color: #546e8a; cursor: pointer; font-size: 12px; padding: 4px 6px;
+    }
+    .pwd-toggle:hover { color: var(--navy); }
+    .check-row { display: flex; align-items: flex-start; gap: 8px; font-size: 11.5px; color: var(--muted); margin: 8px 0 10px; cursor: pointer; line-height: 1.35; }
+    .check-row input { margin-top: 2px; }
+    .check-between { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 8px 0 6px; }
+    .check-between .check-row { margin: 0; align-items: center; }
+    .link-btn { border: 0; background: transparent; color: #0b66b8; font-size: 11.5px; font-weight: 600; cursor: pointer; padding: 2px 4px; text-decoration: underline; }
+    .link-btn:hover { color: #04254a; }
+    .saved-hint { margin: 5px 0 0; font-size: 11px; color: #0b66b8; line-height: 1.3; }
+
+    /* Buttons */
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+      height: 34px; padding: 0 13px; border-radius: 8px; border: 1px solid transparent;
+      font-size: 12.5px; font-weight: 600; cursor: pointer; white-space: nowrap;
+      transition: background .15s, border-color .15s, opacity .15s, filter .15s, box-shadow .15s;
+    }
+    .btn:disabled { opacity: .52; cursor: not-allowed; }
+    .btn-sm { height: 28px; padding: 0 10px; font-size: 11.5px; }
+    .btn-primary {
+      background: linear-gradient(180deg, var(--cta-1) 0%, var(--cta-2) 100%);
+      color: #fff; box-shadow: 0 3px 10px rgba(12, 114, 184, 0.24);
+    }
+    .btn-primary:hover:not(:disabled) { filter: brightness(1.06); box-shadow: 0 5px 14px rgba(12, 114, 184, 0.32); }
+    .btn-secondary { background: #fff; color: #0b5da0; border-color: #cce0f4; }
+    .btn-secondary:hover:not(:disabled) { background: #eef6fd; border-color: #9dc5ec; }
+    .btn-danger { background: #b91c1c; color: #fff; }
+    .btn-danger:hover:not(:disabled) { background: #991b1b; }
+    .btn-ghost { background: rgba(255,255,255,.1); color: #fff; border-color: rgba(255,255,255,.26); }
+    .btn-ghost:hover:not(:disabled) { background: rgba(255,255,255,.2); }
+    .btn-ghost.active { background: linear-gradient(180deg, var(--cta-1) 0%, var(--cta-2) 100%); border-color: #38a6ef; color: #fff; }
+    .btn-warn { background: rgba(217,119,6,.28); color: #fde68a; border-color: rgba(251,191,36,.45); }
+    .btn-warn:hover:not(:disabled) { background: rgba(217,119,6,.42); }
+    .btn-block { width: 100%; height: 42px; font-size: 13.5px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; }
+    .alert { padding: 10px 12px; border-radius: 8px; font-size: 12.5px; margin-bottom: 12px; background: var(--err-bg); color: var(--err); border: 1px solid #fecaca; }
+    .alert-ok { background: var(--ok-bg); color: var(--ok); border-color: #bbf7d0; }
+
+    /* Shell + Unified Header Tab Bar */
+    #appShell { display: flex; flex-direction: column; width: 100%; height: 100%; }
+    .tabbar {
+      height: 44px; padding: 0 12px; color: #c7d6ea;
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      flex-shrink: 0;
+    }
+    .tab-list {
+      display: flex; align-items: flex-end; gap: 4px; flex: 1; min-width: 0;
+      height: 100%; overflow-x: auto; scrollbar-width: thin;
+    }
+    .tab-item {
+      display: inline-flex; align-items: center; gap: 6px;
+      height: 32px; max-width: 245px; min-width: 112px;
+      padding: 0 8px 0 12px; border-radius: 7px 7px 0 0;
+      background: rgba(255,255,255,.07); color: #cde0f5;
+      font-size: 12.5px; font-weight: 600; cursor: pointer;
+      border: 1px solid rgba(255,255,255,.1); border-bottom: 0; user-select: none; flex-shrink: 0;
+      transition: background .15s, color .15s;
+    }
+    .tab-item:hover { background: rgba(255,255,255,.14); color: #fff; }
+    .tab-item.active { background: #0d4a88; color: #fff; border-color: #38a6ef; height: 35px; }
+    .tab-item.home-tab { min-width: 126px; padding-right: 12px; }
+    .tab-item.home-tab.active { background: #f1f6fb; color: #04254a; border-color: #f1f6fb; }
+    .tab-dot { width: 7px; height: 7px; border-radius: 50%; background: #94a3b8; flex-shrink: 0; }
+    .tab-dot.connecting { background: #f59e0b; }
+    .tab-dot.online { background: #22c55e; }
+    .tab-dot.error { background: #ef4444; }
+    .tab-kind { font-size: 9.5px; font-weight: 700; padding: 1px 4px; border-radius: 3px; background: rgba(255,255,255,.16); color: #eaf4ff; text-transform: uppercase; flex-shrink: 0; }
+    .tab-kind.sftp { background: rgba(14,165,233,.32); color: #bae6fd; }
+    .tab-kind.ssh { background: rgba(16,185,129,.32); color: #a7f3d0; }
+    .tab-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+    .tab-close {
+      border: 0; background: transparent; color: #9ab0cc; width: 18px; height: 18px;
+      border-radius: 4px; display: inline-flex; align-items: center; justify-content: center;
+      font-size: 14px; line-height: 1; cursor: pointer; padding: 0; flex-shrink: 0;
+    }
+    .tab-close:hover { background: rgba(239,68,68,.28); color: #fff; }
+    .tabbar-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+    .tab-count { font-size: 11.5px; color: #9fd4f5; white-space: nowrap; }
+    .user-meta { font-size: 12.5px; font-weight: 600; color: #eaf4ff; white-space: nowrap; max-width: 160px; overflow: hidden; text-overflow: ellipsis; }
+    .tabbar-actions .btn { height: 29px; padding: 0 11px; font-size: 12px; }
+    #tabPanels { flex: 1; position: relative; min-height: 0; overflow: hidden; }
+
+    /* Main list — корпоративный стиль ОАО «Уралтрубпром» */
+    #mainView { display: flex; flex-direction: column; height: 100%; background: var(--bg); }
+    .workspace { flex: 1; display: flex; flex-direction: column; padding: 14px 18px 18px; overflow: hidden; }
+    .toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+    .search-box { flex: 1; min-width: 240px; position: relative; }
+    .search-box input { padding-left: 32px; background: #fff; border-color: #d4e2f0; box-shadow: 0 1px 3px rgba(10,38,74,.04); }
+    .search-ico { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: #546e8a; font-size: 14px; pointer-events: none; }
+    .server-chip { font-size: 11.5px; color: #546e8a; white-space: nowrap; padding: 6px 10px; background: #fff; border: 1px solid #d4e2f0; border-radius: 8px; }
+    .stats { font-size: 12.5px; color: var(--muted); white-space: nowrap; padding: 6px 12px; background: #fff; border: 1px solid #d4e2f0; border-radius: 8px; }
+    .stats b { color: var(--navy); }
+    .table-wrap {
+      flex: 1; background: var(--card); border: 1px solid var(--border);
+      border-radius: 14px; overflow: auto;
+      box-shadow: 0 4px 18px rgba(10, 38, 74, 0.06);
+    }
+    table { width: 100%; border-collapse: collapse; min-width: 900px; }
+    thead th {
+      position: sticky; top: 0; z-index: 2;
+      background: #04254a; color: #f8fbff;
+      font-size: 12px; font-weight: 700; letter-spacing: 0.15px;
+      text-align: left; padding: 12px 12px; border-bottom: 1px solid #0e3a6d;
+    }
+    tbody td { padding: 10px 12px; border-bottom: 1px solid #e7eef6; vertical-align: middle; font-size: 13px; color: #0f2947; }
+    tbody td:first-child { color: #0b76c2; font-weight: 700; }
+    tbody tr:hover { background: #f3f8fe; }
+    .status-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; background: #94a3b8; }
+    .status-dot.online { background: #16a34a; }
+    .row-actions { display: inline-flex; gap: 6px; justify-content: flex-end; }
+    .empty-row { text-align: center; padding: 48px 16px; color: var(--muted); }
+    .open-pill { display: inline-block; margin-left: 5px; padding: 1px 6px; border-radius: 5px; font-size: 10px; font-weight: 700; background: #e8f3fc; color: #0b66b8; border: 1px solid #b6d9f6; }
+
+    /* Shared Pane Chrome */
+    .vnc-pane { position: absolute; inset: 0; display: flex; flex-direction: column; background: #091322; color: #e2e8f0; }
+    .vnc-bar {
+      min-height: 44px; background: #04254a; color: #fff; padding: 4px 10px;
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      flex-wrap: wrap; border-bottom: 1px solid #0e3a6d; flex-shrink: 0;
+    }
+    .vnc-title { display: flex; align-items: center; gap: 7px; min-width: 0; flex-wrap: wrap; }
+    .vnc-host { font-weight: 700; font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 210px; }
+    .vnc-sub { font-size: 11.5px; color: #b9d4ee; white-space: nowrap; }
+    .vnc-badge { font-size: 11px; font-weight: 600; padding: 2px 7px; border-radius: 4px; background: rgba(255,255,255,.12); color: #e2e8f0; white-space: nowrap; }
+    .vnc-badge.ok { background: rgba(22,163,74,.28); color: #86efac; }
+    .vnc-badge.warn { background: rgba(217,119,6,.28); color: #fde68a; }
+    .vnc-badge.err { background: rgba(220,38,38,.32); color: #fca5a5; }
+    .vnc-controls { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+    .vnc-controls .btn { height: 29px; padding: 0 9px; font-size: 11.5px; }
+    .vnc-select {
+      height: 29px; padding: 0 7px; border-radius: 6px;
+      background: rgba(255,255,255,.1); color: #fff; border: 1px solid rgba(255,255,255,.22);
+      font-size: 11.5px; font-weight: 600; outline: none; cursor: pointer;
+    }
+    .vnc-select option { background: #04254a; color: #fff; }
+    .vnc-stage { flex: 1; display: flex; align-items: center; justify-content: center; overflow: auto; position: relative; outline: none; background: #091322; min-height: 0; }
+    .rfb-canvas { background: #0b1626; cursor: default; outline: none; box-shadow: 0 8px 36px rgba(0,0,0,.45); }
+    .rfb-canvas.fit { max-width: 100%; max-height: 100%; width: auto; height: auto; object-fit: contain; }
+    .vnc-overlay {
+      position: absolute; inset: 0; display: flex; flex-direction: column;
+      align-items: center; justify-content: center; gap: 12px;
+      background: rgba(9,19,34,.9); color: #e2e8f0; text-align: center; padding: 24px; z-index: 5;
+    }
+    .overlay-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+
+    /* File drawer & SFTP tab */
+    .files-drawer {
+      position: absolute; top: 0; right: 0; bottom: 0; width: 470px; max-width: 96%;
+      background: #0f1d31; color: #e2e8f0; border-left: 1px solid #234166;
+      box-shadow: -12px 0 32px rgba(0,0,0,.45); display: flex; flex-direction: column; z-index: 8;
+    }
+    .files-head { padding: 10px 12px; background: #04254a; border-bottom: 1px solid #1e3a5f; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .files-title { font-size: 13px; font-weight: 700; color: #fff; }
+    .files-sub { font-size: 11px; color: #9db4d0; }
+    .files-bar { padding: 8px 10px; border-bottom: 1px solid #1e3a5f; display: flex; flex-direction: column; gap: 6px; background: #11243d; }
+    .files-roots { display: flex; flex-wrap: wrap; gap: 4px; }
+    .root-chip { height: 24px; padding: 0 8px; border-radius: 4px; border: 1px solid #2a4c78; background: #183254; color: #dce7f5; font-size: 11px; font-weight: 600; cursor: pointer; }
+    .root-chip:hover { background: #224675; color: #fff; }
+    .files-path-row, .files-mkdir-row { display: flex; gap: 5px; align-items: center; }
+    .files-input { flex: 1; height: 30px; padding: 0 8px; border-radius: 5px; border: 1px solid #2a4c78; background: #091526; color: #f1f5f9; font-size: 12px; outline: none; }
+    .files-input:focus { border-color: #3b82f6; }
+    .files-actions { display: flex; gap: 5px; flex-wrap: wrap; align-items: center; }
+    .files-status { padding: 6px 10px; font-size: 11.5px; border-bottom: 1px solid #1e3a5f; background: #0d1a2c; color: #cbd5e1; }
+    .files-status.err { background: #3b1219; color: #fecaca; }
+    .files-status.ok { background: #103221; color: #bbf7d0; }
+    .files-progress { height: 4px; background: #1e3a5f; width: 100%; overflow: hidden; }
+    .files-progress > div { height: 100%; background: #1187d4; width: 0%; transition: width .12s; }
+    .files-list { flex: 1; overflow: auto; }
+    .files-table { width: 100%; min-width: 0; border-collapse: collapse; font-size: 12px; }
+    .files-table th { position: sticky; top: 0; background: #132844; color: #9db4d0; font-size: 10.5px; text-transform: uppercase; letter-spacing: .3px; padding: 7px 8px; border-bottom: 1px solid #234166; text-align: left; }
+    .files-table td { padding: 7px 8px; border-bottom: 1px solid #182f4d; color: #e2e8f0; vertical-align: middle; }
+    .files-table tbody tr:hover { background: #163052; }
+    .file-link { background: transparent; border: 0; color: #93c5fd; font-size: 12px; font-weight: 600; cursor: pointer; text-align: left; padding: 0; word-break: break-all; }
+    .file-link:hover { color: #dbeafe; text-decoration: underline; }
+    .file-name { word-break: break-all; color: #f1f5f9; }
+    .file-dl-btn { height: 24px; padding: 0 8px; font-size: 11px; border-radius: 4px; border: 1px solid #2c5b91; background: #0c72b8; color: #fff; cursor: pointer; font-weight: 600; }
+    .file-dl-btn:hover { background: #1187d4; }
+    .file-del-btn { height: 24px; padding: 0 7px; font-size: 11px; border-radius: 4px; border: 1px solid #7f1d1d; background: rgba(185,28,28,.25); color: #fca5a5; cursor: pointer; font-weight: 600; }
+    .file-del-btn:hover { background: #991b1b; color: #fff; }
+
+    /* Auth Card for SSH & SFTP tabs */
+    .dark-auth-wrap { flex: 1; display: flex; align-items: center; justify-content: center; padding: 24px; overflow: auto; }
+    .dark-auth-card { width: 100%; max-width: 440px; background: #102036; border: 1px solid #244064; border-radius: 10px; padding: 20px 22px; }
+    .dark-auth-card h3 { margin: 0 0 4px; font-size: 15px; color: #fff; }
+    .dark-auth-card p { margin: 0 0 14px; font-size: 12px; color: #9db4d0; }
+    .dark-auth-card label { display: block; font-size: 11.5px; color: #c7d6ea; font-weight: 600; margin-bottom: 4px; }
+    .dark-auth-grid { display: grid; grid-template-columns: 1fr 90px; gap: 8px; }
+    .dark-textarea { width: 100%; height: 68px; padding: 6px 8px; border-radius: 5px; border: 1px solid #2a4c78; background: #091526; color: #f1f5f9; font-size: 11.5px; resize: vertical; outline: none; }
+
+    /* Built-in SSH Terminal */
+    .ssh-wrap { flex: 1; display: flex; flex-direction: column; min-height: 0; background: #070e18; }
+    .ssh-output {
+      flex: 1; margin: 0; padding: 12px 14px; overflow: auto;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 13px; line-height: 1.45; color: #d1fae5; background: #070e18;
+      white-space: pre-wrap; word-break: break-word;
+    }
+    .ssh-input-bar {
+      display: flex; gap: 6px; padding: 8px 10px; background: #0c1a2e;
+      border-top: 1px solid #1e3a5f; align-items: center; flex-shrink: 0;
+    }
+    .ssh-prompt { color: #38bdf8; font-weight: 700; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 13px; }
+    .ssh-cmd {
+      flex: 1; height: 32px; padding: 0 10px; border-radius: 5px;
+      border: 1px solid #2a4c78; background: #070e18; color: #f8fafc;
+      font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 13px; outline: none;
+    }
+    .ssh-cmd:focus { border-color: #38bdf8; }
+  </style>
+</head>
+<body>
+  <!-- Экран входа в корпоративном стиле ОАО «Уралтрубпром» -->
+  <section id="loginView">
+    <header class="corp-ribbed login-banner" style="justify-content:flex-end;">
+      <div class="corp-lockup">
+        <div class="corp-motto">
+          <div>Смелость в новаторстве.</div>
+          <div>Гарантии в мастерстве.</div>
+        </div>
+        <div class="corp-wordmark">
+          <div class="corp-wordmark-main">УРАЛТРУБПРОМ</div>
+          <div class="corp-wordmark-sub">ОАО «УРАЛЬСКИЙ ТРУБНЫЙ ЗАВОД»</div>
+        </div>
+      </div>
+    </header>
+
+    <div class="login-stage">
+      <div class="login-card">
+        <div class="login-head">
+          <div class="login-icon-box">
+            <img src="/icon.svg" alt="Дескпорт" />
+          </div>
+          <div>
+            <h1>Вход в систему</h1>
+            <p id="loginVersion">Дескпорт ОАО «Уралтрубпром»</p>
+          </div>
+        </div>
+        <form id="loginForm" class="login-body" autocomplete="off">
+          <div id="loginError" class="alert hidden"></div>
+          <div class="field">
+            <label for="serverUrl">Адрес сервера Дескпорт</label>
+            <input id="serverUrl" class="input mono" type="url" placeholder="http://192.168.10.50:3030" autocomplete="off" required />
+          </div>
+          <div class="field">
+            <label for="username">Логин оператора</label>
+            <input id="username" class="input" type="text" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" placeholder="operator" required />
+          </div>
+          <div class="field">
+            <label for="password">Пароль</label>
+            <div class="pwd-wrap">
+              <input id="password" class="input" type="password" autocomplete="new-password" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" style="padding-right: 72px;" />
+              <button type="button" id="togglePwd" class="pwd-toggle">Показать</button>
+            </div>
+            <p id="savedPwdHint" class="saved-hint hidden">Пароль сохранён на этом компьютере. Нажмите «ВХОД» или введите новый.</p>
+          </div>
+          <div class="check-between">
+            <label class="check-row">
+              <input id="rememberPassword" type="checkbox" />
+              <span>Запомнить пароль на этом компьютере</span>
+            </label>
+            <button type="button" id="forgetPwdBtn" class="link-btn hidden">Забыть</button>
+          </div>
+          <label class="check-row" style="margin-bottom:16px;">
+            <input id="insecure" type="checkbox" />
+            <span>Пропустить проверку TLS-сертификата API (для локального стенда с самоподписанным сертификатом)</span>
+          </label>
+          <button id="loginBtn" type="submit" class="btn btn-primary btn-block">ВХОД</button>
+        </form>
+      </div>
+      <div class="login-foot">ОАО «Уралтрубпром» · Уральский трубный завод</div>
+    </div>
+  </section>
+
+  <!-- Рабочая область с единой шапкой вкладок -->
+  <div id="appShell" class="hidden">
+    <nav class="tabbar corp-ribbed" aria-label="Вкладки подключений">
+      <div id="tabList" class="tab-list">
+        <div id="homeTab" class="tab-item home-tab active" role="tab" tabindex="0">
+          <span class="tab-label">Компьютеры</span>
+        </div>
+      </div>
+      <div class="tabbar-actions">
+        <span id="tabCount" class="tab-count">Сеансов: 0</span>
+        <div class="corp-divider" style="height:20px;"></div>
+        <span class="user-meta" id="userMeta"></span>
+        <button id="installMenuBtn" class="btn btn-ghost hidden" type="button">В меню «Интернет»</button>
+        <button id="refreshBtn" class="btn btn-ghost" type="button">Обновить</button>
+        <button id="logoutBtn" class="btn btn-ghost" type="button">Выход</button>
+      </div>
+    </nav>
+
+    <div id="tabPanels">
+      <section id="mainView" style="height:100%;">
+        <main class="workspace">
+          <div id="mainNotice" class="alert hidden"></div>
+          <div class="toolbar">
+            <div class="search-box">
+              <span class="search-ico">⌕</span>
+              <input id="searchInput" class="input" type="search" placeholder="Поиск: ФИО, IP, имя хоста, инв. №..." />
+            </div>
+            <button id="searchBtn" class="btn btn-primary" type="button">Найти</button>
+            <div class="server-chip mono" id="serverMeta" title="Сервер Дескпорт">—</div>
+            <div class="stats" id="statsText">Всего: <b>0</b> · Онлайн: <b>0</b></div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th style="width:124px">ID устройства</th>
+                  <th style="width:180px">Имя хоста</th>
+                  <th style="width:155px">IP:Порт</th>
+                  <th style="width:115px">Инв. №</th>
+                  <th>ФИО пользователя</th>
+                  <th style="width:100px">Статус</th>
+                  <th style="width:230px; text-align:right">Подключение</th>
+                </tr>
+              </thead>
+              <tbody id="peersBody"></tbody>
+            </table>
+          </div>
+        </main>
+      </section>
+    </div>
+  </div>
+
+<script>
+(() => {
+  const qs = new URLSearchParams(location.search);
+  const TOKEN = qs.get('token') || sessionStorage.getItem('dp_token') || '';
+  if (TOKEN) sessionStorage.setItem('dp_token', TOKEN);
+
+  const DP_ENC_JPEG = -1000;
+  const DP_MSG_TYPE = 249;
+  const DP_SUB_QUALITY = 1;
+  const DP_SUB_FS_LIST = 2;
+  const DP_SUB_FS_DOWNLOAD = 3;
+  const DP_SUB_FS_UPLOAD_BEGIN = 4;
+  const DP_SUB_FS_UPLOAD_CHUNK = 5;
+  const DP_SUB_FS_UPLOAD_END = 6;
+  const DP_SUB_FS_MKDIR = 7;
+  const DP_SUB_MONITOR_LIST = 8;
+  const DP_SUB_MONITOR_SELECT = 9;
+
+  const DP_SUB_FS_LIST_RESP = 2;
+  const DP_SUB_FS_DL_START = 10;
+  const DP_SUB_FS_DL_CHUNK = 11;
+  const DP_SUB_FS_DL_END = 12;
+  const DP_SUB_FS_OP_RESULT = 13;
+  const DP_SUB_MONITOR_STATE = 14;
+
+  const FILE_CHUNK_SIZE = 64 * 1024;
+  const QUALITY_PRESETS = {
+    raw:      { mode: 'raw',  jpegQuality: 90, minIntervalMs: 40 },
+    balanced: { mode: 'jpeg', jpegQuality: 75, minIntervalMs: 70 },
+    low:      { mode: 'jpeg', jpegQuality: 45, minIntervalMs: 140 },
+    ultra:    { mode: 'jpeg', jpegQuality: 22, minIntervalMs: 260 },
+  };
+  const DEFAULT_QUALITY = (() => {
+    const saved = localStorage.getItem('dp_quality_preset') || 'raw';
+    return QUALITY_PRESETS[saved] ? saved : 'raw';
+  })();
+
+  const $ = (id) => document.getElementById(id);
+  const textEncoder = new TextEncoder();
+  const textDecoder = new TextDecoder();
+
+  const app = {
+    version: '', serverUrl: '', username: '',
+    peers: [], tabs: new Map(), activeTabId: 'home',
+    nextTabSeq: 1, nextReqSeq: 1,
+  };
+
+  function genReqId(prefix) { return `${prefix}_${app.nextReqSeq++}_${Date.now().toString(36)}`; }
+  function formatBytes(n) {
+    if (!Number.isFinite(n) || n <= 0) return '0 Б';
+    if (n < 1024) return n + ' Б';
+    if (n < 1048576) return (n / 1024).toFixed(1) + ' КБ';
+    if (n < 1073741824) return (n / 1048576).toFixed(2) + ' МБ';
+    return (n / 1073741824).toFixed(2) + ' ГБ';
+  }
+  function bytesToBase64(bytes) {
+    let bin = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    return btoa(bin);
+  }
+  function base64ToBytes(b64) {
+    const bin = atob(b64);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+  function stripAnsi(s) {
+    return (s || '').replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '').replace(/\x1b\][^\x07]*(\x07|\x1b\\)/g, '').replace(/\r\n/g, '\n');
+  }
+  function triggerBlobDownload(blob, fileName) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = fileName || 'download.bin';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+  }
+
+  async function api(path, opts = {}) {
+    const headers = Object.assign({ 'X-Deskport-Token': TOKEN }, opts.headers || {});
+    if (opts.body && !(opts.body instanceof ArrayBuffer) && !(opts.body instanceof Uint8Array) && !headers['Content-Type']) {
+      headers['Content-Type'] = 'application/json';
+    }
+    const res = await fetch(path, Object.assign({}, opts, { headers }));
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+    return data;
+  }
+
+  function showRoot(mode) {
+    $('loginView').classList.toggle('hidden', mode !== 'login');
+    $('appShell').classList.toggle('hidden', mode !== 'app');
+  }
+  function setNotice(el, msg, ok = false) {
+    if (!msg) { el.classList.add('hidden'); return; }
+    el.textContent = msg; el.classList.remove('hidden'); el.classList.toggle('alert-ok', ok);
+  }
+  function updateTabCount() { $('tabCount').textContent = `Сеансов: ${app.tabs.size}`; }
+
+  function setActiveTab(tabId) {
+    if (tabId !== 'home' && !app.tabs.has(tabId)) tabId = 'home';
+    app.activeTabId = tabId;
+    $('homeTab').classList.toggle('active', tabId === 'home');
+    $('mainView').classList.toggle('hidden', tabId !== 'home');
+    for (const [id, sess] of app.tabs.entries()) {
+      const isAct = id === tabId;
+      sess.tabEl.classList.toggle('active', isAct);
+      sess.paneEl.classList.toggle('hidden', !isAct);
+      if (isAct && sess.onFocus) setTimeout(() => sess.onFocus(), 0);
+    }
+    if (tabId === 'home') renderPeers();
+  }
+
+  function makeTabChip(kind, hostTitle, subText, onActivate, onClose) {
+    const tabEl = document.createElement('div');
+    tabEl.className = 'tab-item';
+    tabEl.setAttribute('role', 'tab');
+    tabEl.tabIndex = 0;
+    tabEl.title = `${hostTitle} (${subText})`;
+    const tabDot = document.createElement('span');
+    tabDot.className = 'tab-dot connecting';
+    const tabKind = document.createElement('span');
+    tabKind.className = 'tab-kind ' + kind;
+    tabKind.textContent = kind === 'vnc' ? 'VNC' : kind.toUpperCase();
+    const tabLabel = document.createElement('span');
+    tabLabel.className = 'tab-label';
+    tabLabel.textContent = hostTitle;
+    const tabClose = document.createElement('button');
+    tabClose.type = 'button'; tabClose.className = 'tab-close';
+    tabClose.title = 'Закрыть вкладку'; tabClose.textContent = '×';
+    tabEl.append(tabDot, tabKind, tabLabel, tabClose);
+    tabEl.onclick = onActivate;
+    tabClose.onclick = (e) => { e.stopPropagation(); onClose(); };
+    $('tabList').appendChild(tabEl);
+    return { tabEl, tabDot };
+  }
+
+  function closeTab(tabId) {
+    const sess = app.tabs.get(tabId);
+    if (!sess) return;
+    sess.closedByUser = true;
+    if (sess.cleanup) sess.cleanup();
+    const keys = Array.from(app.tabs.keys());
+    const idx = keys.indexOf(tabId);
+    app.tabs.delete(tabId);
+    sess.tabEl.remove();
+    sess.paneEl.remove();
+    updateTabCount();
+    if (app.activeTabId === tabId) setActiveTab(keys[idx - 1] || keys[idx + 1] || 'home');
+    else renderPeers();
+  }
+
+  function findTab(deviceId, kind) {
+    for (const sess of app.tabs.values()) {
+      if (sess.peer.deviceId === deviceId && sess.kind === kind) return sess;
+    }
+    return null;
+  }
+
+  function filterLocal(peers, query) {
+    const q = (query || '').trim().toLowerCase();
+    if (!q) return peers;
+    const qc = q.replace(/\s+/g, '');
+    return peers.filter((p) => {
+      const idc = (p.deviceId || '').toLowerCase().replace(/\s+/g, '');
+      return (p.userFullName || '').toLowerCase().includes(q)
+        || (p.inventoryNumber || '').toLowerCase().includes(q)
+        || (p.ipAddress || '').toLowerCase().includes(q)
+        || (p.hostname || '').toLowerCase().includes(q)
+        || (p.deviceId || '').toLowerCase().includes(q)
+        || (qc && idc.includes(qc));
+    });
+  }
+
+  function renderPeers() {
+    const body = $('peersBody');
+    const list = filterLocal(app.peers, $('searchInput').value);
+    const online = list.filter((p) => p.status === 'online').length;
+    $('statsText').innerHTML = `Всего: <b>${list.length}</b> · Онлайн: <b>${online}</b>`;
+    if (list.length === 0) {
+      body.innerHTML = '<tr><td colspan="7" class="empty-row">Компьютеры не найдены.</td></tr>';
+      return;
+    }
+    body.innerHTML = '';
+    for (const p of list) {
+      const tr = document.createElement('tr');
+      const vncTab = findTab(p.deviceId, 'vnc');
+      const sftpTab = findTab(p.deviceId, 'sftp');
+      const sshTab = findTab(p.deviceId, 'ssh');
+
+      const idTd = document.createElement('td'); idTd.className = 'mono'; idTd.textContent = p.deviceId || '—';
+      const hostTd = document.createElement('td'); hostTd.textContent = p.hostname || '—';
+      if (vncTab || sftpTab || sshTab) {
+        const pill = document.createElement('span'); pill.className = 'open-pill';
+        const cnt = [vncTab, sftpTab, sshTab].filter(Boolean).length;
+        pill.textContent = cnt > 1 ? `Вкладок: ${cnt}` : 'Открыт';
+        hostTd.appendChild(pill);
+      }
+      const ipTd = document.createElement('td'); ipTd.className = 'mono'; ipTd.textContent = `${p.ipAddress || '—'}:${p.vncPort || 5950}`;
+      const invTd = document.createElement('td'); invTd.className = 'mono'; invTd.textContent = p.inventoryNumber || '—';
+      const fioTd = document.createElement('td'); fioTd.textContent = p.userFullName || '—';
+      const stTd = document.createElement('td');
+      const dot = document.createElement('span'); dot.className = 'status-dot ' + (p.status === 'online' ? 'online' : '');
+      stTd.append(dot, document.createTextNode(p.status === 'online' ? 'Онлайн' : (p.status || 'Офлайн')));
+
+      const actTd = document.createElement('td'); actTd.style.textAlign = 'right';
+      const wrap = document.createElement('div'); wrap.className = 'row-actions';
+
+      const bVnc = document.createElement('button');
+      bVnc.type = 'button'; bVnc.className = vncTab ? 'btn btn-secondary btn-sm' : 'btn btn-primary btn-sm';
+      bVnc.textContent = vncTab ? 'VNC •' : 'Экран';
+      bVnc.onclick = (e) => { e.stopPropagation(); openVncTab(p); };
+
+      const bSftp = document.createElement('button');
+      bSftp.type = 'button'; bSftp.className = 'btn btn-secondary btn-sm';
+      bSftp.textContent = sftpTab ? 'SFTP •' : 'SFTP';
+      bSftp.title = 'Открыть файловый клиент SFTP';
+      bSftp.onclick = (e) => { e.stopPropagation(); openSftpTab(p); };
+
+      const bSsh = document.createElement('button');
+      bSsh.type = 'button'; bSsh.className = 'btn btn-secondary btn-sm';
+      bSsh.textContent = sshTab ? 'SSH •' : 'SSH';
+      bSsh.title = 'Открыть SSH-консоль';
+      bSsh.onclick = (e) => { e.stopPropagation(); openSshTab(p); };
+
+      wrap.append(bVnc, bSftp, bSsh);
+      actTd.appendChild(wrap);
+      tr.append(idTd, hostTd, ipTd, invTd, fioTd, stTd, actTd);
+      tr.ondblclick = () => openVncTab(p);
+      body.appendChild(tr);
+    }
+  }
+
+  async function loadPeers(query = '') {
+    setNotice($('mainNotice'), '');
+    try {
+      const url = query.trim() ? '/api/peers?q=' + encodeURIComponent(query.trim()) : '/api/peers';
+      const res = await api(url);
+      app.peers = Array.isArray(res.peers) ? res.peers : [];
+      renderPeers();
+    } catch (err) {
+      setNotice($('mainNotice'), err.message || 'Не удалось загрузить список компьютеров');
+    }
+  }
+
+  // ---- RFB ByteQueue ----
+  class ByteQueue {
+    constructor() { this.buf = new Uint8Array(0); this.off = 0; }
+    get len() { return this.buf.length - this.off; }
+    push(chunk) {
+      const rem = this.len;
+      const next = new Uint8Array(rem + chunk.length);
+      if (rem > 0) next.set(this.buf.subarray(this.off), 0);
+      next.set(chunk, rem);
+      this.buf = next; this.off = 0;
+    }
+    read(n) {
+      const out = this.buf.subarray(this.off, this.off + n);
+      this.off += n;
+      if (this.off === this.buf.length) { this.buf = new Uint8Array(0); this.off = 0; }
+      return out;
+    }
+    u8() { return this.read(1)[0]; }
+    u16() { const b = this.read(2); return (b[0] << 8) | b[1]; }
+    u32() { const b = this.read(4); return ((b[0] << 24) | (b[1] << 16) | (b[2] << 8) | b[3]) >>> 0; }
+    i32() { const b = this.read(4); return (b[0] << 24) | (b[1] << 16) | (b[2] << 8) | b[3]; }
+    skip(n) { this.read(n); }
+  }
+
+  function keysymFromEvent(e) {
+    switch (e.key) {
+      case 'Backspace': return 0xFF08; case 'Tab': return 0xFF09; case 'Enter': return 0xFF0D;
+      case 'Escape': return 0xFF1B; case 'Delete': return 0xFFFF; case 'Insert': return 0xFF63;
+      case 'Home': return 0xFF50; case 'End': return 0xFF57; case 'PageUp': return 0xFF55; case 'PageDown': return 0xFF56;
+      case 'ArrowLeft': return 0xFF51; case 'ArrowUp': return 0xFF52; case 'ArrowRight': return 0xFF53; case 'ArrowDown': return 0xFF54;
+      case 'Shift': return e.location === 2 ? 0xFFE2 : 0xFFE1;
+      case 'Control': return e.location === 2 ? 0xFFE4 : 0xFFE3;
+      case 'Alt': return e.location === 2 ? 0xFFEA : 0xFFE9;
+      case 'Meta': return e.location === 2 ? 0xFFEC : 0xFFEB;
+      case 'CapsLock': return 0xFFE5; case 'NumLock': return 0xFF7F; case 'ScrollLock': return 0xFF14;
+      case 'Pause': return 0xFF13; case 'ContextMenu': return 0xFF67;
+    }
+    if (/^F([1-9]|1[0-2])$/.test(e.key)) return 0xFFBE + (parseInt(e.key.slice(1), 10) - 1);
+    if (e.key.length === 1) {
+      const cp = e.key.codePointAt(0);
+      if (cp >= 0x20 && cp <= 0x7E) return cp;
+      if (cp >= 0xA0) return 0x01000000 + cp;
+    }
+    return 0;
+  }
+
+  // ===================== VNC TAB =====================
+  function openVncTab(peer) {
+    const existing = findTab(peer.deviceId, 'vnc');
+    if (existing) { setActiveTab(existing.id); return; }
+
+    const tabId = 'vnc_' + (app.nextTabSeq++);
+    const hostTitle = peer.hostname || peer.deviceId;
+    const subText = [peer.ipAddress + ':' + (peer.vncPort || 5950), peer.userFullName].filter(Boolean).join(' · ');
+    const { tabEl, tabDot } = makeTabChip('vnc', hostTitle, subText, () => setActiveTab(tabId), () => closeTab(tabId));
+
+    const paneEl = document.createElement('section');
+    paneEl.className = 'vnc-pane hidden';
+    paneEl.innerHTML = `
+      <div class="vnc-bar">
+        <div class="vnc-title">
+          <span class="vnc-host"></span>
+          <span class="vnc-sub mono"></span>
+          <span class="vnc-badge js-status">Подключение…</span>
+          <span class="vnc-badge warn hidden js-ro-badge">Только просмотр</span>
+        </div>
+        <div class="vnc-controls">
+          <select class="vnc-select hidden js-monitor" title="Выбор монитора на удалённом ПК"></select>
+          <select class="vnc-select js-quality" title="Качество изображения для медленных соединений">
+            <option value="raw">Качество: Высокое (Raw)</option>
+            <option value="balanced">Качество: Среднее (JPEG 75)</option>
+            <option value="low">Качество: Эконом (JPEG 45)</option>
+            <option value="ultra">Качество: Мин. трафик (JPEG 22)</option>
+          </select>
+          <button class="btn btn-ghost js-mode" type="button">Режим: Управление</button>
+          <button class="btn btn-ghost hidden js-files" type="button">Файлы</button>
+          <button class="btn btn-ghost js-open-ssh" type="button">SSH</button>
+          <button class="btn btn-ghost js-scale" type="button">По окну</button>
+          <button class="btn btn-ghost js-cad" type="button">Ctrl+Alt+Del</button>
+          <button class="btn btn-ghost js-fs" type="button">Полный экран</button>
+          <button class="btn btn-danger js-disconnect" type="button">Отключиться</button>
+        </div>
+      </div>
+      <div class="vnc-stage js-stage" tabindex="0">
+        <canvas class="rfb-canvas fit js-canvas" width="640" height="360" tabindex="0"></canvas>
+        <div class="vnc-overlay js-overlay">
+          <div class="js-overlay-text" style="font-size:15px; font-weight:600;">Подготовка подключения…</div>
+          <div class="overlay-actions">
+            <button class="btn btn-primary hidden js-retry" type="button">Повторить</button>
+            <button class="btn btn-secondary hidden js-back" type="button">Закрыть вкладку</button>
+          </div>
+        </div>
+        <aside class="files-drawer hidden js-drawer">
+          <div class="files-head">
+            <div>
+              <div class="files-title">Обмен файлами (без SFTP)</div>
+              <div class="files-sub">Прямой защищённый канал TLS 1.3 клиента</div>
+            </div>
+            <button class="btn btn-ghost js-files-close" type="button" style="height:26px; padding:0 8px;">✕</button>
+          </div>
+          <div class="files-bar">
+            <div class="files-roots js-roots"></div>
+            <div class="files-path-row">
+              <input class="files-input mono js-path" type="text" placeholder="Путь на удалённом ПК" />
+              <button class="btn btn-secondary btn-sm js-go" type="button">Перейти</button>
+            </div>
+            <div class="files-actions">
+              <button class="btn btn-ghost btn-sm js-up" type="button">↑ Вверх</button>
+              <button class="btn btn-ghost btn-sm js-refresh" type="button">Обновить</button>
+              <button class="btn btn-ghost btn-sm js-mkdir-toggle" type="button">+ Папка</button>
+              <label class="btn btn-primary btn-sm" style="cursor:pointer;">↑ Загрузить<input class="js-upload-input" type="file" style="display:none;" /></label>
+            </div>
+            <div class="files-mkdir-row hidden js-mkdir-row">
+              <input class="files-input js-mkdir-name" type="text" placeholder="Имя новой папки" />
+              <button class="btn btn-primary btn-sm js-mkdir-ok" type="button">Создать</button>
+              <button class="btn btn-ghost btn-sm js-mkdir-cancel" type="button">Отмена</button>
+            </div>
+          </div>
+          <div class="files-status js-fstatus">Нажмите «Обновить» для загрузки каталога.</div>
+          <div class="files-progress hidden js-fprog"><div></div></div>
+          <div class="files-list">
+            <table class="files-table">
+              <thead><tr><th>Имя</th><th style="width:76px">Размер</th><th style="width:105px">Изменён</th><th style="width:72px; text-align:right">Файл</th></tr></thead>
+              <tbody class="js-fbody"></tbody>
+            </table>
+          </div>
+        </aside>
+      </div>
+    `;
+    $('tabPanels').appendChild(paneEl);
+    paneEl.querySelector('.vnc-host').textContent = hostTitle;
+    paneEl.querySelector('.vnc-sub').textContent = subText;
+
+    const sess = {
+      id: tabId, kind: 'vnc', peer, tabEl, tabDot, paneEl,
+      statusEl: paneEl.querySelector('.js-status'),
+      roBadgeEl: paneEl.querySelector('.js-ro-badge'),
+      monitorEl: paneEl.querySelector('.js-monitor'),
+      qualityEl: paneEl.querySelector('.js-quality'),
+      modeBtn: paneEl.querySelector('.js-mode'),
+      filesBtn: paneEl.querySelector('.js-files'),
+      openSshBtn: paneEl.querySelector('.js-open-ssh'),
+      scaleBtn: paneEl.querySelector('.js-scale'),
+      cadBtn: paneEl.querySelector('.js-cad'),
+      fsBtn: paneEl.querySelector('.js-fs'),
+      disconnectBtn: paneEl.querySelector('.js-disconnect'),
+      stageEl: paneEl.querySelector('.js-stage'),
+      canvas: paneEl.querySelector('.js-canvas'),
+      overlayEl: paneEl.querySelector('.js-overlay'),
+      overlayTextEl: paneEl.querySelector('.js-overlay-text'),
+      retryBtn: paneEl.querySelector('.js-retry'),
+      backBtn: paneEl.querySelector('.js-back'),
+      drawerEl: paneEl.querySelector('.js-drawer'),
+      filesCloseBtn: paneEl.querySelector('.js-files-close'),
+      rootsEl: paneEl.querySelector('.js-roots'),
+      pathEl: paneEl.querySelector('.js-path'),
+      goBtn: paneEl.querySelector('.js-go'),
+      upBtn: paneEl.querySelector('.js-up'),
+      refreshFilesBtn: paneEl.querySelector('.js-refresh'),
+      mkdirToggleBtn: paneEl.querySelector('.js-mkdir-toggle'),
+      mkdirRowEl: paneEl.querySelector('.js-mkdir-row'),
+      mkdirNameEl: paneEl.querySelector('.js-mkdir-name'),
+      mkdirOkBtn: paneEl.querySelector('.js-mkdir-ok'),
+      mkdirCancelBtn: paneEl.querySelector('.js-mkdir-cancel'),
+      uploadInput: paneEl.querySelector('.js-upload-input'),
+      fStatusEl: paneEl.querySelector('.js-fstatus'),
+      fProgEl: paneEl.querySelector('.js-fprog'),
+      fProgBar: paneEl.querySelector('.js-fprog > div'),
+      fBodyEl: paneEl.querySelector('.js-fbody'),
+      ws: null, fbW: 640, fbH: 360, mouseMask: 0, scaleFit: true,
+      canControl: false, canFileTransfer: false, viewOnly: false,
+      qualityPreset: DEFAULT_QUALITY, connected: false, closedByUser: false,
+      drawChain: Promise.resolve(), curDir: '', parentDir: '', fsLoadedOnce: false,
+      downloads: new Map(), uploads: new Map(),
+      sendKey: null, sendPointer: null, sendDP: null, sendQuality: null,
+      requestDir: null, startDownload: null, uploadFile: null,
+      onFocus: () => { if (sess.connected) sess.canvas.focus(); },
+      cleanup: () => {
+        if (sess.ws) { const ws = sess.ws; sess.ws = null; try { ws.close(); } catch (_) {} }
+        if (document.fullscreenElement === sess.stageEl) document.exitFullscreen().catch(() => {});
+      },
+    };
+    sess.qualityEl.value = sess.qualityPreset;
+    app.tabs.set(tabId, sess);
+    updateTabCount();
+
+    const syncModeUI = () => {
+      const effectiveRO = !sess.canControl || sess.viewOnly;
+      sess.roBadgeEl.classList.toggle('hidden', !effectiveRO);
+      sess.roBadgeEl.textContent = sess.canControl ? 'Режим просмотра' : 'Только просмотр (права)';
+      sess.modeBtn.disabled = !sess.canControl;
+      sess.modeBtn.textContent = effectiveRO ? 'Режим: Просмотр' : 'Режим: Управление';
+      sess.modeBtn.classList.toggle('btn-warn', effectiveRO && sess.canControl);
+      sess.modeBtn.classList.toggle('btn-ghost', !(effectiveRO && sess.canControl));
+      sess.cadBtn.disabled = effectiveRO;
+    };
+    sess.syncModeUI = syncModeUI;
+    syncModeUI();
+
+    const setStatus = (text, kind) => {
+      sess.statusEl.textContent = text;
+      sess.statusEl.className = 'vnc-badge' + (kind ? ' ' + kind : '');
+      sess.tabDot.className = 'tab-dot ' + (kind === 'ok' ? 'online' : (kind === 'err' ? 'error' : 'connecting'));
+    };
+    const showOverlay = (text, showActions = false) => {
+      sess.overlayTextEl.textContent = text;
+      sess.retryBtn.classList.toggle('hidden', !showActions);
+      sess.backBtn.classList.toggle('hidden', !showActions);
+      sess.overlayEl.classList.remove('hidden');
+    };
+    const setFileStatus = (msg, kind = '') => {
+      sess.fStatusEl.textContent = msg;
+      sess.fStatusEl.className = 'files-status' + (kind ? ' ' + kind : '');
+    };
+    const setFileProgress = (pct, show) => {
+      sess.fProgEl.classList.toggle('hidden', !show);
+      if (show) sess.fProgBar.style.width = Math.max(0, Math.min(100, pct)) + '%';
+    };
+    sess.setStatus = setStatus; sess.showOverlay = showOverlay;
+    sess.setFileStatus = setFileStatus; sess.setFileProgress = setFileProgress;
+
+    sess.disconnectBtn.onclick = () => closeTab(tabId);
+    sess.backBtn.onclick = () => closeTab(tabId);
+    sess.retryBtn.onclick = () => startVncSession(sess);
+    sess.openSshBtn.onclick = () => openSshTab(peer);
+    sess.scaleBtn.onclick = () => {
+      sess.scaleFit = !sess.scaleFit;
+      sess.canvas.classList.toggle('fit', sess.scaleFit);
+      sess.scaleBtn.textContent = sess.scaleFit ? 'По окну' : '1:1';
+    };
+    sess.modeBtn.onclick = () => {
+      if (!sess.canControl) return;
+      sess.viewOnly = !sess.viewOnly;
+      if (sess.viewOnly && sess.mouseMask !== 0 && sess.sendPointer) { sess.sendPointer(0, 0, 0); sess.mouseMask = 0; }
+      syncModeUI();
+      if (!sess.viewOnly) sess.canvas.focus();
+    };
+    sess.qualityEl.onchange = () => {
+      const val = sess.qualityEl.value;
+      if (!QUALITY_PRESETS[val]) return;
+      sess.qualityPreset = val; localStorage.setItem('dp_quality_preset', val);
+      if (sess.sendQuality) sess.sendQuality(val);
+    };
+    sess.monitorEl.onchange = () => {
+      const idx = parseInt(sess.monitorEl.value, 10);
+      if (!Number.isNaN(idx) && sess.sendDP) sess.sendDP(DP_SUB_MONITOR_SELECT, { index: idx });
+    };
+    sess.cadBtn.onclick = () => {
+      if (!sess.sendKey || !sess.canControl || sess.viewOnly) return;
+      sess.sendKey(true, 0xFFE3); sess.sendKey(true, 0xFFE9); sess.sendKey(true, 0xFFFF);
+      sess.sendKey(false, 0xFFFF); sess.sendKey(false, 0xFFE9); sess.sendKey(false, 0xFFE3);
+    };
+    sess.fsBtn.onclick = () => {
+      if (document.fullscreenElement === sess.stageEl) document.exitFullscreen().catch(() => {});
+      else sess.stageEl.requestFullscreen().catch(() => {});
+    };
+    sess.filesBtn.onclick = () => {
+      const open = sess.drawerEl.classList.contains('hidden');
+      sess.drawerEl.classList.toggle('hidden', !open);
+      sess.filesBtn.classList.toggle('active', open);
+      if (open && !sess.fsLoadedOnce && sess.requestDir) { sess.fsLoadedOnce = true; sess.requestDir(''); }
+    };
+    sess.filesCloseBtn.onclick = () => {
+      sess.drawerEl.classList.add('hidden'); sess.filesBtn.classList.remove('active'); sess.canvas.focus();
+    };
+    sess.goBtn.onclick = () => sess.requestDir && sess.requestDir(sess.pathEl.value.trim());
+    sess.pathEl.addEventListener('keydown', (e) => { if (e.key === 'Enter' && sess.requestDir) sess.requestDir(sess.pathEl.value.trim()); });
+    sess.upBtn.onclick = () => sess.parentDir && sess.requestDir && sess.requestDir(sess.parentDir);
+    sess.refreshFilesBtn.onclick = () => sess.requestDir && sess.requestDir(sess.curDir || sess.pathEl.value.trim());
+    sess.mkdirToggleBtn.onclick = () => {
+      sess.mkdirRowEl.classList.toggle('hidden');
+      if (!sess.mkdirRowEl.classList.contains('hidden')) sess.mkdirNameEl.focus();
+    };
+    sess.mkdirCancelBtn.onclick = () => { sess.mkdirRowEl.classList.add('hidden'); sess.mkdirNameEl.value = ''; };
+    const submitMkdir = () => {
+      const name = sess.mkdirNameEl.value.trim();
+      if (!name || !sess.sendDP) return;
+      if (!sess.curDir) { setFileStatus('Сначала откройте каталог.', 'err'); return; }
+      sess.sendDP(DP_SUB_FS_MKDIR, { reqId: genReqId('mkdir'), dir: sess.curDir, name });
+      sess.mkdirRowEl.classList.add('hidden'); sess.mkdirNameEl.value = '';
+      setFileStatus('Создание папки «' + name + '»…');
+    };
+    sess.mkdirOkBtn.onclick = submitMkdir;
+    sess.mkdirNameEl.addEventListener('keydown', (e) => { if (e.key === 'Enter') submitMkdir(); if (e.key === 'Escape') sess.mkdirCancelBtn.click(); });
+    sess.uploadInput.onchange = async () => {
+      const file = sess.uploadInput.files && sess.uploadInput.files[0]; sess.uploadInput.value = '';
+      if (file && sess.uploadFile) await sess.uploadFile(file);
+    };
+
+    const canvas = sess.canvas;
+    const coords = (e) => {
+      const r = canvas.getBoundingClientRect();
+      return { x: (e.clientX - r.left) * (sess.fbW / (r.width || 1)), y: (e.clientY - r.top) * (sess.fbH / (r.height || 1)) };
+    };
+    const btnBit = (b) => (b === 0 ? 1 : b === 1 ? 2 : b === 2 ? 4 : 0);
+    canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+    canvas.addEventListener('mousemove', (e) => { if (!sess.sendPointer) return; const c = coords(e); sess.sendPointer(c.x, c.y, sess.mouseMask); });
+    canvas.addEventListener('mousedown', (e) => { canvas.focus(); if (!sess.sendPointer) return; sess.mouseMask |= btnBit(e.button); const c = coords(e); sess.sendPointer(c.x, c.y, sess.mouseMask); e.preventDefault(); });
+    canvas.addEventListener('mouseup', (e) => { if (!sess.sendPointer) return; sess.mouseMask &= ~btnBit(e.button); const c = coords(e); sess.sendPointer(c.x, c.y, sess.mouseMask); e.preventDefault(); });
+    canvas.addEventListener('wheel', (e) => {
+      if (!sess.sendPointer) return; const c = coords(e);
+      const bit = e.deltaY < 0 ? 8 : 16;
+      sess.sendPointer(c.x, c.y, sess.mouseMask | bit); sess.sendPointer(c.x, c.y, sess.mouseMask); e.preventDefault();
+    }, { passive: false });
+
+    sess.handleDPMessage = (subType, obj) => {
+      if (subType === DP_SUB_MONITOR_STATE) {
+        const mons = Array.isArray(obj.monitors) ? obj.monitors : [];
+        if (mons.length > 1) {
+          sess.monitorEl.innerHTML = '';
+          const optAll = document.createElement('option');
+          optAll.value = '-1'; optAll.textContent = 'Все мониторы';
+          sess.monitorEl.appendChild(optAll);
+          for (const m of mons) {
+            const opt = document.createElement('option');
+            opt.value = String(m.index);
+            opt.textContent = `${m.label}${m.primary ? ' ★' : ''} (${m.width}×${m.height})`;
+            sess.monitorEl.appendChild(opt);
+          }
+          sess.monitorEl.value = String(obj.active ?? 0);
+          sess.monitorEl.classList.remove('hidden');
+        } else {
+          sess.monitorEl.classList.add('hidden');
+        }
+      } else if (subType === DP_SUB_FS_LIST_RESP) {
+        setFileStatus(obj.error ? obj.error : `Каталог: ${obj.path || '/'} · элементов: ${(obj.entries || []).length}`, obj.error ? 'err' : 'ok');
+        sess.curDir = obj.path || sess.curDir; sess.parentDir = obj.parent || '';
+        sess.pathEl.value = sess.curDir; sess.upBtn.disabled = !sess.parentDir;
+        if (Array.isArray(obj.roots)) {
+          sess.rootsEl.innerHTML = '';
+          for (const rt of obj.roots) {
+            const chip = document.createElement('button'); chip.type = 'button'; chip.className = 'root-chip'; chip.textContent = rt.label;
+            chip.onclick = () => sess.requestDir && sess.requestDir(rt.path);
+            sess.rootsEl.appendChild(chip);
+          }
+        }
+        const tbody = sess.fBodyEl; tbody.innerHTML = '';
+        const entries = Array.isArray(obj.entries) ? obj.entries : [];
+        if (entries.length === 0) { tbody.innerHTML = '<tr><td colspan="4" style="text-align:center; padding:24px; color:#94a3b8;">Папка пуста</td></tr>'; return; }
+        for (const item of entries) {
+          const tr = document.createElement('tr');
+          const nTd = document.createElement('td');
+          if (item.isDir) {
+            const lnk = document.createElement('button'); lnk.type = 'button'; lnk.className = 'file-link'; lnk.textContent = '📁 ' + item.name;
+            lnk.onclick = () => sess.requestDir && sess.requestDir(item.path);
+            nTd.appendChild(lnk);
+          } else {
+            const sp = document.createElement('span'); sp.className = 'file-name'; sp.textContent = '📄 ' + item.name; nTd.appendChild(sp);
+          }
+          const sTd = document.createElement('td'); sTd.className = 'mono'; sTd.textContent = item.isDir ? '—' : formatBytes(item.size);
+          const mTd = document.createElement('td'); mTd.className = 'mono'; mTd.style.fontSize = '11px'; mTd.style.color = '#94a3b8'; mTd.textContent = item.modTime || '';
+          const aTd = document.createElement('td'); aTd.style.textAlign = 'right';
+          if (!item.isDir) {
+            const dl = document.createElement('button'); dl.type = 'button'; dl.className = 'file-dl-btn'; dl.textContent = 'Скачать';
+            dl.onclick = () => sess.startDownload && sess.startDownload(item.path);
+            aTd.appendChild(dl);
+          }
+          tr.append(nTd, sTd, mTd, aTd); tbody.appendChild(tr);
+        }
+      } else if (subType === DP_SUB_FS_DL_START) {
+        if (obj.error) { setFileProgress(0, false); setFileStatus(obj.error, 'err'); sess.downloads.delete(obj.reqId); return; }
+        sess.downloads.set(obj.reqId, { name: obj.name || 'file.bin', size: obj.size || 0, received: 0, chunks: [] });
+        setFileProgress(0, true); setFileStatus(`Скачивание «${obj.name}» (${formatBytes(obj.size)})…`);
+      } else if (subType === DP_SUB_FS_DL_CHUNK) {
+        const dl = sess.downloads.get(obj.reqId); if (!dl) return;
+        const bin = base64ToBytes(obj.dataB64 || ''); dl.chunks.push(bin); dl.received += bin.length;
+        setFileProgress(dl.size > 0 ? Math.round((dl.received / dl.size) * 100) : 100, true);
+      } else if (subType === DP_SUB_FS_DL_END) {
+        const dl = sess.downloads.get(obj.reqId); sess.downloads.delete(obj.reqId); setFileProgress(0, false);
+        if (obj.error) { setFileStatus('Ошибка скачивания: ' + obj.error, 'err'); return; }
+        if (!dl) return;
+        triggerBlobDownload(new Blob(dl.chunks), dl.name);
+        setFileStatus(`Скачан файл «${dl.name}» (${formatBytes(dl.received)})`, 'ok');
+      } else if (subType === DP_SUB_FS_OP_RESULT) {
+        const w = sess.uploads.get(obj.reqId);
+        if (w) { sess.uploads.delete(obj.reqId); obj.ok ? w.resolve(obj) : w.reject(new Error(obj.error || 'Отклонено агентом')); return; }
+        setFileStatus(obj.ok ? (obj.message || 'Выполнено') : (obj.error || 'Ошибка'), obj.ok ? 'ok' : 'err');
+        if (obj.ok && sess.curDir && sess.requestDir) sess.requestDir(sess.curDir);
+      }
+    };
+
+    setActiveTab(tabId);
+    startVncSession(sess);
+  }
+
+  async function startVncSession(sess) {
+    if (sess.ws) { const old = sess.ws; sess.ws = null; try { old.close(); } catch (_) {} }
+    sess.connected = false; sess.closedByUser = false; sess.mouseMask = 0; sess.drawChain = Promise.resolve();
+    sess.downloads.clear();
+    for (const w of sess.uploads.values()) w.reject(new Error('Соединение сброшено'));
+    sess.uploads.clear();
+    sess.setStatus('Запрос билета…', '');
+    sess.showOverlay('Запрос одноразового билета доступа…', false);
+
+    let session;
+    try {
+      session = await api('/api/sessions', { method: 'POST', body: JSON.stringify({ deviceId: sess.peer.deviceId }) });
+    } catch (err) {
+      sess.setStatus('Ошибка', 'err'); sess.showOverlay('Подключение не выполнено: ' + err.message, true); return;
+    }
+    if (!app.tabs.has(sess.id) || sess.closedByUser) return;
+
+    sess.canControl = !!(session.capabilities && session.capabilities.canControl);
+    sess.canFileTransfer = !!(session.capabilities && session.capabilities.canFileTransfer);
+    sess.filesBtn.classList.toggle('hidden', !sess.canFileTransfer);
+    if (!sess.canFileTransfer) { sess.drawerEl.classList.add('hidden'); sess.filesBtn.classList.remove('active'); }
+    sess.syncModeUI();
+    sess.setStatus('Подключение TLS…', '');
+    sess.showOverlay(`Установка TLS 1.3 соединения с ${session.target.hostname} (${session.target.ipAddress}:${session.target.vncPort})…`, false);
+
+    const canvas = sess.canvas;
+    const ctx = canvas.getContext('2d', { alpha: false });
+    const q = new ByteQueue();
+    let phase = 'version', failLen = 0, nameLen = 0, rectsLeft = 0, skipBytes = 0, curRect = null, dpSub = 0, dpLen = 0, lastError = '';
+
+    const ws = new WebSocket(`ws://${location.host}/ws/rfb?sessionId=${encodeURIComponent(session.sessionId)}&token=${encodeURIComponent(TOKEN)}`);
+    ws.binaryType = 'arraybuffer';
+    sess.ws = ws;
+
+    const sendBytes = (arr) => { if (sess.ws === ws && ws.readyState === WebSocket.OPEN) ws.send(arr); };
+    const sendUpdateReq = (inc) => {
+      const b = new Uint8Array(10); b[0] = 3; b[1] = inc ? 1 : 0;
+      b[6] = (sess.fbW >> 8) & 0xFF; b[7] = sess.fbW & 0xFF; b[8] = (sess.fbH >> 8) & 0xFF; b[9] = sess.fbH & 0xFF;
+      sendBytes(b);
+    };
+    const sendSetPixelFormatRGBA = () => {
+      const b = new Uint8Array(20); b[0] = 0; b[4] = 32; b[5] = 24; b[6] = 0; b[7] = 1;
+      b[9] = 255; b[11] = 255; b[13] = 255; b[14] = 0; b[15] = 8; b[16] = 16; sendBytes(b);
+    };
+    const sendSetEncodings = () => {
+      const encs = [0, -223, DP_ENC_JPEG];
+      const b = new Uint8Array(4 + encs.length * 4); const dv = new DataView(b.buffer);
+      b[0] = 2; dv.setUint16(2, encs.length, false);
+      encs.forEach((code, idx) => dv.setInt32(4 + idx * 4, code, false));
+      sendBytes(b);
+    };
+    const sendDP = (subType, obj) => {
+      const payload = textEncoder.encode(JSON.stringify(obj || {}));
+      const b = new Uint8Array(6 + payload.length); const dv = new DataView(b.buffer);
+      b[0] = DP_MSG_TYPE; b[1] = subType; dv.setUint32(2, payload.length, false); b.set(payload, 6);
+      sendBytes(b);
+    };
+    const sendQuality = (key) => {
+      const p = QUALITY_PRESETS[key] || QUALITY_PRESETS.raw;
+      sendSetEncodings();
+      sendDP(DP_SUB_QUALITY, { mode: p.mode, jpegQuality: p.jpegQuality, minIntervalMs: p.minIntervalMs });
+    };
+    const sendKey = (down, keysym) => {
+      if (!sess.canControl || sess.viewOnly || !keysym) return;
+      const b = new Uint8Array(8); const dv = new DataView(b.buffer);
+      b[0] = 4; b[1] = down ? 1 : 0; dv.setUint32(4, keysym >>> 0, false); sendBytes(b);
+    };
+    const sendPointer = (x, y, mask) => {
+      if (!sess.canControl || sess.viewOnly) return;
+      const cx = Math.max(0, Math.min(sess.fbW - 1, Math.round(x)));
+      const cy = Math.max(0, Math.min(sess.fbH - 1, Math.round(y)));
+      const b = new Uint8Array(6); const dv = new DataView(b.buffer);
+      b[0] = 5; b[1] = mask & 0xFF; dv.setUint16(2, cx, false); dv.setUint16(4, cy, false); sendBytes(b);
+    };
+    const waitOp = (reqId, ms = 20000) => new Promise((resolve, reject) => {
+      const t = setTimeout(() => { if (sess.uploads.has(reqId)) { sess.uploads.delete(reqId); reject(new Error('Таймаут ответа от агента')); } }, ms);
+      sess.uploads.set(reqId, { resolve: (v) => { clearTimeout(t); resolve(v); }, reject: (e) => { clearTimeout(t); reject(e); } });
+    });
+
+    sess.sendKey = sendKey; sess.sendPointer = sendPointer; sess.sendDP = sendDP; sess.sendQuality = sendQuality;
+    sess.requestDir = (dirPath) => { if (!sess.canFileTransfer) return; sess.setFileStatus('Загрузка каталога…'); sendDP(DP_SUB_FS_LIST, { reqId: genReqId('ls'), path: dirPath || '' }); };
+    sess.startDownload = (filePath) => { if (!sess.canFileTransfer) return; sendDP(DP_SUB_FS_DOWNLOAD, { reqId: genReqId('dl'), path: filePath }); };
+    sess.uploadFile = async (file) => {
+      if (!sess.canFileTransfer || !sess.curDir) { sess.setFileStatus('Сначала откройте каталог назначения.', 'err'); return; }
+      if (file.size > 512 * 1024 * 1024) { sess.setFileStatus('Лимит файла 512 МБ.', 'err'); return; }
+      const reqId = genReqId('up');
+      sess.setFileProgress(0, true); sess.setFileStatus(`Отправка «${file.name}»…`);
+      try {
+        const bw = waitOp(reqId);
+        sendDP(DP_SUB_FS_UPLOAD_BEGIN, { reqId, dir: sess.curDir, name: file.name, size: file.size });
+        await bw;
+        const buf = new Uint8Array(await file.arrayBuffer());
+        for (let off = 0; off < buf.length; off += FILE_CHUNK_SIZE) {
+          if (sess.ws !== ws || ws.readyState !== WebSocket.OPEN) throw new Error('Соединение разорвано');
+          sendDP(DP_SUB_FS_UPLOAD_CHUNK, { reqId, dataB64: bytesToBase64(buf.subarray(off, Math.min(off + FILE_CHUNK_SIZE, buf.length))) });
+          sess.setFileProgress(buf.length > 0 ? Math.round((Math.min(off + FILE_CHUNK_SIZE, buf.length) / buf.length) * 100) : 100, true);
+          if (ws.bufferedAmount > 512 * 1024) await new Promise((r) => setTimeout(r, 25));
+        }
+        const ew = waitOp(reqId, 30000);
+        sendDP(DP_SUB_FS_UPLOAD_END, { reqId });
+        const done = await ew;
+        sess.setFileProgress(0, false); sess.setFileStatus(done.message || `Отправлен «${file.name}»`, 'ok');
+        sess.requestDir(sess.curDir);
+      } catch (err) {
+        sess.setFileProgress(0, false); sess.setFileStatus('Ошибка отправки: ' + (err.message || err), 'err');
+      }
+    };
+
+    const fail = (msg) => {
+      lastError = msg; sess.connected = false; sess.setStatus('Ошибка', 'err'); sess.showOverlay(msg, true);
+      try { ws.close(); } catch (_) {} renderPeers();
+    };
+    const finishUpdate = () => {
+      sess.drawChain = sess.drawChain.then(() => { if (sess.ws === ws && ws.readyState === WebSocket.OPEN) sendUpdateReq(true); });
+    };
+
+    const processQueue = () => {
+      while (true) {
+        if (phase === 'skip') { if (q.len < skipBytes) return; q.skip(skipBytes); skipBytes = 0; phase = 'running'; }
+        else if (phase === 'version') { if (q.len < 12) return; q.read(12); sendBytes(textEncoder.encode('RFB 003.008\n')); phase = 'sec_count'; }
+        else if (phase === 'sec_count') { if (q.len < 1) return; const c = q.u8(); if (c === 0) phase = 'sec_fail_len'; else { failLen = c; phase = 'sec_types'; } }
+        else if (phase === 'sec_types') { if (q.len < failLen) return; const t = q.read(failLen); if (!t.includes(1)) return fail('Агент не поддерживает SecurityType None внутри TLS.'); sendBytes(new Uint8Array([1])); phase = 'sec_result'; }
+        else if (phase === 'sec_fail_len') { if (q.len < 4) return; failLen = q.u32(); phase = 'sec_fail_msg'; }
+        else if (phase === 'sec_fail_msg') { if (q.len < failLen) return; return fail('Отказ агента: ' + textDecoder.decode(q.read(failLen))); }
+        else if (phase === 'sec_result') { if (q.len < 4) return; if (q.u32() !== 0) { phase = 'sec_fail_len'; continue; } sendBytes(new Uint8Array([1])); phase = 'server_init'; }
+        else if (phase === 'server_init') { if (q.len < 24) return; sess.fbW = q.u16(); sess.fbH = q.u16(); q.skip(16); nameLen = q.u32(); canvas.width = sess.fbW; canvas.height = sess.fbH; phase = 'desktop_name'; }
+        else if (phase === 'desktop_name') {
+          if (q.len < nameLen) return; q.skip(nameLen);
+          sess.connected = true; sess.overlayEl.classList.add('hidden');
+          sess.setStatus(`Подключено (${sess.fbW}×${sess.fbH})`, 'ok');
+          sendSetPixelFormatRGBA(); sendQuality(sess.qualityPreset); sendDP(DP_SUB_MONITOR_LIST, {}); sendUpdateReq(false);
+          if (app.activeTabId === sess.id) canvas.focus(); renderPeers(); phase = 'running';
+        }
+        else if (phase === 'running') {
+          if (q.len < 1) return; const t = q.u8();
+          if (t === 0) phase = 'fbu_hdr'; else if (t === 1) phase = 'cmap_hdr'; else if (t === 2) {} else if (t === 3) phase = 'cut_hdr'; else if (t === DP_MSG_TYPE) phase = 'dp_hdr';
+          else return fail('Неизвестное сообщение RFB: ' + t);
+        }
+        else if (phase === 'dp_hdr') { if (q.len < 5) return; dpSub = q.u8(); dpLen = q.u32(); if (dpLen > 1048576) return fail('Слишком большое сообщение 249.'); phase = 'dp_body'; }
+        else if (phase === 'dp_body') { if (q.len < dpLen) return; const raw = q.read(dpLen); if (dpLen > 0) { try { sess.handleDPMessage(dpSub, JSON.parse(textDecoder.decode(raw))); } catch (_) {} } phase = 'running'; }
+        else if (phase === 'fbu_hdr') { if (q.len < 3) return; q.skip(1); rectsLeft = q.u16(); if (rectsLeft === 0) { finishUpdate(); phase = 'running'; } else phase = 'rect_hdr'; }
+        else if (phase === 'rect_hdr') {
+          if (q.len < 12) return;
+          curRect = { x: q.u16(), y: q.u16(), w: q.u16(), h: q.u16(), enc: q.i32() };
+          if (curRect.enc === -223) {
+            sess.fbW = curRect.w; sess.fbH = curRect.h; canvas.width = curRect.w; canvas.height = curRect.h;
+            sess.setStatus(`Подключено (${sess.fbW}×${sess.fbH})`, 'ok');
+            rectsLeft--; if (rectsLeft === 0) { sess.drawChain = sess.drawChain.then(() => { if (sess.ws === ws && ws.readyState === WebSocket.OPEN) sendUpdateReq(false); }); phase = 'running'; }
+          } else if (curRect.enc === 0) phase = 'rect_raw';
+          else if (curRect.enc === DP_ENC_JPEG) phase = 'rect_jpeg_len';
+          else return fail('Неподдерживаемое кодирование RFB: ' + curRect.enc);
+        }
+        else if (phase === 'rect_raw') {
+          const need = curRect.w * curRect.h * 4; if (q.len < need) return;
+          const copy = new Uint8ClampedArray(q.read(need)); for (let i = 3; i < need; i += 4) copy[i] = 255;
+          const r = curRect; sess.drawChain = sess.drawChain.then(() => ctx.putImageData(new ImageData(copy, r.w, r.h), r.x, r.y));
+          rectsLeft--; if (rectsLeft === 0) { finishUpdate(); phase = 'running'; } else phase = 'rect_hdr';
+        }
+        else if (phase === 'rect_jpeg_len') { if (q.len < 4) return; curRect.jpegLen = q.u32(); phase = 'rect_jpeg'; }
+        else if (phase === 'rect_jpeg') {
+          if (q.len < curRect.jpegLen) return;
+          const jpg = q.read(curRect.jpegLen).slice(); const r = curRect;
+          sess.drawChain = sess.drawChain.then(async () => {
+            try { const bmp = await createImageBitmap(new Blob([jpg], { type: 'image/jpeg' })); ctx.drawImage(bmp, r.x, r.y, r.w, r.h); bmp.close(); } catch (_) {}
+          });
+          rectsLeft--; if (rectsLeft === 0) { finishUpdate(); phase = 'running'; } else phase = 'rect_hdr';
+        }
+        else if (phase === 'cmap_hdr') { if (q.len < 5) return; q.skip(3); skipBytes = q.u16() * 6; phase = 'skip'; }
+        else if (phase === 'cut_hdr') { if (q.len < 7) return; q.skip(3); skipBytes = q.u32(); phase = 'skip'; }
+        else return;
+      }
+    };
+
+    ws.onmessage = (evt) => {
+      if (typeof evt.data === 'string') {
+        try { const p = JSON.parse(evt.data); if (p && p.error) { fail(p.error); return; } } catch (_) {}
+        fail(evt.data); return;
+      }
+      q.push(new Uint8Array(evt.data)); processQueue();
+    };
+    ws.onerror = () => { if (sess.ws === ws && !lastError) fail('Ошибка соединения с удалённым хостом.'); };
+    ws.onclose = () => {
+      if (sess.ws !== ws) return; sess.ws = null; sess.connected = false;
+      for (const w of sess.uploads.values()) w.reject(new Error('Соединение закрыто')); sess.uploads.clear();
+      if (sess.closedByUser) return;
+      sess.setStatus(lastError ? 'Ошибка' : 'Отключено', 'err');
+      sess.showOverlay(lastError || (phase === 'running' ? 'Соединение завершено.' : `Не удалось подключиться к ${session.target.hostname} (${session.target.ipAddress}:${session.target.vncPort}).`), true);
+      renderPeers();
+    };
+  }
+
+  // ===================== SFTP TAB (Server /api/files/*) =====================
+  function openSftpTab(peer) {
+    const existing = findTab(peer.deviceId, 'sftp');
+    if (existing) { setActiveTab(existing.id); return; }
+
+    const tabId = 'sftp_' + (app.nextTabSeq++);
+    const hostTitle = peer.hostname || peer.deviceId;
+    const subText = peer.ipAddress + ':22 (SFTP)';
+    const { tabEl, tabDot } = makeTabChip('sftp', hostTitle, subText, () => setActiveTab(tabId), () => closeTab(tabId));
+
+    const paneEl = document.createElement('section');
+    paneEl.className = 'vnc-pane hidden';
+    paneEl.innerHTML = `
+      <div class="vnc-bar">
+        <div class="vnc-title">
+          <span class="vnc-host"></span>
+          <span class="vnc-sub mono"></span>
+          <span class="vnc-badge js-status">Ожидание входа</span>
+        </div>
+        <div class="vnc-controls">
+          <button class="btn btn-ghost js-open-ssh" type="button">SSH</button>
+          <button class="btn btn-danger js-close" type="button">Закрыть</button>
+        </div>
+      </div>
+      <div class="dark-auth-wrap js-auth">
+        <form class="dark-auth-card js-form" autocomplete="off">
+          <h3>Подключение SFTP к <span class="js-ahost"></span></h3>
+          <p>Защищённый файловый клиент через сервер Дескпорт (${peer.ipAddress})</p>
+          <div class="alert hidden js-aerr"></div>
+          <div class="dark-auth-grid field">
+            <div><label>Пользователь SSH</label><input class="files-input js-user" style="width:100%" autocomplete="off" data-lpignore="true" data-1p-ignore="true" required placeholder="root или admin" /></div>
+            <div><label>Порт</label><input class="files-input mono js-port" type="number" style="width:100%" value="22" min="1" max="65535" /></div>
+          </div>
+          <div class="field"><label>Пароль SSH</label><input class="files-input js-pass" type="password" autocomplete="new-password" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" style="width:100%" placeholder="Пароль учётной записи" /></div>
+          <div class="field"><label>Или приватный ключ (PEM/OpenSSH, необязательно)</label><textarea class="dark-textarea mono js-key" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"></textarea></div>
+          <button class="btn btn-primary btn-block js-submit" type="submit">Подключиться по SFTP</button>
+        </form>
+      </div>
+      <div class="hidden js-browser" style="flex:1; display:flex; flex-direction:column; min-height:0;">
+        <div class="files-bar">
+          <div class="files-path-row">
+            <input class="files-input mono js-path" type="text" placeholder="/home/user" />
+            <button class="btn btn-secondary btn-sm js-go" type="button">Перейти</button>
+            <button class="btn btn-ghost btn-sm js-up" type="button">↑ Вверх</button>
+            <button class="btn btn-ghost btn-sm js-refresh" type="button">Обновить</button>
+            <button class="btn btn-ghost btn-sm js-mkdir-toggle" type="button">+ Папка</button>
+            <label class="btn btn-primary btn-sm" style="cursor:pointer;">↑ Загрузить<input class="js-upload" type="file" style="display:none;" /></label>
+          </div>
+          <div class="files-mkdir-row hidden js-mkdir-row">
+            <input class="files-input js-mkdir-name" type="text" placeholder="Имя новой папки" />
+            <button class="btn btn-primary btn-sm js-mkdir-ok" type="button">Создать</button>
+            <button class="btn btn-ghost btn-sm js-mkdir-cancel" type="button">Отмена</button>
+          </div>
+        </div>
+        <div class="files-status js-fstatus">Готово.</div>
+        <div class="files-list">
+          <table class="files-table">
+            <thead><tr><th>Имя</th><th style="width:90px">Размер</th><th style="width:105px">Права</th><th style="width:140px; text-align:right">Действия</th></tr></thead>
+            <tbody class="js-fbody"></tbody>
+          </table>
+        </div>
+      </div>
+    `;
+    $('tabPanels').appendChild(paneEl);
+    paneEl.querySelector('.vnc-host').textContent = hostTitle;
+    paneEl.querySelector('.vnc-sub').textContent = subText;
+    paneEl.querySelector('.js-ahost').textContent = hostTitle;
+
+    const sess = {
+      id: tabId, kind: 'sftp', peer, tabEl, tabDot, paneEl, sftpSessionId: '', curDir: '.',
+      cleanup: () => {
+        if (sess.sftpSessionId) {
+          const id = sess.sftpSessionId; sess.sftpSessionId = '';
+          api(`/api/files/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' }).catch(() => {});
+        }
+      },
+      onFocus: () => { if (!sess.sftpSessionId) paneEl.querySelector('.js-user').focus(); },
+    };
+    app.tabs.set(tabId, sess); updateTabCount();
+
+    const statusEl = paneEl.querySelector('.js-status');
+    const setStatus = (txt, kind) => {
+      statusEl.textContent = txt; statusEl.className = 'vnc-badge' + (kind ? ' ' + kind : '');
+      tabDot.className = 'tab-dot ' + (kind === 'ok' ? 'online' : (kind === 'err' ? 'error' : 'connecting'));
+    };
+    const fStatusEl = paneEl.querySelector('.js-fstatus');
+    const setFStatus = (txt, kind = '') => { fStatusEl.textContent = txt; fStatusEl.className = 'files-status' + (kind ? ' ' + kind : ''); };
+    const pathEl = paneEl.querySelector('.js-path');
+    const tbody = paneEl.querySelector('.js-fbody');
+
+    const parentOf = (p) => {
+      if (!p || p === '/' || p === '.') return '/';
+      const clean = p.replace(/\/+$/, ''); const i = clean.lastIndexOf('/');
+      return i <= 0 ? '/' : clean.slice(0, i);
+    };
+
+    const listDir = async (dirPath) => {
+      if (!sess.sftpSessionId) return;
+      setFStatus('Загрузка каталога…');
+      try {
+        const res = await api(`/api/files/sessions/${encodeURIComponent(sess.sftpSessionId)}/list`, {
+          method: 'POST', body: JSON.stringify({ path: dirPath || '.' }),
+        });
+        sess.curDir = res.path || dirPath || '.';
+        pathEl.value = sess.curDir;
+        const entries = Array.isArray(res.entries) ? res.entries : [];
+        setFStatus(`Каталог: ${sess.curDir} · элементов: ${entries.length}`, 'ok');
+        tbody.innerHTML = '';
+        if (entries.length === 0) { tbody.innerHTML = '<tr><td colspan="4" style="text-align:center; padding:24px; color:#94a3b8;">Папка пуста</td></tr>'; return; }
+        for (const item of entries) {
+          const tr = document.createElement('tr');
+          const nTd = document.createElement('td');
+          if (item.isDir) {
+            const lnk = document.createElement('button'); lnk.type = 'button'; lnk.className = 'file-link'; lnk.textContent = '📁 ' + item.name;
+            lnk.onclick = () => listDir(item.path);
+            nTd.appendChild(lnk);
+          } else {
+            const sp = document.createElement('span'); sp.className = 'file-name'; sp.textContent = '📄 ' + item.name; nTd.appendChild(sp);
+          }
+          const sTd = document.createElement('td'); sTd.className = 'mono'; sTd.textContent = item.isDir ? '—' : formatBytes(item.size);
+          const pTd = document.createElement('td'); pTd.className = 'mono'; pTd.style.fontSize = '11px'; pTd.style.color = '#94a3b8'; pTd.textContent = item.permissions || '';
+          const aTd = document.createElement('td'); aTd.style.textAlign = 'right';
+          const actWrap = document.createElement('div'); actWrap.className = 'row-actions';
+          if (!item.isDir) {
+            const dl = document.createElement('button'); dl.type = 'button'; dl.className = 'file-dl-btn'; dl.textContent = 'Скачать';
+            dl.onclick = async () => {
+              setFStatus(`Скачивание «${item.name}»…`);
+              try {
+                const resp = await fetch(`/api/files/sessions/${encodeURIComponent(sess.sftpSessionId)}/download?path=${encodeURIComponent(item.path)}`, {
+                  headers: { 'X-Deskport-Token': TOKEN },
+                });
+                if (!resp.ok) { const j = await resp.json().catch(() => ({})); throw new Error(j.error || ('HTTP ' + resp.status)); }
+                const blob = await resp.blob(); triggerBlobDownload(blob, item.name);
+                setFStatus(`Скачан «${item.name}» (${formatBytes(blob.size)})`, 'ok');
+              } catch (err) { setFStatus('Ошибка скачивания: ' + err.message, 'err'); }
+            };
+            actWrap.appendChild(dl);
+          }
+          const del = document.createElement('button'); del.type = 'button'; del.className = 'file-del-btn'; del.textContent = 'Удалить';
+          del.onclick = async () => {
+            if (del.dataset.confirm !== '1') { del.dataset.confirm = '1'; del.textContent = 'Точно?'; setTimeout(() => { del.dataset.confirm = ''; del.textContent = 'Удалить'; }, 3500); return; }
+            try {
+              await api(`/api/files/sessions/${encodeURIComponent(sess.sftpSessionId)}/delete`, {
+                method: 'POST', body: JSON.stringify({ path: item.path, isDir: item.isDir }),
+              });
+              setFStatus(`Удалено: ${item.name}`, 'ok'); listDir(sess.curDir);
+            } catch (err) { setFStatus('Ошибка удаления: ' + err.message, 'err'); }
+          };
+          actWrap.appendChild(del); aTd.appendChild(actWrap);
+          tr.append(nTd, sTd, pTd, aTd); tbody.appendChild(tr);
+        }
+      } catch (err) { setFStatus(err.message, 'err'); }
+    };
+
+    paneEl.querySelector('.js-close').onclick = () => closeTab(tabId);
+    paneEl.querySelector('.js-open-ssh').onclick = () => openSshTab(peer);
+    paneEl.querySelector('.js-go').onclick = () => listDir(pathEl.value.trim());
+    pathEl.addEventListener('keydown', (e) => { if (e.key === 'Enter') listDir(pathEl.value.trim()); });
+    paneEl.querySelector('.js-up').onclick = () => listDir(parentOf(sess.curDir));
+    paneEl.querySelector('.js-refresh').onclick = () => listDir(sess.curDir);
+    const mkdirRow = paneEl.querySelector('.js-mkdir-row');
+    const mkdirName = paneEl.querySelector('.js-mkdir-name');
+    paneEl.querySelector('.js-mkdir-toggle').onclick = () => { mkdirRow.classList.toggle('hidden'); if (!mkdirRow.classList.contains('hidden')) mkdirName.focus(); };
+    paneEl.querySelector('.js-mkdir-cancel').onclick = () => { mkdirRow.classList.add('hidden'); mkdirName.value = ''; };
+    paneEl.querySelector('.js-mkdir-ok').onclick = async () => {
+      const name = mkdirName.value.trim(); if (!name) return;
+      mkdirRow.classList.add('hidden'); mkdirName.value = '';
+      try {
+        await api(`/api/files/sessions/${encodeURIComponent(sess.sftpSessionId)}/mkdir`, {
+          method: 'POST', body: JSON.stringify({ dir: sess.curDir, name }),
+        });
+        setFStatus(`Создана папка «${name}»`, 'ok'); listDir(sess.curDir);
+      } catch (err) { setFStatus('Ошибка: ' + err.message, 'err'); }
+    };
+    paneEl.querySelector('.js-upload').onchange = async (e) => {
+      const file = e.target.files && e.target.files[0]; e.target.value = '';
+      if (!file || !sess.sftpSessionId) return;
+      setFStatus(`Загрузка «${file.name}» (${formatBytes(file.size)})…`);
+      try {
+        const res = await fetch(`/api/files/sessions/${encodeURIComponent(sess.sftpSessionId)}/upload`, {
+          method: 'POST',
+          headers: {
+            'X-Deskport-Token': TOKEN,
+            'X-Remote-Dir': encodeURIComponent(sess.curDir),
+            'X-File-Name': encodeURIComponent(file.name),
+          },
+          body: await file.arrayBuffer(),
+        });
+        const j = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(j.error || ('HTTP ' + res.status));
+        setFStatus(`Загружен «${file.name}»`, 'ok'); listDir(sess.curDir);
+      } catch (err) { setFStatus('Ошибка загрузки: ' + err.message, 'err'); }
+    };
+
+    paneEl.querySelector('.js-form').onsubmit = async (e) => {
+      e.preventDefault();
+      const errEl = paneEl.querySelector('.js-aerr'); setNotice(errEl, '');
+      const submit = paneEl.querySelector('.js-submit'); submit.disabled = true; submit.textContent = 'Подключение…';
+      setStatus('Подключение…', '');
+      try {
+        const res = await api('/api/files/sessions', {
+          method: 'POST',
+          body: JSON.stringify({
+            deviceId: peer.id,
+            username: paneEl.querySelector('.js-user').value.trim(),
+            port: parseInt(paneEl.querySelector('.js-port').value, 10) || 22,
+            password: paneEl.querySelector('.js-pass').value,
+            privateKey: paneEl.querySelector('.js-key').value.trim(),
+          }),
+        });
+        paneEl.querySelector('.js-pass').value = '';
+        sess.sftpSessionId = res.sessionId;
+        paneEl.querySelector('.js-auth').classList.add('hidden');
+        paneEl.querySelector('.js-browser').classList.remove('hidden');
+        setStatus(`SFTP (${res.sshUser}@${res.sshPort})`, 'ok');
+        await listDir(res.homeDir || '.');
+      } catch (err) {
+        setStatus('Ошибка', 'err'); setNotice(errEl, err.message);
+      } finally { submit.disabled = false; submit.textContent = 'Подключиться по SFTP'; }
+    };
+
+    setActiveTab(tabId);
+  }
+
+  // ===================== SSH CONSOLE TAB (Server /ws/ssh) =====================
+  function openSshTab(peer) {
+    const existing = findTab(peer.deviceId, 'ssh');
+    if (existing) { setActiveTab(existing.id); return; }
+
+    const tabId = 'ssh_' + (app.nextTabSeq++);
+    const hostTitle = peer.hostname || peer.deviceId;
+    const subText = peer.ipAddress + ':22 (SSH)';
+    const { tabEl, tabDot } = makeTabChip('ssh', hostTitle, subText, () => setActiveTab(tabId), () => closeTab(tabId));
+
+    const paneEl = document.createElement('section');
+    paneEl.className = 'vnc-pane hidden';
+    paneEl.innerHTML = `
+      <div class="vnc-bar">
+        <div class="vnc-title">
+          <span class="vnc-host"></span>
+          <span class="vnc-sub mono"></span>
+          <span class="vnc-badge js-status">Ожидание входа</span>
+        </div>
+        <div class="vnc-controls">
+          <button class="btn btn-ghost js-ctrlc" type="button" title="Прервать команду">Ctrl+C</button>
+          <button class="btn btn-ghost js-ctrld" type="button" title="Конец ввода">Ctrl+D</button>
+          <button class="btn btn-ghost js-clear" type="button">Очистить</button>
+          <button class="btn btn-ghost js-open-sftp" type="button">SFTP</button>
+          <button class="btn btn-danger js-close" type="button">Закрыть</button>
+        </div>
+      </div>
+      <div class="dark-auth-wrap js-auth">
+        <form class="dark-auth-card js-form" autocomplete="off">
+          <h3>SSH-консоль: <span class="js-ahost"></span></h3>
+          <p>Интерактивная терминальная сессия через сервер Дескпорт (${peer.ipAddress})</p>
+          <div class="alert hidden js-aerr"></div>
+          <div class="dark-auth-grid field">
+            <div><label>Пользователь SSH</label><input class="files-input js-user" style="width:100%" autocomplete="off" data-lpignore="true" data-1p-ignore="true" required placeholder="root или admin" /></div>
+            <div><label>Порт</label><input class="files-input mono js-port" type="number" style="width:100%" value="22" min="1" max="65535" /></div>
+          </div>
+          <div class="field"><label>Пароль SSH</label><input class="files-input js-pass" type="password" autocomplete="new-password" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" style="width:100%" placeholder="Пароль учётной записи" /></div>
+          <div class="field"><label>Или приватный ключ (PEM/OpenSSH, необязательно)</label><textarea class="dark-textarea mono js-key" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"></textarea></div>
+          <button class="btn btn-primary btn-block js-submit" type="submit">Открыть SSH-терминал</button>
+        </form>
+      </div>
+      <div class="ssh-wrap hidden js-term">
+        <pre class="ssh-output js-out"></pre>
+        <div class="ssh-input-bar">
+          <span class="ssh-prompt">$</span>
+          <input class="ssh-cmd js-cmd" type="text" placeholder="Введите команду и нажмите Enter…" autocomplete="off" />
+          <button class="btn btn-primary btn-sm js-send" type="button">Отправить</button>
+        </div>
+      </div>
+    `;
+    $('tabPanels').appendChild(paneEl);
+    paneEl.querySelector('.vnc-host').textContent = hostTitle;
+    paneEl.querySelector('.vnc-sub').textContent = subText;
+    paneEl.querySelector('.js-ahost').textContent = hostTitle;
+
+    const cmdInput = paneEl.querySelector('.js-cmd');
+    const outEl = paneEl.querySelector('.js-out');
+    const sess = {
+      id: tabId, kind: 'ssh', peer, tabEl, tabDot, paneEl, ws: null, history: [], histIdx: -1,
+      cleanup: () => { if (sess.ws) { const w = sess.ws; sess.ws = null; try { w.close(); } catch (_) {} } },
+      onFocus: () => { if (sess.ws) cmdInput.focus(); else paneEl.querySelector('.js-user').focus(); },
+    };
+    app.tabs.set(tabId, sess); updateTabCount();
+
+    const statusEl = paneEl.querySelector('.js-status');
+    const setStatus = (txt, kind) => {
+      statusEl.textContent = txt; statusEl.className = 'vnc-badge' + (kind ? ' ' + kind : '');
+      tabDot.className = 'tab-dot ' + (kind === 'ok' ? 'online' : (kind === 'err' ? 'error' : 'connecting'));
+    };
+    const appendOut = (txt) => {
+      outEl.textContent += stripAnsi(txt);
+      if (outEl.textContent.length > 200000) outEl.textContent = outEl.textContent.slice(-160000);
+      outEl.scrollTop = outEl.scrollHeight;
+    };
+    const sendData = (str) => { if (sess.ws && sess.ws.readyState === WebSocket.OPEN) sess.ws.send(JSON.stringify({ type: 'data', data: str })); };
+
+    paneEl.querySelector('.js-close').onclick = () => closeTab(tabId);
+    paneEl.querySelector('.js-open-sftp').onclick = () => openSftpTab(peer);
+    paneEl.querySelector('.js-ctrlc').onclick = () => { sendData('\x03'); cmdInput.focus(); };
+    paneEl.querySelector('.js-ctrld').onclick = () => { sendData('\x04'); cmdInput.focus(); };
+    paneEl.querySelector('.js-clear').onclick = () => { outEl.textContent = ''; sendData('\x0c'); cmdInput.focus(); };
+
+    const sendCmd = () => {
+      const cmd = cmdInput.value;
+      if (cmd) { sess.history.push(cmd); sess.histIdx = sess.history.length; }
+      cmdInput.value = '';
+      sendData(cmd + '\n');
+      cmdInput.focus();
+    };
+    paneEl.querySelector('.js-send').onclick = sendCmd;
+    cmdInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); sendCmd(); }
+      else if (e.key === 'ArrowUp' && sess.history.length > 0) {
+        e.preventDefault(); sess.histIdx = Math.max(0, sess.histIdx - 1); cmdInput.value = sess.history[sess.histIdx] || '';
+      } else if (e.key === 'ArrowDown' && sess.history.length > 0) {
+        e.preventDefault(); sess.histIdx = Math.min(sess.history.length, sess.histIdx + 1); cmdInput.value = sess.history[sess.histIdx] || '';
+      } else if (e.key === 'c' && e.ctrlKey) { sendData('\x03'); }
+      else if (e.key === 'l' && e.ctrlKey) { e.preventDefault(); outEl.textContent = ''; sendData('\x0c'); }
+    });
+
+    paneEl.querySelector('.js-form').onsubmit = (e) => {
+      e.preventDefault();
+      const errEl = paneEl.querySelector('.js-aerr'); setNotice(errEl, '');
+      const submit = paneEl.querySelector('.js-submit'); submit.disabled = true; submit.textContent = 'Подключение…';
+      const creds = {
+        type: 'auth',
+        username: paneEl.querySelector('.js-user').value.trim(),
+        port: parseInt(paneEl.querySelector('.js-port').value, 10) || 22,
+        password: paneEl.querySelector('.js-pass').value,
+        privateKey: paneEl.querySelector('.js-key').value.trim(),
+        cols: 120, rows: 34,
+      };
+      paneEl.querySelector('.js-pass').value = '';
+      setStatus('Подключение…', '');
+
+      const ws = new WebSocket(`ws://${location.host}/ws/ssh?deviceId=${encodeURIComponent(peer.deviceId)}&token=${encodeURIComponent(TOKEN)}`);
+      sess.ws = ws;
+      let ready = false;
+      ws.onmessage = (evt) => {
+        let msg; try { msg = JSON.parse(evt.data); } catch (_) { return; }
+        if (msg.type === 'await_auth') {
+          ws.send(JSON.stringify(creds));
+        } else if (msg.type === 'ready') {
+          ready = true;
+          paneEl.querySelector('.js-auth').classList.add('hidden');
+          paneEl.querySelector('.js-term').classList.remove('hidden');
+          setStatus(`SSH (${msg.sshUser}@${msg.sshPort})`, 'ok');
+          appendOut(`--- Подключено к ${hostTitle} (${msg.sshUser}@${peer.ipAddress}:${msg.sshPort}) ---\n`);
+          cmdInput.focus();
+        } else if (msg.type === 'data') {
+          appendOut(msg.data || '');
+        } else if (msg.type === 'exit') {
+          setStatus('Завершено', 'warn'); appendOut(`\n--- Сессия завершена (код ${msg.code ?? 0}) ---\n`);
+        } else if (msg.type === 'error') {
+          setStatus('Ошибка', 'err');
+          if (!ready) setNotice(errEl, msg.message || 'Ошибка SSH');
+          else appendOut(`\n[Ошибка: ${msg.message}]\n`);
+          submit.disabled = false; submit.textContent = 'Открыть SSH-терминал';
+        }
+      };
+      ws.onerror = () => {
+        setStatus('Ошибка', 'err');
+        if (!ready) setNotice(errEl, 'Ошибка WebSocket SSH-прокси');
+        submit.disabled = false; submit.textContent = 'Открыть SSH-терминал';
+      };
+      ws.onclose = () => {
+        if (sess.ws === ws) sess.ws = null;
+        if (!sess.closedByUser && ready) { setStatus('Отключено', 'err'); appendOut('\n--- Соединение закрыто ---\n'); }
+        submit.disabled = false; submit.textContent = 'Открыть SSH-терминал';
+      };
+    };
+
+    setActiveTab(tabId);
+  }
+
+  // ---- Клавиатура VNC (только активная VNC-вкладка, не мешает полям ввода) ----
+  function isEditableTarget(el) {
+    if (!el) return false;
+    const tag = (el.tagName || '').toUpperCase();
+    return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable;
+  }
+  window.addEventListener('keydown', (e) => {
+    if (app.activeTabId === 'home' || isEditableTarget(e.target)) return;
+    const sess = app.tabs.get(app.activeTabId);
+    if (!sess || sess.kind !== 'vnc' || !sess.sendKey || !sess.canControl || sess.viewOnly) return;
+    const ks = keysymFromEvent(e); if (ks) { sess.sendKey(true, ks); e.preventDefault(); }
+  });
+  window.addEventListener('keyup', (e) => {
+    if (app.activeTabId === 'home' || isEditableTarget(e.target)) return;
+    const sess = app.tabs.get(app.activeTabId);
+    if (!sess || sess.kind !== 'vnc' || !sess.sendKey || !sess.canControl || sess.viewOnly) return;
+    const ks = keysymFromEvent(e); if (ks) { sess.sendKey(false, ks); e.preventDefault(); }
+  });
+
+  // ---- Общие обработчики ----
+  function updateSavedPasswordUI(hasSaved) {
+    app.hasSavedPassword = !!hasSaved;
+    $('savedPwdHint').classList.toggle('hidden', !app.hasSavedPassword);
+    $('forgetPwdBtn').classList.toggle('hidden', !app.hasSavedPassword);
+    $('password').placeholder = app.hasSavedPassword
+      ? '•••••••• (сохранён, оставьте пустым)'
+      : 'Введите пароль';
+  }
+
+  $('homeTab').onclick = () => setActiveTab('home');
+  $('togglePwd').onclick = () => {
+    const inp = $('password'); const isPwd = inp.type === 'password';
+    inp.type = isPwd ? 'text' : 'password'; $('togglePwd').textContent = isPwd ? 'Скрыть' : 'Показать';
+  };
+  $('forgetPwdBtn').onclick = async () => {
+    try {
+      await api('/api/forget-password', { method: 'POST' });
+      $('rememberPassword').checked = false;
+      $('password').value = '';
+      updateSavedPasswordUI(false);
+    } catch (err) {
+      setNotice($('loginError'), err.message || 'Не удалось удалить сохранённый пароль');
+    }
+  };
+  $('loginForm').onsubmit = async (e) => {
+    e.preventDefault(); setNotice($('loginError'), '');
+    const typedPwd = $('password').value;
+    const useSaved = !typedPwd && !!app.hasSavedPassword;
+    if (!typedPwd && !useSaved) {
+      setNotice($('loginError'), 'Введите пароль оператора');
+      $('password').focus();
+      return;
+    }
+    $('loginBtn').disabled = true; $('loginBtn').textContent = 'ВХОД…';
+    try {
+      const res = await api('/api/login', {
+        method: 'POST',
+        body: JSON.stringify({
+          serverUrl: $('serverUrl').value,
+          username: $('username').value,
+          password: typedPwd,
+          insecure: $('insecure').checked,
+          rememberPassword: $('rememberPassword').checked,
+          useSavedPassword: useSaved,
+        }),
+      });
+      app.serverUrl = res.serverUrl; app.username = res.username; $('password').value = '';
+      $('rememberPassword').checked = !!res.rememberPassword;
+      updateSavedPasswordUI(!!res.hasSavedPassword);
+      $('serverMeta').textContent = app.serverUrl; $('userMeta').textContent = app.username;
+      showRoot('app'); setActiveTab('home'); await loadPeers(''); $('searchInput').focus();
+    } catch (err) {
+      setNotice($('loginError'), err.message || 'Ошибка входа');
+    } finally { $('loginBtn').disabled = false; $('loginBtn').textContent = 'ВХОД'; }
+  };
+  $('searchInput').addEventListener('input', () => renderPeers());
+  $('searchInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') loadPeers($('searchInput').value); });
+  $('searchBtn').onclick = () => loadPeers($('searchInput').value);
+  $('refreshBtn').onclick = () => loadPeers($('searchInput').value);
+  $('logoutBtn').onclick = async () => {
+    for (const id of Array.from(app.tabs.keys())) closeTab(id);
+    await api('/api/logout', { method: 'POST' }).catch(() => {});
+    app.peers = []; showRoot('login');
+  };
+  $('installMenuBtn').onclick = async () => {
+    try {
+      const res = await api('/api/install-menu', { method: 'POST' });
+      $('installMenuBtn').classList.add('hidden');
+      setNotice($('mainNotice'), 'Ярлык «Дескпорт» добавлен в меню «Интернет»: ' + res.path, true);
+    } catch (err) { setNotice($('mainNotice'), 'Не удалось добавить ярлык: ' + err.message); }
+  };
+
+  setInterval(() => api('/api/ping', { method: 'POST' }).catch(() => {}), 20000);
+
+  async function init() {
+    try {
+      const st = await api('/api/state');
+      app.version = st.version || ''; app.serverUrl = st.serverUrl || ''; app.username = st.username || '';
+      $('loginVersion').textContent = `ОАО «Уралтрубпром» · Версия ${app.version}`;
+      $('serverUrl').value = app.serverUrl; $('username').value = app.username; $('insecure').checked = !!st.insecure;
+      $('rememberPassword').checked = !!st.rememberPassword;
+      updateSavedPasswordUI(!!st.hasSavedPassword);
+      if (st.os === 'linux' && !st.desktopInstalled) $('installMenuBtn').classList.remove('hidden');
+      if (st.loggedIn) {
+        $('serverMeta').textContent = app.serverUrl; $('userMeta').textContent = app.username;
+        showRoot('app'); setActiveTab('home'); await loadPeers(''); $('searchInput').focus();
+        return;
+      }
+      if (st.rememberPassword && st.hasSavedPassword && st.serverUrl && st.username) {
+        try {
+          const res = await api('/api/login', {
+            method: 'POST',
+            body: JSON.stringify({
+              serverUrl: st.serverUrl,
+              username: st.username,
+              password: '',
+              insecure: !!st.insecure,
+              rememberPassword: true,
+              useSavedPassword: true,
+            }),
+          });
+          app.serverUrl = res.serverUrl; app.username = res.username;
+          updateSavedPasswordUI(!!res.hasSavedPassword);
+          $('serverMeta').textContent = app.serverUrl; $('userMeta').textContent = app.username;
+          showRoot('app'); setActiveTab('home'); await loadPeers(''); $('searchInput').focus();
+          return;
+        } catch (err) {
+          showRoot('login');
+          setNotice($('loginError'), 'Не удалось выполнить автовход: ' + (err.message || 'ошибка соединения'));
+          return;
+        }
+      }
+      showRoot('login');
+    } catch (err) {
+      showRoot('login');
+      setNotice($('loginError'), 'Ошибка связи с локальным процессом просмотрщика: ' + err.message);
+    }
+  }
+  init();
+})();
+</script>
+</body>
+</html>

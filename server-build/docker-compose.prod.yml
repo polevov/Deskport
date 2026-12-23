@@ -1,0 +1,48 @@
+services:
+  postgres:
+    platform: linux/amd64
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${SQL_DB_NAME:-deskport}
+      POSTGRES_USER: ${SQL_USER:-deskport_app}
+      POSTGRES_PASSWORD: ${SQL_PASSWORD:?Задайте SQL_PASSWORD в .env}
+    volumes:
+      - deskport_pgdata:/var/lib/postgresql/data
+      - ./db/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${SQL_USER:-deskport_app} -d ${SQL_DB_NAME:-deskport}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  deskport-server:
+    platform: linux/amd64
+    build:
+      context: ..
+      dockerfile: server-build/Dockerfile.runtime
+    image: deskport-server:x64
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      SQL_HOST: postgres
+      SQL_DB_NAME: ${SQL_DB_NAME:-deskport}
+      SQL_USER: ${SQL_USER:-deskport_app}
+      SQL_PASSWORD: ${SQL_PASSWORD:?Задайте SQL_PASSWORD в .env}
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      AGENT_ENROLLMENT_TOKEN: ${AGENT_ENROLLMENT_TOKEN:-}
+      DESKPORT_TICKET_SECRET: ${DESKPORT_TICKET_SECRET:-}
+      VNC_WS_PROXY_ENABLED: ${VNC_WS_PROXY_ENABLED:-true}
+      VNC_AGENT_TLS: ${VNC_AGENT_TLS:-true}
+      VNC_AGENT_PRELUDE: ${VNC_AGENT_PRELUDE:-ticket}
+      DESKPORT_VAULT_KEY: ${DESKPORT_VAULT_KEY:-}
+    ports:
+      - "${BIND_HOST:-127.0.0.1}:${PORT:-3000}:3000"
+
+volumes:
+  deskport_pgdata:

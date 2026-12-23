@@ -1,0 +1,735 @@
+import crypto from 'crypto';
+import { Request, Response, Router } from 'express';
+import { and, asc, desc, eq, gt, or } from 'drizzle-orm';
+import { db } from '../db/index.ts';
+import {
+  accessGroups,
+  accessPolicies,
+  auditEvents,
+  deviceGroups,
+  devices,
+  managedUsers,
+  remoteSessions,
+} from '../db/schema.ts';
+import { requireAuth, AuthRequest } from '../middleware/auth.ts';
+import {
+  hashSessionToken,
+  timingSafeStringEqual,
+} from '../lib/crypto.ts';
+import {
+  evaluateEffectiveAccess,
+  isAllDevicesGroup,
+} from '../lib/policy-engine.ts';
+import { ensureAllDevicesGroup } from '../db/repository.ts';
+
+const TICKET_TTL_MS = 60 * 1000; // 60 seconds single-use ticket
+const EPHEMERAL_TICKET_SECRET = crypto.randomBytes(32).toString('hex');
+
+export function getTicketSigningSecret(): string {
+  return (
+    (process.env.DESKPORT_TICKET_SECRET || '').trim() ||
+    (process.env.DESKPORT_VAULT_KEY || '').trim() ||
+    EPHEMERAL_TICKET_SECRET
+  );
+}
+
+export interface SignedTicketPayload {
+  sid: string;
+  jti: string;
+  op: string;
+  opName: string;
+  dev: string;
+  host: string;
+  ip: string;
+  port: number;
+  ctrl: boolean;
+  clip: boolean;
+  file: boolean;
+  audio: boolean;
+  rst: boolean;
+  appr: boolean;
+  exp: number;
+}
+
+export function createSignedTicket(payload: SignedTicketPayload): string {
+  const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', getTicketSigningSecret())
+    .update(encoded, 'utf8')
+    .digest('base64url');
+  return `${encoded}.${sig}`;
+}
+
+export function verifySignedTicket(rawTicket: string): SignedTicketPayload | null {
+  const parts = rawTicket.split('.');
+  if (parts.length !== 2) return null;
+  const [encoded, sig] = parts;
+  if (!encoded || !sig) return null;
+
+  const expectedSig = crypto
+    .createHmac('sha256', getTicketSigningSecret())
+    .update(encoded, 'utf8')
+    .digest('base64url');
+
+  if (!timingSafeStringEqual(sig, expectedSig)) {
+    return null;
+  }
+
+  try {
+    const parsed = JSON.parse(
+      Buffer.from(encoded, 'base64url').toString('utf8')
+    ) as SignedTicketPayload;
+    if (!parsed || typeof parsed.sid !== 'string' || typeof parsed.exp !== 'number') {
+      return null;
+    }
+    if (Date.now() > parsed.exp) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function cleanStr(value: unknown, maxLen = 200): string {
+  if (typeof value !== 'string') return '';
+  return value.trim().slice(0, maxLen);
+}
+
+function parsePositiveInt(value: unknown): number | null {
+  const n = Number(value);
+  return Number.isInteger(n) && n > 0 ? n : null;
+}
+
+function isAdminSession(session: NonNullable<AuthRequest['session']>): boolean {
+  return (
+    session.accountType === 'console_admin' ||
+    session.accountType === 'env_admin' ||
+    session.role === 'admin'
+  );
+}
+
+function resolveVncPort(
+  device: typeof devices.$inferSelect,
+  group: typeof deviceGroups.$inferSelect | null
+): number {
+  if (
+    typeof device.vncPortOverride === 'number' &&
+    device.vncPortOverride > 0 &&
+    device.vncPortOverride <= 65535
+  ) {
+    return device.vncPortOverride;
+  }
+  if (
+    group &&
+    typeof group.vncPort === 'number' &&
+    group.vncPort > 0 &&
+    group.vncPort <= 65535
+  ) {
+    return group.vncPort;
+  }
+  return 5950;
+}
+
+function extractBearer(req: Request): string {
+  const header = req.headers.authorization || '';
+  return header.toLowerCase().startsWith('bearer ') ? header.slice(7).trim() : '';
+}
+
+export function createVncBrokerRouter(): Router {
+  const router = Router();
+
+  // 1. Authorized peers list for operator (used by both console & desktop viewer)
+  router.get('/peers', requireAuth, async (req: AuthRequest, res: Response) => {
+    try {
+      const s = req.session!;
+      await ensureAllDevicesGroup(s.ownerUid);
+
+      const [allAccessGroups, allDeviceGroups, allPolicies, allDevices, allUsers] =
+        await Promise.all([
+          db
+            .select()
+            .from(accessGroups)
+            .where(eq(accessGroups.ownerUid, s.ownerUid))
+            .orderBy(asc(accessGroups.id)),
+          db
+            .select()
+            .from(deviceGroups)
+            .where(eq(deviceGroups.ownerUid, s.ownerUid))
+            .orderBy(asc(deviceGroups.id)),
+          db
+            .select()
+            .from(accessPolicies)
+            .where(eq(accessPolicies.ownerUid, s.ownerUid)),
+          db
+            .select()
+            .from(devices)
+            .where(eq(devices.ownerUid, s.ownerUid))
+            .orderBy(asc(devices.hostname)),
+          db
+            .select()
+            .from(managedUsers)
+            .where(eq(managedUsers.ownerUid, s.ownerUid)),
+        ]);
+
+      const groupById = new Map(allDeviceGroups.map((g) => [g.id, g]));
+      const userById = new Map(allUsers.map((u) => [u.id, u]));
+      const searchQuery = cleanStr(req.query?.q, 120).toLowerCase();
+      const searchCompact = searchQuery.replace(/\s+/g, '');
+      const admin = isAdminSession(s);
+      const userRecord =
+        s.accountType === 'managed_user' && s.accountId
+          ? allUsers.find((u) => u.id === s.accountId) ?? null
+          : null;
+
+      const matchesSearch = (dev: typeof devices.$inferSelect, displayUser: string): boolean => {
+        if (!searchQuery) return true;
+        return (
+          displayUser.toLowerCase().includes(searchQuery) ||
+          (dev.inventoryNumber || '').toLowerCase().includes(searchQuery) ||
+          dev.ipAddress.toLowerCase().includes(searchQuery) ||
+          dev.hostname.toLowerCase().includes(searchQuery) ||
+          dev.deviceId.toLowerCase().includes(searchQuery) ||
+          (searchCompact.length > 0 &&
+            dev.deviceId.replace(/\s+/g, '').toLowerCase().includes(searchCompact)) ||
+          (dev.tags || '').toLowerCase().includes(searchQuery) ||
+          (dev.os || '').toLowerCase().includes(searchQuery)
+        );
+      };
+
+      const peers = [];
+      for (const dev of allDevices) {
+        const grp = dev.deviceGroupId ? groupById.get(dev.deviceGroupId) ?? null : null;
+        const assignedUser = dev.assignedUserId ? userById.get(dev.assignedUserId) ?? null : null;
+        const userFullName = (dev.userFullName || '').trim() || assignedUser?.fullName || '';
+        const inventoryNumber = (dev.inventoryNumber || '').trim();
+        if (!matchesSearch(dev, userFullName)) continue;
+
+        const vncPort = resolveVncPort(dev, grp);
+        const silentMode = grp ? grp.silentMode : true;
+
+        if (admin) {
+          peers.push({
+            id: dev.id,
+            deviceId: dev.deviceId,
+            hostname: dev.hostname,
+            os: dev.os,
+            ipAddress: dev.ipAddress,
+            userFullName,
+            inventoryNumber,
+            vncPort,
+            status: dev.status,
+            groupId: grp?.id ?? null,
+            groupName: grp?.name ?? 'Без группы',
+            groupCode: grp?.code ?? '',
+            silentMode,
+            certFingerprint: dev.agentCertFingerprint || '',
+            capabilities: {
+              canControl: true,
+              canClipboard: true,
+              canFileTransfer: true,
+              canAudio: true,
+              canRestart: true,
+              requireApproval: !silentMode,
+              accessMode: 'full' as const,
+            },
+          });
+          continue;
+        }
+
+        if (!userRecord) continue;
+        const evalResult = evaluateEffectiveAccess({
+          user: userRecord,
+          device: dev,
+          accessGroups: allAccessGroups,
+          deviceGroups: allDeviceGroups,
+          policies: allPolicies,
+        });
+
+        if (!evalResult.allowed || !evalResult.policy) continue;
+
+        const requireApproval = evalResult.policy.requireApproval || !silentMode;
+        peers.push({
+          id: dev.id,
+          deviceId: dev.deviceId,
+          hostname: dev.hostname,
+          os: dev.os,
+          ipAddress: dev.ipAddress,
+          userFullName,
+          inventoryNumber,
+          vncPort,
+          status: dev.status,
+          groupId: grp?.id ?? null,
+          groupName: grp?.name ?? 'Без группы',
+          groupCode: grp?.code ?? '',
+          silentMode,
+          certFingerprint: dev.agentCertFingerprint || '',
+          capabilities: {
+            canControl: evalResult.policy.canControl,
+            canClipboard: evalResult.policy.canClipboard,
+            canFileTransfer: evalResult.policy.canFileTransfer,
+            canAudio: evalResult.policy.canAudio,
+            canRestart: evalResult.policy.canRestart,
+            requireApproval,
+            accessMode: !evalResult.policy.canControl
+              ? ('view' as const)
+              : evalResult.policy.permissionLevel === 'full'
+                ? ('full' as const)
+                : ('custom' as const),
+          },
+        });
+      }
+
+      res.json({ peers });
+    } catch (error) {
+      console.error('GET /api/vnc/peers error:', error);
+      res.status(500).json({ error: 'Не удалось загрузить список доступных компьютеров.' });
+    }
+  });
+
+  // 2. Issue single-use signed VNC session ticket
+  router.post('/sessions', requireAuth, async (req: AuthRequest, res: Response) => {
+    try {
+      const s = req.session!;
+      const rawBodyDeviceId = req.body?.deviceId;
+      const deviceDbId = typeof rawBodyDeviceId === 'string' && /\s/.test(rawBodyDeviceId.trim())
+        ? null
+        : parsePositiveInt(rawBodyDeviceId);
+      const rawPeerCode =
+        cleanStr(req.body?.deviceCode, 32) ||
+        (!deviceDbId ? cleanStr(rawBodyDeviceId, 32) : '');
+      const transport = req.body?.transport === 'desktop' ? 'desktop' : 'web';
+
+      if (!deviceDbId && !rawPeerCode) {
+        res.status(400).json({ error: 'Укажите идентификатор целевого компьютера.' });
+        return;
+      }
+
+      await ensureAllDevicesGroup(s.ownerUid);
+
+      const [allAccessGroups, allDeviceGroups, allPolicies, allDevices, allUsers] =
+        await Promise.all([
+          db
+            .select()
+            .from(accessGroups)
+            .where(eq(accessGroups.ownerUid, s.ownerUid)),
+          db
+            .select()
+            .from(deviceGroups)
+            .where(eq(deviceGroups.ownerUid, s.ownerUid)),
+          db
+            .select()
+            .from(accessPolicies)
+            .where(eq(accessPolicies.ownerUid, s.ownerUid)),
+          db
+            .select()
+            .from(devices)
+            .where(eq(devices.ownerUid, s.ownerUid)),
+          db
+            .select()
+            .from(managedUsers)
+            .where(eq(managedUsers.ownerUid, s.ownerUid)),
+        ]);
+
+      const normalizedCode = rawPeerCode.replace(/\s+/g, '');
+      const device = deviceDbId
+        ? allDevices.find((d) => d.id === deviceDbId)
+        : allDevices.find(
+            (d) =>
+              d.deviceId.replace(/\s+/g, '') === normalizedCode ||
+              d.hostname.toLowerCase() === rawPeerCode.toLowerCase()
+          );
+
+      if (!device) {
+        res.status(404).json({ error: 'Целевой компьютер не найден.' });
+        return;
+      }
+
+      const group = device.deviceGroupId
+        ? allDeviceGroups.find((g) => g.id === device.deviceGroupId) ?? null
+        : null;
+      const allGroup = allDeviceGroups.find((g) => isAllDevicesGroup(g)) ?? null;
+      const silentMode = group ? group.silentMode : allGroup ? allGroup.silentMode : true;
+      const vncPort = resolveVncPort(device, group);
+
+      let capabilities = {
+        canControl: true,
+        canClipboard: true,
+        canFileTransfer: true,
+        canAudio: true,
+        canRestart: true,
+        requireApproval: !silentMode,
+        accessMode: 'full' as 'full' | 'view' | 'custom',
+      };
+      let reason = 'Администратор консоли Дескпорт (полный доступ).';
+
+      if (!isAdminSession(s)) {
+        const userRecord =
+          s.accountType === 'managed_user' && s.accountId
+            ? allUsers.find((u) => u.id === s.accountId) ?? null
+            : null;
+
+        if (!userRecord) {
+          await db.insert(auditEvents).values({
+            ownerUid: s.ownerUid,
+            actorEmail: s.username,
+            entityType: 'session',
+            action: 'deny',
+            summary: `Отказ VNC (${transport}) к ${device.hostname}: учётная запись не привязана к профилю доступа.`,
+          });
+          res.status(403).json({ error: 'Доступ запрещён: профиль пользователя не найден.' });
+          return;
+        }
+
+        const evalResult = evaluateEffectiveAccess({
+          user: userRecord,
+          device,
+          accessGroups: allAccessGroups,
+          deviceGroups: allDeviceGroups,
+          policies: allPolicies,
+        });
+
+        if (!evalResult.allowed || !evalResult.policy) {
+          await db.insert(auditEvents).values({
+            ownerUid: s.ownerUid,
+            actorEmail: s.username,
+            entityType: 'session',
+            action: 'deny',
+            summary: `Отказ VNC (${transport}) ${s.username} → ${device.hostname} (${device.ipAddress}): ${evalResult.reason}`,
+          });
+          res.status(403).json({ error: evalResult.reason });
+          return;
+        }
+
+        const p = evalResult.policy;
+        capabilities = {
+          canControl: p.canControl,
+          canClipboard: p.canClipboard,
+          canFileTransfer: p.canFileTransfer,
+          canAudio: p.canAudio,
+          canRestart: p.canRestart,
+          requireApproval: p.requireApproval || !silentMode,
+          accessMode: !p.canControl
+            ? 'view'
+            : p.permissionLevel === 'full'
+              ? 'full'
+              : 'custom',
+        };
+        reason = evalResult.reason;
+      }
+
+      const sessionId = `vnc_${crypto.randomBytes(12).toString('hex')}`;
+      const jti = crypto.randomBytes(16).toString('hex');
+      const expMs = Date.now() + TICKET_TTL_MS;
+      const expiresAt = new Date(expMs);
+
+      const ticket = createSignedTicket({
+        sid: sessionId,
+        jti,
+        op: s.username,
+        opName: s.displayName || s.username,
+        dev: device.deviceId,
+        host: device.hostname,
+        ip: device.ipAddress,
+        port: vncPort,
+        ctrl: capabilities.canControl,
+        clip: capabilities.canClipboard,
+        file: capabilities.canFileTransfer,
+        audio: capabilities.canAudio,
+        rst: capabilities.canRestart,
+        appr: capabilities.requireApproval,
+        exp: expMs,
+      });
+
+      const ticketHash = hashSessionToken(ticket);
+
+      await db.insert(remoteSessions).values({
+        sessionId,
+        ownerUid: s.ownerUid,
+        operatorUsername: s.username,
+        operatorDisplayName: s.displayName || s.username,
+        operatorUserId: s.accountType === 'managed_user' ? s.accountId : null,
+        deviceDbId: device.id,
+        deviceCode: device.deviceId,
+        hostname: device.hostname,
+        ipAddress: device.ipAddress,
+        vncPort,
+        transport,
+        status: 'ticket_issued',
+        ticketHash,
+        canControl: capabilities.canControl,
+        canClipboard: capabilities.canClipboard,
+        canFileTransfer: capabilities.canFileTransfer,
+        canAudio: capabilities.canAudio,
+        canRestart: capabilities.canRestart,
+        requireApproval: capabilities.requireApproval,
+        expiresAt,
+      });
+
+      await db.insert(auditEvents).values({
+        ownerUid: s.ownerUid,
+        actorEmail: s.username,
+        entityType: 'session',
+        action: 'create',
+        summary: `Выдан одноразовый VNC-тикет (${transport === 'web' ? 'веб-прокси' : 'прямой TLS'}) ${s.username} → ${device.hostname} (${device.ipAddress}:${vncPort}, режим: ${capabilities.canControl ? 'управление' : 'просмотр'}${capabilities.requireApproval ? ', с подтверждением' : ', тихий режим'})`,
+      });
+
+      res.status(201).json({
+        sessionId,
+        ticket,
+        expiresAt: expiresAt.toISOString(),
+        wsPath: `/ws/vnc?ticket=${encodeURIComponent(ticket)}`,
+        target: {
+          deviceDbId: device.id,
+          deviceId: device.deviceId,
+          hostname: device.hostname,
+          ipAddress: device.ipAddress,
+          vncPort,
+          os: device.os,
+          silentMode,
+          certFingerprint: device.agentCertFingerprint || '',
+        },
+        capabilities,
+        reason,
+      });
+    } catch (error) {
+      console.error('POST /api/vnc/sessions error:', error);
+      res.status(500).json({ error: 'Не удалось создать VNC-сессию.' });
+    }
+  });
+
+  // 3. List recent VNC sessions
+  router.get('/sessions', requireAuth, async (req: AuthRequest, res: Response) => {
+    try {
+      const s = req.session!;
+      const rows = await db
+        .select({
+          id: remoteSessions.id,
+          sessionId: remoteSessions.sessionId,
+          operatorUsername: remoteSessions.operatorUsername,
+          operatorDisplayName: remoteSessions.operatorDisplayName,
+          deviceDbId: remoteSessions.deviceDbId,
+          deviceCode: remoteSessions.deviceCode,
+          hostname: remoteSessions.hostname,
+          ipAddress: remoteSessions.ipAddress,
+          vncPort: remoteSessions.vncPort,
+          transport: remoteSessions.transport,
+          status: remoteSessions.status,
+          canControl: remoteSessions.canControl,
+          canClipboard: remoteSessions.canClipboard,
+          canFileTransfer: remoteSessions.canFileTransfer,
+          canAudio: remoteSessions.canAudio,
+          canRestart: remoteSessions.canRestart,
+          requireApproval: remoteSessions.requireApproval,
+          endReason: remoteSessions.endReason,
+          bytesTransferred: remoteSessions.bytesTransferred,
+          expiresAt: remoteSessions.expiresAt,
+          startedAt: remoteSessions.startedAt,
+          endedAt: remoteSessions.endedAt,
+          createdAt: remoteSessions.createdAt,
+        })
+        .from(remoteSessions)
+        .where(eq(remoteSessions.ownerUid, s.ownerUid))
+        .orderBy(desc(remoteSessions.createdAt))
+        .limit(80);
+      res.json({ sessions: rows });
+    } catch (error) {
+      console.error('GET /api/vnc/sessions error:', error);
+      res.status(500).json({ error: 'Не удалось загрузить историю VNC-сессий.' });
+    }
+  });
+
+  // 4. Report session lifecycle state (from desktop viewer or console)
+  router.post(
+    '/sessions/:sessionId/report',
+    requireAuth,
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const s = req.session!;
+        const sessionId = cleanStr(req.params.sessionId, 64);
+        const rawStatus = cleanStr(req.body?.status, 32);
+        const status = rawStatus === 'failed' ? 'closed' : rawStatus;
+        const allowed = new Set(['awaiting_approval', 'active', 'denied', 'closed']);
+        if (!sessionId || !allowed.has(status)) {
+          res.status(400).json({ error: 'Некорректные параметры статуса сессии.' });
+          return;
+        }
+
+        const existingRows = await db
+          .select()
+          .from(remoteSessions)
+          .where(
+            and(
+              eq(remoteSessions.sessionId, sessionId),
+              eq(remoteSessions.ownerUid, s.ownerUid)
+            )
+          )
+          .limit(1);
+
+        const existing = existingRows[0];
+        if (!existing) {
+          res.status(404).json({ error: 'Сессия не найдена.' });
+          return;
+        }
+
+        if (!isAdminSession(s) && existing.operatorUsername !== s.username) {
+          res.status(403).json({ error: 'Недостаточно прав для обновления этой сессии.' });
+          return;
+        }
+
+        const endReason = cleanStr(req.body?.reason, 200);
+        const bytesTransferred = Math.max(
+          0,
+          Math.floor(Number(req.body?.bytesTransferred) || 0)
+        );
+        const now = new Date();
+        const isTerminal = status === 'denied' || status === 'closed';
+
+        // Не переводим desktop-сессию в active раньше, чем хост-агент атомарно погасит тикет в /api/vnc/tickets/verify
+        if (
+          status === 'active' &&
+          existing.transport === 'desktop' &&
+          existing.status === 'ticket_issued'
+        ) {
+          res.json({ ok: true, status: existing.status });
+          return;
+        }
+
+        const [updated] = await db
+          .update(remoteSessions)
+          .set({
+            status,
+            ...(status === 'active' && !existing.startedAt ? { startedAt: now } : {}),
+            ...(isTerminal ? { endedAt: now } : {}),
+            ...(endReason ? { endReason } : {}),
+            ...(bytesTransferred > existing.bytesTransferred
+              ? { bytesTransferred }
+              : {}),
+          })
+          .where(eq(remoteSessions.id, existing.id))
+          .returning();
+
+        if (status === 'active' && existing.deviceDbId) {
+          await db
+            .update(devices)
+            .set({ status: 'busy', lastSessionAt: now })
+            .where(eq(devices.id, existing.deviceDbId));
+        } else if (isTerminal && existing.deviceDbId) {
+          await db
+            .update(devices)
+            .set({ status: 'online' })
+            .where(
+              and(
+                eq(devices.id, existing.deviceDbId),
+                eq(devices.status, 'busy')
+              )
+            );
+        }
+
+        if (status === 'denied' || status === 'closed') {
+          await db.insert(auditEvents).values({
+            ownerUid: s.ownerUid,
+            actorEmail: s.username,
+            entityType: 'session',
+            action: status === 'denied' ? 'deny' : 'update',
+            summary:
+              status === 'denied'
+                ? `VNC-сессия отклонена (${existing.hostname}): ${endReason || 'пользователь отклонил запрос'}`
+                : `VNC-сессия завершена (${existing.hostname}, ${existing.transport === 'web' ? 'веб' : 'десктоп'})${endReason ? ': ' + endReason : ''}`,
+          });
+        }
+
+        res.json({ ok: true, status: updated.status });
+      } catch (error) {
+        console.error('POST /api/vnc/sessions/:id/report error:', error);
+        res.status(500).json({ error: 'Не удалось обновить статус сессии.' });
+      }
+    }
+  );
+
+  // 5. Host agent single-use ticket verification (for direct LAN desktop viewer connections)
+  router.post('/tickets/verify', async (req: Request, res: Response) => {
+    try {
+      const expectedToken = (process.env.AGENT_ENROLLMENT_TOKEN || '').trim();
+      const providedToken = extractBearer(req);
+      if (
+        expectedToken &&
+        (!providedToken || !timingSafeStringEqual(providedToken, expectedToken))
+      ) {
+        res.status(401).json({ valid: false, error: 'Недействительный токен агента.' });
+        return;
+      }
+
+      const rawTicket = cleanStr(req.body?.ticket, 2048);
+      if (!rawTicket) {
+        res.status(400).json({ valid: false, error: 'Не передан тикет сессии.' });
+        return;
+      }
+
+      const payload = verifySignedTicket(rawTicket);
+      if (!payload) {
+        res.status(401).json({ valid: false, error: 'Недействительная подпись или срок тикета истёк.' });
+        return;
+      }
+
+      const ticketHash = hashSessionToken(rawTicket);
+      const now = new Date();
+
+      const [consumed] = await db
+        .update(remoteSessions)
+        .set({ status: 'active', startedAt: now })
+        .where(
+          and(
+            eq(remoteSessions.ticketHash, ticketHash),
+            gt(remoteSessions.expiresAt, now),
+            or(
+              and(
+                eq(remoteSessions.transport, 'web'),
+                eq(remoteSessions.status, 'proxy_connecting')
+              ),
+              and(
+                eq(remoteSessions.transport, 'desktop'),
+                eq(remoteSessions.status, 'ticket_issued')
+              )
+            )
+          )
+        )
+        .returning();
+
+      if (!consumed) {
+        res.status(409).json({
+          ok: false,
+          valid: false,
+          error: 'Тикет уже использован, отозван или истёк.',
+        });
+        return;
+      }
+
+      if (consumed.deviceDbId) {
+        await db
+          .update(devices)
+          .set({ status: 'busy', lastSessionAt: now })
+          .where(eq(devices.id, consumed.deviceDbId));
+      }
+
+      res.json({
+        ok: true,
+        valid: true,
+        sessionId: consumed.sessionId,
+        operatorUsername: consumed.operatorUsername,
+        operatorDisplayName: consumed.operatorDisplayName,
+        capabilities: {
+          canControl: consumed.canControl,
+          canClipboard: consumed.canClipboard,
+          canFileTransfer: consumed.canFileTransfer,
+          canAudio: consumed.canAudio,
+          canRestart: consumed.canRestart,
+          requireApproval: consumed.requireApproval,
+        },
+      });
+    } catch (error) {
+      console.error('POST /api/vnc/tickets/verify error:', error);
+      res.status(500).json({ valid: false, error: 'Ошибка проверки тикета.' });
+    }
+  });
+
+  return router;
+}

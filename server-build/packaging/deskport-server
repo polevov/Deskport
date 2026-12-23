@@ -1,0 +1,23 @@
+#!/usr/bin/env sh
+set -eu
+
+APP_DIR="/opt/deskport"
+ENV_FILE="${DESKPORT_ENV_FILE:-/etc/deskport/server.env}"
+
+if ! command -v node >/dev/null 2>&1; then
+  echo "Ошибка: не найден Node.js 20/22+ в PATH. Установите nodejs (x64)." >&2
+  exit 1
+fi
+
+if [ -f "${ENV_FILE}" ]; then
+  set -a
+  # shellcheck disable=SC1090
+  . "${ENV_FILE}"
+  set +a
+fi
+
+export NODE_ENV="${NODE_ENV:-production}"
+export DESKPORT_DIST_DIR="${APP_DIR}/dist"
+
+cd "${APP_DIR}"
+exec node "${APP_DIR}/server.cjs" "$@"

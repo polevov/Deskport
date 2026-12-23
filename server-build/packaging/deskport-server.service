@@ -1,0 +1,22 @@
+[Unit]
+Description=Deskport Management Console Server (x64)
+After=network-online.target postgresql.service
+Wants=network-online.target deskport-hbbs.service deskport-hbbr.service
+
+[Service]
+Type=simple
+User=deskport
+Group=deskport
+WorkingDirectory=/opt/deskport
+Environment=NODE_ENV=production
+Environment=DESKPORT_DIST_DIR=/opt/deskport/dist
+EnvironmentFile=-/etc/deskport/server.env
+ExecStart=/usr/bin/deskport-server
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/deskport /etc/deskport
+
+[Install]
+WantedBy=multi-user.target

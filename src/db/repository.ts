@@ -1,0 +1,2182 @@
+import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
+import { db } from './index.ts';
+import {
+  accessGroups,
+  accessPolicies,
+  auditEvents,
+  consoleAccounts,
+  DEFAULT_PERMISSIONS,
+  deviceGroups,
+  devices,
+  managedUsers,
+  PermissionSet,
+  pocGates,
+  remoteSessions,
+  workspaceSettings,
+} from './schema.ts';
+import { encryptVaultSecret, hashPassword } from '../lib/crypto.ts';
+import {
+  ALL_DEVICES_GROUP_CODE,
+  evaluateEffectiveAccess,
+  isAllDevicesGroup,
+} from '../lib/policy-engine.ts';
+
+export const DEFAULT_POC_GATES: Array<{
+  code: string;
+  title: string;
+  category: string;
+}> = [
+  {
+    code: 'POC-1',
+    title: 'Собственный VNC-агент Дескпорт (Windows и Linux, только входящие)',
+    category: 'Агент',
+  },
+  {
+    code: 'POC-2',
+    title: 'Брокер одноразовых сессионных тикетов и REST API матрицы доступа',
+    category: 'API',
+  },
+  {
+    code: 'POC-3',
+    title: 'Криптографическая подпись тикетов и защита от повторного использования',
+    category: 'Безопасность',
+  },
+  {
+    code: 'POC-4',
+    title: 'Применение политик матрицы (просмотр/управление, буфер, файлы)',
+    category: 'Права',
+  },
+  {
+    code: 'POC-5',
+    title: 'Неизменяемый журнал аудита сессий, подключений и отказов',
+    category: 'Аудит',
+  },
+  {
+    code: 'POC-6',
+    title: 'Прямой TLS в LAN для десктопа и WebSocket↔RFB шлюз для браузера',
+    category: 'Сеть',
+  },
+  {
+    code: 'POC-7',
+    title: 'Поддержка Linux-хостов (X11 / systemd-служба)',
+    category: 'Linux',
+  },
+];
+
+export async function ensureVncSchemaMigrated(): Promise<void> {
+  try {
+    await db.execute(sql`
+      ALTER TABLE device_groups ADD COLUMN IF NOT EXISTS vnc_port INTEGER NOT NULL DEFAULT 5950;
+    `);
+    await db.execute(sql`
+      ALTER TABLE device_groups ADD COLUMN IF NOT EXISTS silent_mode BOOLEAN NOT NULL DEFAULT TRUE;
+    `);
+    await db.execute(sql`
+      ALTER TABLE devices ADD COLUMN IF NOT EXISTS vnc_port_override INTEGER;
+    `);
+    await db.execute(sql`
+      ALTER TABLE devices ADD COLUMN IF NOT EXISTS agent_cert_fingerprint TEXT NOT NULL DEFAULT '';
+    `);
+    await db.execute(sql`
+      ALTER TABLE devices ADD COLUMN IF NOT EXISTS user_full_name TEXT NOT NULL DEFAULT '';
+    `);
+    await db.execute(sql`
+      ALTER TABLE devices ADD COLUMN IF NOT EXISTS inventory_number TEXT NOT NULL DEFAULT '';
+    `);
+    await db.execute(sql`
+      ALTER TABLE devices ADD COLUMN IF NOT EXISTS last_session_at TIMESTAMP;
+    `);
+    await db.execute(sql`
+      CREATE TABLE IF NOT EXISTS remote_sessions (
+        id SERIAL PRIMARY KEY,
+        session_id TEXT NOT NULL UNIQUE,
+        owner_uid TEXT NOT NULL,
+        operator_username TEXT NOT NULL,
+        operator_display_name TEXT NOT NULL DEFAULT '',
+        operator_user_id INTEGER,
+        device_db_id INTEGER REFERENCES devices(id) ON DELETE SET NULL,
+        device_code TEXT NOT NULL,
+        hostname TEXT NOT NULL,
+        ip_address TEXT NOT NULL,
+        vnc_port INTEGER NOT NULL DEFAULT 5950,
+        transport TEXT NOT NULL DEFAULT 'web',
+        status TEXT NOT NULL DEFAULT 'ticket_issued',
+        ticket_hash TEXT NOT NULL UNIQUE,
+        can_control BOOLEAN NOT NULL DEFAULT TRUE,
+        can_clipboard BOOLEAN NOT NULL DEFAULT TRUE,
+        can_file_transfer BOOLEAN NOT NULL DEFAULT FALSE,
+        can_audio BOOLEAN NOT NULL DEFAULT FALSE,
+        can_restart BOOLEAN NOT NULL DEFAULT FALSE,
+        require_approval BOOLEAN NOT NULL DEFAULT FALSE,
+        end_reason TEXT NOT NULL DEFAULT '',
+        bytes_transferred INTEGER NOT NULL DEFAULT 0,
+        expires_at TIMESTAMP NOT NULL,
+        started_at TIMESTAMP,
+        ended_at TIMESTAMP,
+        created_at TIMESTAMP NOT NULL DEFAULT NOW()
+      );
+    `);
+    await db.execute(sql`
+      CREATE TABLE IF NOT EXISTS workspace_settings (
+        id SERIAL PRIMARY KEY,
+        owner_uid TEXT NOT NULL UNIQUE,
+        default_device_group_id INTEGER REFERENCES device_groups(id) ON DELETE SET NULL,
+        ignore_agent_group_code BOOLEAN NOT NULL DEFAULT FALSE,
+        updated_by TEXT NOT NULL DEFAULT '',
+        updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+      );
+    `);
+  } catch (error) {
+    console.error('Failed to ensure VNC schema migration:', error);
+  }
+}
+
+export async function ensureAuditAppendOnlyTrigger(): Promise<boolean> {
+  if (await isAuditAppendOnlyActive()) {
+    return true;
+  }
+  try {
+    await db.execute(sql`
+      CREATE OR REPLACE FUNCTION deskport_prevent_audit_mutation()
+      RETURNS TRIGGER AS $$
+      BEGIN
+        RAISE EXCEPTION 'audit_events is append-only: % is forbidden', TG_OP;
+      END;
+      $$ LANGUAGE plpgsql;
+    `);
+    await db.execute(sql`
+      DO $$
+      BEGIN
+        IF NOT EXISTS (
+          SELECT 1 FROM pg_trigger
+          WHERE tgname = 'audit_events_append_only'
+            AND tgrelid = 'audit_events'::regclass
+        ) THEN
+          CREATE TRIGGER audit_events_append_only
+            BEFORE UPDATE OR DELETE ON audit_events
+            FOR EACH ROW
+            EXECUTE FUNCTION deskport_prevent_audit_mutation();
+        END IF;
+      END
+      $$;
+    `);
+    return true;
+  } catch (error) {
+    console.error('Failed to ensure append-only trigger on audit_events:', error);
+    return false;
+  }
+}
+
+export async function isAuditAppendOnlyActive(): Promise<boolean> {
+  try {
+    const res = await db.execute(sql`
+      SELECT 1 AS ok
+      FROM pg_trigger
+      WHERE tgname = 'audit_events_append_only'
+        AND NOT tgisinternal
+      LIMIT 1
+    `);
+    const rows = Array.isArray(res)
+      ? res
+      : (res as { rows?: unknown[] }).rows ?? [];
+    return rows.length > 0;
+  } catch {
+    return false;
+  }
+}
+
+export async function ensurePocGatesSeeded(ownerUid: string) {
+  await db
+    .insert(pocGates)
+    .values(
+      DEFAULT_POC_GATES.map((gate) => ({
+        ownerUid,
+        code: gate.code,
+        title: gate.title,
+        category: gate.category,
+        status: 'pending',
+        autoVerified: false,
+        notes: '',
+        updatedBy: '',
+      }))
+    )
+    .onConflictDoNothing({
+      target: [pocGates.ownerUid, pocGates.code],
+    });
+}
+
+function sanitizeUser(row: typeof managedUsers.$inferSelect) {
+  const { passwordHash, ...rest } = row;
+  return {
+    ...rest,
+    hasPassword: Boolean(passwordHash),
+  };
+}
+
+function wrapDbError(context: string, error: unknown): never {
+  console.error(`Database error (${context}):`, error);
+  throw new Error('Ошибка при обращении к базе данных. Повторите попытку позже.', {
+    cause: error,
+  });
+}
+
+async function logAudit(
+  ownerUid: string,
+  actorEmail: string,
+  entityType: string,
+  action: string,
+  summary: string
+) {
+  await db.insert(auditEvents).values({
+    ownerUid,
+    actorEmail,
+    entityType,
+    action,
+    summary,
+  });
+}
+
+export async function ensureWorkspaceSeeded(ownerUid: string, actorEmail: string) {
+  try {
+    const accounts = await db
+      .select()
+      .from(consoleAccounts)
+      .where(eq(consoleAccounts.uid, ownerUid))
+      .limit(1);
+
+    if (accounts.length > 0 && accounts[0].seeded) {
+      return;
+    }
+
+    await seedInitialWorkspace(ownerUid, actorEmail);
+
+    if (accounts.length > 0) {
+      await db
+        .update(consoleAccounts)
+        .set({ seeded: true })
+        .where(eq(consoleAccounts.uid, ownerUid));
+    }
+  } catch (error) {
+    wrapDbError('ensureWorkspaceSeeded', error);
+  }
+}
+
+async function seedInitialWorkspace(ownerUid: string, actorEmail: string) {
+  const existingGroups = await db
+    .select({ id: accessGroups.id })
+    .from(accessGroups)
+    .where(eq(accessGroups.ownerUid, ownerUid))
+    .limit(1);
+
+  if (existingGroups.length > 0) {
+    return;
+  }
+
+  const insertedAccessGroups = await db
+    .insert(accessGroups)
+    .values([
+      {
+        ownerUid,
+        name: 'Администраторы инфраструктуры',
+        code: 'GRP-INFRA-ADM',
+        description: 'Полный административный доступ к серверам ЦОД, сетевому оборудованию и рабочим станциям.',
+        accessType: 'full',
+        allowCrossGroup: true,
+        defaultPermissions: {
+          remoteControl: true,
+          fileTransfer: true,
+          clipboard: true,
+          audio: true,
+          restartDevice: true,
+          recordSession: true,
+          tunnelTcp: true,
+        },
+      },
+      {
+        ownerUid,
+        name: 'Инженеры поддержки L2',
+        code: 'GRP-SUP-L2',
+        description: 'Удалённое сопровождение офисных рабочих мест, филиалов и тестовых стендов.',
+        accessType: 'restricted',
+        allowCrossGroup: false,
+        defaultPermissions: {
+          remoteControl: true,
+          fileTransfer: true,
+          clipboard: true,
+          audio: true,
+          restartDevice: true,
+          recordSession: true,
+          tunnelTcp: false,
+        },
+      },
+      {
+        ownerUid,
+        name: 'Операторы Helpdesk L1',
+        code: 'GRP-SUP-L1',
+        description: 'Первая линия поддержки пользователей с обязательным подтверждением подключения.',
+        accessType: 'restricted',
+        allowCrossGroup: false,
+        defaultPermissions: {
+          remoteControl: true,
+          fileTransfer: false,
+          clipboard: true,
+          audio: false,
+          restartDevice: false,
+          recordSession: true,
+          tunnelTcp: false,
+        },
+      },
+      {
+        ownerUid,
+        name: 'Аудиторы ИБ',
+        code: 'GRP-SEC-AUD',
+        description: 'Наблюдение за критическими узлами в режиме «только просмотр» без права управления.',
+        accessType: 'readonly',
+        allowCrossGroup: false,
+        defaultPermissions: {
+          remoteControl: false,
+          fileTransfer: false,
+          clipboard: false,
+          audio: false,
+          restartDevice: false,
+          recordSession: true,
+          tunnelTcp: false,
+        },
+      },
+    ])
+    .returning();
+
+  const [grpAdmin, grpL2, grpL1, grpAudit] = insertedAccessGroups;
+
+  const insertedDeviceGroups = await db
+    .insert(deviceGroups)
+    .values([
+      {
+        ownerUid,
+        name: 'Серверы ЦОД (Москва)',
+        code: 'DC-MSK-PROD',
+        description: 'Боевые серверы баз данных, шлюзы удалённого доступа и гипервизоры.',
+        networkZone: 'production',
+        relayServer: 'relay-msk1.corp.local:21117',
+        require2fa: true,
+      },
+      {
+        ownerUid,
+        name: 'Рабочие станции — Главный офис',
+        code: 'WS-HQ-LAN',
+        description: 'Корпоративные ПК сотрудников бухгалтерии, отдела продаж и руководства.',
+        networkZone: 'corp-lan',
+        relayServer: 'relay-hq.corp.local:21117',
+        require2fa: false,
+      },
+      {
+        ownerUid,
+        name: 'Кассовые и POS-терминалы',
+        code: 'POS-RETAIL',
+        description: 'Терминалы торговых точек и киоски самообслуживания через VPN.',
+        networkZone: 'branch-vpn',
+        relayServer: 'relay-edge.corp.local:21117',
+        require2fa: true,
+      },
+      {
+        ownerUid,
+        name: 'Стенд разработки и QA',
+        code: 'DEV-STAGE',
+        description: 'Виртуальные машины сборочных агентов и автоматического тестирования.',
+        networkZone: 'dmz',
+        relayServer: 'relay-dev.corp.local:21117',
+        require2fa: false,
+      },
+    ])
+    .returning();
+
+  const [devDc, devHq, devPos, devStage] = insertedDeviceGroups;
+
+  const insertedUsers = await db
+    .insert(managedUsers)
+    .values([
+      {
+        ownerUid,
+        username: 'a.morozov',
+        fullName: 'Алексей Морозов',
+        email: 'a.morozov@corp.local',
+        role: 'admin',
+        status: 'active',
+        accessGroupId: grpAdmin.id,
+        mfaEnabled: true,
+        note: 'Руководитель отдела инфраструктуры',
+      },
+      {
+        ownerUid,
+        username: 'e.sokolova',
+        fullName: 'Елена Соколова',
+        email: 'e.sokolova@corp.local',
+        role: 'admin',
+        status: 'active',
+        accessGroupId: grpAdmin.id,
+        mfaEnabled: true,
+        note: 'Ведущий системный администратор Linux/PostgreSQL',
+      },
+      {
+        ownerUid,
+        username: 'd.volkov',
+        fullName: 'Дмитрий Волков',
+        email: 'd.volkov@corp.local',
+        role: 'manager',
+        status: 'active',
+        accessGroupId: grpL2.id,
+        mfaEnabled: true,
+        note: 'Старший инженер L2, ответственный за филиалы',
+      },
+      {
+        ownerUid,
+        username: 'm.kuznetsova',
+        fullName: 'Мария Кузнецова',
+        email: 'm.kuznetsova@corp.local',
+        role: 'user',
+        status: 'active',
+        accessGroupId: grpL2.id,
+        mfaEnabled: false,
+        note: 'Инженер сопровождения рабочих станций',
+      },
+      {
+        ownerUid,
+        username: 'i.petrov',
+        fullName: 'Игорь Петров',
+        email: 'i.petrov@corp.local',
+        role: 'user',
+        status: 'active',
+        accessGroupId: grpL1.id,
+        mfaEnabled: false,
+        note: 'Дежурная смена Helpdesk',
+      },
+      {
+        ownerUid,
+        username: 'o.novikova',
+        fullName: 'Ольга Новикова',
+        email: 'o.novikova@corp.local',
+        role: 'user',
+        status: 'invited',
+        accessGroupId: grpL1.id,
+        mfaEnabled: false,
+        note: 'Ожидает активации учётной записи',
+      },
+      {
+        ownerUid,
+        username: 's.lebedev',
+        fullName: 'Сергей Лебедев',
+        email: 's.lebedev@corp.local',
+        role: 'manager',
+        status: 'active',
+        accessGroupId: grpAudit.id,
+        mfaEnabled: true,
+        note: 'Специалист по аудиту информационной безопасности',
+      },
+      {
+        ownerUid,
+        username: 'v.orlov',
+        fullName: 'Виктор Орлов',
+        email: 'v.orlov@corp.local',
+        role: 'user',
+        status: 'disabled',
+        accessGroupId: grpL2.id,
+        mfaEnabled: false,
+        note: 'Доступ приостановлен на период отпуска',
+      },
+    ])
+    .returning();
+
+  await db.insert(devices).values([
+    {
+      ownerUid,
+      deviceId: '418 290 614',
+      hostname: 'SRV-MSK-DB01',
+      os: 'Ubuntu 24.04 LTS',
+      ipAddress: '10.20.1.14',
+      status: 'online',
+      deviceGroupId: devDc.id,
+      assignedUserId: insertedUsers[0].id,
+      clientVersion: '1.3.7',
+      tags: 'postgresql, primary',
+    },
+    {
+      ownerUid,
+      deviceId: '418 290 882',
+      hostname: 'SRV-MSK-GATE',
+      os: 'openSUSE Leap 15.6',
+      ipAddress: '10.20.1.20',
+      status: 'online',
+      deviceGroupId: devDc.id,
+      assignedUserId: insertedUsers[1].id,
+      clientVersion: '1.3.7',
+      tags: 'access-gateway, relay',
+    },
+    {
+      ownerUid,
+      deviceId: '519 044 127',
+      hostname: 'SRV-MSK-APP02',
+      os: 'Windows Server 2022',
+      ipAddress: '10.20.1.32',
+      status: 'busy',
+      deviceGroupId: devDc.id,
+      assignedUserId: insertedUsers[0].id,
+      clientVersion: '1.3.6',
+      tags: '1c, terminal',
+    },
+    {
+      ownerUid,
+      deviceId: '702 318 495',
+      hostname: 'WS-FIN-014',
+      os: 'Windows 11 Pro',
+      ipAddress: '10.10.4.114',
+      status: 'online',
+      deviceGroupId: devHq.id,
+      assignedUserId: insertedUsers[3].id,
+      clientVersion: '1.3.7',
+      tags: 'бухгалтерия',
+    },
+    {
+      ownerUid,
+      deviceId: '702 318 509',
+      hostname: 'WS-SALES-028',
+      os: 'Windows 11 Pro',
+      ipAddress: '10.10.4.128',
+      status: 'online',
+      deviceGroupId: devHq.id,
+      assignedUserId: insertedUsers[4].id,
+      clientVersion: '1.3.7',
+      tags: 'продажи',
+    },
+    {
+      ownerUid,
+      deviceId: '702 319 004',
+      hostname: 'WS-ENG-003',
+      os: 'openSUSE Leap 15.6',
+      ipAddress: '10.10.5.42',
+      status: 'offline',
+      deviceGroupId: devHq.id,
+      assignedUserId: null,
+      clientVersion: '1.3.6',
+      tags: 'инженерия, linux',
+    },
+    {
+      ownerUid,
+      deviceId: '890 112 741',
+      hostname: 'POS-SPB-007',
+      os: 'Ubuntu 24.04 LTS',
+      ipAddress: '172.16.12.7',
+      status: 'online',
+      deviceGroupId: devPos.id,
+      assignedUserId: insertedUsers[2].id,
+      clientVersion: '1.3.5',
+      tags: 'касса, спб',
+    },
+    {
+      ownerUid,
+      deviceId: '890 112 748',
+      hostname: 'POS-KZN-012',
+      os: 'Ubuntu 24.04 LTS',
+      ipAddress: '172.16.18.12',
+      status: 'offline',
+      deviceGroupId: devPos.id,
+      assignedUserId: insertedUsers[2].id,
+      clientVersion: '1.3.5',
+      tags: 'касса, казань',
+    },
+    {
+      ownerUid,
+      deviceId: '634 881 205',
+      hostname: 'QA-RUNNER-01',
+      os: 'Ubuntu 22.04 LTS',
+      ipAddress: '10.40.2.11',
+      status: 'online',
+      deviceGroupId: devStage.id,
+      assignedUserId: insertedUsers[3].id,
+      clientVersion: '1.3.7',
+      tags: 'ci-cd, docker',
+    },
+    {
+      ownerUid,
+      deviceId: '634 881 299',
+      hostname: 'DEV-WIN-BUILD',
+      os: 'Windows 11 Pro',
+      ipAddress: '10.40.2.19',
+      status: 'online',
+      deviceGroupId: devStage.id,
+      assignedUserId: null,
+      clientVersion: '1.3.7',
+      tags: 'build-agent',
+    },
+  ]);
+
+  await db.insert(accessPolicies).values([
+    // Admins -> full access to all 4 device groups
+    {
+      ownerUid,
+      accessGroupId: grpAdmin.id,
+      deviceGroupId: devDc.id,
+      permissionLevel: 'full',
+      canControl: true,
+      canFileTransfer: true,
+      canClipboard: true,
+      canAudio: true,
+      canRestart: true,
+      requireApproval: false,
+    },
+    {
+      ownerUid,
+      accessGroupId: grpAdmin.id,
+      deviceGroupId: devHq.id,
+      permissionLevel: 'full',
+      canControl: true,
+      canFileTransfer: true,
+      canClipboard: true,
+      canAudio: true,
+      canRestart: true,
+      requireApproval: false,
+    },
+    {
+      ownerUid,
+      accessGroupId: grpAdmin.id,
+      deviceGroupId: devPos.id,
+      permissionLevel: 'full',
+      canControl: true,
+      canFileTransfer: true,
+      canClipboard: true,
+      canAudio: true,
+      canRestart: true,
+      requireApproval: false,
+    },
+    {
+      ownerUid,
+      accessGroupId: grpAdmin.id,
+      deviceGroupId: devStage.id,
+      permissionLevel: 'full',
+      canControl: true,
+      canFileTransfer: true,
+      canClipboard: true,
+      canAudio: true,
+      canRestart: true,
+      requireApproval: false,
+    },
+    // L2 Engineers -> RW to HQ, POS, Stage
+    {
+      ownerUid,
+      accessGroupId: grpL2.id,
+      deviceGroupId: devHq.id,
+      permissionLevel: 'rw',
+      canControl: true,
+      canFileTransfer: true,
+      canClipboard: true,
+      canAudio: true,
+      canRestart: true,
+      requireApproval: false,
+    },
+    {
+      ownerUid,
+      accessGroupId: grpL2.id,
+      deviceGroupId: devPos.id,
+      permissionLevel: 'rw',
+      canControl: true,
+      canFileTransfer: true,
+      canClipboard: true,
+      canAudio: false,
+      canRestart: true,
+      requireApproval: false,
+    },
+    {
+      ownerUid,
+      accessGroupId: grpL2.id,
+      deviceGroupId: devStage.id,
+      permissionLevel: 'rw',
+      canControl: true,
+      canFileTransfer: true,
+      canClipboard: true,
+      canAudio: false,
+      canRestart: true,
+      requireApproval: false,
+    },
+    // L1 Helpdesk -> RW with approval to HQ only
+    {
+      ownerUid,
+      accessGroupId: grpL1.id,
+      deviceGroupId: devHq.id,
+      permissionLevel: 'rw',
+      canControl: true,
+      canFileTransfer: false,
+      canClipboard: true,
+      canAudio: false,
+      canRestart: false,
+      requireApproval: true,
+    },
+    // Security Auditors -> RO to DC and POS
+    {
+      ownerUid,
+      accessGroupId: grpAudit.id,
+      deviceGroupId: devDc.id,
+      permissionLevel: 'ro',
+      canControl: false,
+      canFileTransfer: false,
+      canClipboard: false,
+      canAudio: false,
+      canRestart: false,
+      requireApproval: false,
+    },
+    {
+      ownerUid,
+      accessGroupId: grpAudit.id,
+      deviceGroupId: devPos.id,
+      permissionLevel: 'ro',
+      canControl: false,
+      canFileTransfer: false,
+      canClipboard: false,
+      canAudio: false,
+      canRestart: false,
+      requireApproval: false,
+    },
+  ]);
+
+  await db.insert(auditEvents).values([
+    {
+      ownerUid,
+      actorEmail,
+      entityType: 'policy',
+      action: 'create',
+      summary: 'Инициализирована базовая матрица доступа (10 политик для 4 групп компьютеров)',
+    },
+    {
+      ownerUid,
+      actorEmail,
+      entityType: 'access_group',
+      action: 'create',
+      summary: 'Созданы базовые группы доступа: Администраторы, L2, L1 и Аудиторы ИБ',
+    },
+  ]);
+}
+
+function sanitizeDeviceGroup(row: typeof deviceGroups.$inferSelect) {
+  const { unattendedPasswordEnc, ...safe } = row;
+  return {
+    ...safe,
+    hasUnattendedPassword: Boolean(unattendedPasswordEnc),
+    isAllDevices: isAllDevicesGroup(row),
+  };
+}
+
+function sanitizeDevice(row: typeof devices.$inferSelect) {
+  const { unattendedPasswordEnc, ...safe } = row;
+  return {
+    ...safe,
+    hasUnattendedPassword: Boolean(unattendedPasswordEnc),
+  };
+}
+
+export async function ensureAllDevicesGroup(ownerUid: string) {
+  const existing = await db
+    .select()
+    .from(deviceGroups)
+    .where(
+      and(
+        eq(deviceGroups.ownerUid, ownerUid),
+        eq(deviceGroups.code, ALL_DEVICES_GROUP_CODE)
+      )
+    )
+    .limit(1);
+
+  if (existing.length > 0) {
+    return existing[0];
+  }
+
+  const [created] = await db
+    .insert(deviceGroups)
+    .values({
+      ownerUid,
+      name: 'Все компьютеры',
+      code: ALL_DEVICES_GROUP_CODE,
+      description:
+        'Глобальная группа для назначения правил доступа и базового пароля неконтролируемого доступа сразу на все компьютеры организации.',
+      networkZone: 'all-zones',
+      relayServer: 'direct-lan:5950',
+      vncPort: 5950,
+      silentMode: true,
+      require2fa: false,
+    })
+    .returning();
+
+  return created;
+}
+
+export async function getWorkspaceSettings(ownerUid: string) {
+  const rows = await db
+    .select()
+    .from(workspaceSettings)
+    .where(eq(workspaceSettings.ownerUid, ownerUid))
+    .limit(1);
+
+  if (rows.length === 0) {
+    return {
+      defaultDeviceGroupId: null as number | null,
+      ignoreAgentGroupCode: false,
+      updatedBy: '',
+      updatedAt: null as string | null,
+    };
+  }
+
+  return {
+    defaultDeviceGroupId: rows[0].defaultDeviceGroupId ?? null,
+    ignoreAgentGroupCode: Boolean(rows[0].ignoreAgentGroupCode),
+    updatedBy: rows[0].updatedBy || '',
+    updatedAt: rows[0].updatedAt ? rows[0].updatedAt.toISOString() : null,
+  };
+}
+
+export async function updateWorkspaceSettings(
+  ownerUid: string,
+  actorEmail: string,
+  input: {
+    defaultDeviceGroupId: number | null;
+    ignoreAgentGroupCode: boolean;
+  }
+) {
+  try {
+    let targetGroupLabel = 'не назначена';
+    if (input.defaultDeviceGroupId !== null) {
+      const grpRows = await db
+        .select()
+        .from(deviceGroups)
+        .where(
+          and(
+            eq(deviceGroups.id, input.defaultDeviceGroupId),
+            eq(deviceGroups.ownerUid, ownerUid)
+          )
+        )
+        .limit(1);
+      if (grpRows.length === 0) {
+        throw new Error('Указанная группа компьютеров не найдена');
+      }
+      if (isAllDevicesGroup(grpRows[0])) {
+        throw new Error(
+          'Глобальную группу «Все компьютеры» нельзя выбрать как группу по умолчанию — её политики уже применяются ко всем ПК.'
+        );
+      }
+      targetGroupLabel = `«${grpRows[0].name}» (${grpRows[0].code})`;
+    }
+
+    const now = new Date();
+    const [saved] = await db
+      .insert(workspaceSettings)
+      .values({
+        ownerUid,
+        defaultDeviceGroupId: input.defaultDeviceGroupId,
+        ignoreAgentGroupCode: Boolean(input.ignoreAgentGroupCode),
+        updatedBy: actorEmail,
+        updatedAt: now,
+      })
+      .onConflictDoUpdate({
+        target: workspaceSettings.ownerUid,
+        set: {
+          defaultDeviceGroupId: input.defaultDeviceGroupId,
+          ignoreAgentGroupCode: Boolean(input.ignoreAgentGroupCode),
+          updatedBy: actorEmail,
+          updatedAt: now,
+        },
+      })
+      .returning();
+
+    await logAudit(
+      ownerUid,
+      actorEmail,
+      'settings',
+      'update',
+      `Настройки авторегистрации новых ПК обновлены: группа по умолчанию — ${targetGroupLabel}${
+        saved.ignoreAgentGroupCode ? ' (принудительно, игнорируя код группы из агента)' : ''
+      }`
+    );
+
+    return {
+      defaultDeviceGroupId: saved.defaultDeviceGroupId ?? null,
+      ignoreAgentGroupCode: Boolean(saved.ignoreAgentGroupCode),
+      updatedBy: saved.updatedBy || '',
+      updatedAt: saved.updatedAt ? saved.updatedAt.toISOString() : null,
+    };
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.message.startsWith('Указанная') || error.message.startsWith('Глобальную'))
+    ) {
+      throw error;
+    }
+    wrapDbError('updateWorkspaceSettings', error);
+  }
+}
+
+export async function getWorkspaceData(ownerUid: string) {
+  try {
+    await Promise.all([
+      ensurePocGatesSeeded(ownerUid),
+      ensureAllDevicesGroup(ownerUid),
+    ]);
+
+    const [
+      groupRows,
+      deviceGroupRows,
+      userRows,
+      deviceRows,
+      policyRows,
+      auditRows,
+      remoteSessionRows,
+      pocGateRows,
+      auditAppendOnly,
+      settings,
+    ] = await Promise.all([
+      db
+        .select()
+        .from(accessGroups)
+        .where(eq(accessGroups.ownerUid, ownerUid))
+        .orderBy(asc(accessGroups.id)),
+      db
+        .select()
+        .from(deviceGroups)
+        .where(eq(deviceGroups.ownerUid, ownerUid))
+        .orderBy(asc(deviceGroups.id)),
+      db
+        .select()
+        .from(managedUsers)
+        .where(eq(managedUsers.ownerUid, ownerUid))
+        .orderBy(asc(managedUsers.id)),
+      db
+        .select()
+        .from(devices)
+        .where(eq(devices.ownerUid, ownerUid))
+        .orderBy(asc(devices.id)),
+      db
+        .select()
+        .from(accessPolicies)
+        .where(eq(accessPolicies.ownerUid, ownerUid))
+        .orderBy(asc(accessPolicies.id)),
+      db
+        .select()
+        .from(auditEvents)
+        .where(eq(auditEvents.ownerUid, ownerUid))
+        .orderBy(desc(auditEvents.createdAt))
+        .limit(150),
+      db
+        .select({
+          id: remoteSessions.id,
+          sessionId: remoteSessions.sessionId,
+          operatorUsername: remoteSessions.operatorUsername,
+          operatorDisplayName: remoteSessions.operatorDisplayName,
+          deviceDbId: remoteSessions.deviceDbId,
+          deviceCode: remoteSessions.deviceCode,
+          hostname: remoteSessions.hostname,
+          ipAddress: remoteSessions.ipAddress,
+          vncPort: remoteSessions.vncPort,
+          transport: remoteSessions.transport,
+          status: remoteSessions.status,
+          canControl: remoteSessions.canControl,
+          canClipboard: remoteSessions.canClipboard,
+          canFileTransfer: remoteSessions.canFileTransfer,
+          canAudio: remoteSessions.canAudio,
+          canRestart: remoteSessions.canRestart,
+          requireApproval: remoteSessions.requireApproval,
+          endReason: remoteSessions.endReason,
+          bytesTransferred: remoteSessions.bytesTransferred,
+          expiresAt: remoteSessions.expiresAt,
+          startedAt: remoteSessions.startedAt,
+          endedAt: remoteSessions.endedAt,
+          createdAt: remoteSessions.createdAt,
+        })
+        .from(remoteSessions)
+        .where(eq(remoteSessions.ownerUid, ownerUid))
+        .orderBy(desc(remoteSessions.createdAt))
+        .limit(80),
+      db
+        .select()
+        .from(pocGates)
+        .where(eq(pocGates.ownerUid, ownerUid))
+        .orderBy(asc(pocGates.code)),
+      isAuditAppendOnlyActive(),
+      getWorkspaceSettings(ownerUid),
+    ]);
+
+    const sortedDeviceGroups = [...deviceGroupRows].sort((a, b) => {
+      const aAll = isAllDevicesGroup(a) ? 0 : 1;
+      const bAll = isAllDevicesGroup(b) ? 0 : 1;
+      if (aAll !== bAll) return aAll - bAll;
+      return a.id - b.id;
+    });
+
+    return {
+      accessGroups: groupRows,
+      deviceGroups: sortedDeviceGroups.map(sanitizeDeviceGroup),
+      users: userRows.map(sanitizeUser),
+      devices: deviceRows.map(sanitizeDevice),
+      policies: policyRows,
+      auditEvents: auditRows,
+      remoteSessions: remoteSessionRows,
+      pocGates: pocGateRows,
+      auditAppendOnly,
+      workspaceSettings: settings,
+    };
+  } catch (error) {
+    wrapDbError('getWorkspaceData', error);
+  }
+}
+
+async function assertAccessGroupOwnership(ownerUid: string, id: number | null | undefined) {
+  if (id == null) return;
+  const rows = await db
+    .select({ id: accessGroups.id })
+    .from(accessGroups)
+    .where(and(eq(accessGroups.id, id), eq(accessGroups.ownerUid, ownerUid)))
+    .limit(1);
+  if (rows.length === 0) {
+    throw new Error('Указанная группа доступа не найдена');
+  }
+}
+
+async function assertDeviceGroupOwnership(ownerUid: string, id: number | null | undefined) {
+  if (id == null) return;
+  const rows = await db
+    .select({ id: deviceGroups.id })
+    .from(deviceGroups)
+    .where(and(eq(deviceGroups.id, id), eq(deviceGroups.ownerUid, ownerUid)))
+    .limit(1);
+  if (rows.length === 0) {
+    throw new Error('Указанная группа компьютеров не найдена');
+  }
+}
+
+async function assertUserOwnership(ownerUid: string, id: number | null | undefined) {
+  if (id == null) return;
+  const rows = await db
+    .select({ id: managedUsers.id })
+    .from(managedUsers)
+    .where(and(eq(managedUsers.id, id), eq(managedUsers.ownerUid, ownerUid)))
+    .limit(1);
+  if (rows.length === 0) {
+    throw new Error('Указанный пользователь не найден');
+  }
+}
+
+// --- Users CRUD ---
+
+export async function createManagedUser(
+  ownerUid: string,
+  actorEmail: string,
+  input: {
+    username: string;
+    fullName: string;
+    email: string;
+    role: string;
+    status: string;
+    accessGroupId: number | null;
+    mfaEnabled: boolean;
+    note: string;
+    password?: string;
+  }
+) {
+  try {
+    await assertAccessGroupOwnership(ownerUid, input.accessGroupId);
+    const passwordHash =
+      input.password && input.password.length >= 8
+        ? hashPassword(input.password)
+        : null;
+
+    const [created] = await db
+      .insert(managedUsers)
+      .values({
+        ownerUid,
+        username: input.username,
+        fullName: input.fullName,
+        email: input.email,
+        passwordHash,
+        role: input.role,
+        status: input.status,
+        accessGroupId: input.accessGroupId,
+        mfaEnabled: input.mfaEnabled,
+        note: input.note,
+      })
+      .returning();
+
+    await logAudit(
+      ownerUid,
+      actorEmail,
+      'user',
+      'create',
+      `Добавлен пользователь ${created.fullName} (${created.username})`
+    );
+    return sanitizeUser(created);
+  } catch (error) {
+    if (error instanceof Error && error.message.startsWith('Указанная')) throw error;
+    wrapDbError('createManagedUser', error);
+  }
+}
+
+export async function updateManagedUser(
+  ownerUid: string,
+  actorEmail: string,
+  id: number,
+  input: {
+    username?: string;
+    fullName?: string;
+    email?: string;
+    role?: string;
+    status?: string;
+    accessGroupId?: number | null;
+    mfaEnabled?: boolean;
+    note?: string;
+    password?: string;
+    clearPassword?: boolean;
+  }
+) {
+  try {
+    if (input.accessGroupId !== undefined) {
+      await assertAccessGroupOwnership(ownerUid, input.accessGroupId);
+    }
+
+    const { password, clearPassword, ...dbFields } = input;
+    const setValues: Record<string, unknown> = { ...dbFields };
+    if (clearPassword) {
+      setValues.passwordHash = null;
+    } else if (password && password.length >= 8) {
+      setValues.passwordHash = hashPassword(password);
+    }
+
+    const [updated] = await db
+      .update(managedUsers)
+      .set(setValues)
+      .where(and(eq(managedUsers.id, id), eq(managedUsers.ownerUid, ownerUid)))
+      .returning();
+
+    if (!updated) return null;
+
+    await logAudit(
+      ownerUid,
+      actorEmail,
+      'user',
+      'update',
+      `Обновлён пользователь ${updated.fullName} (${updated.username})`
+    );
+    return sanitizeUser(updated);
+  } catch (error) {
+    if (error instanceof Error && error.message.startsWith('Указанная')) throw error;
+    wrapDbError('updateManagedUser', error);
+  }
+}
+
+export async function deleteManagedUser(
+  ownerUid: string,
+  actorEmail: string,
+  id: number
+) {
+  try {
+    const [deleted] = await db
+      .delete(managedUsers)
+      .where(and(eq(managedUsers.id, id), eq(managedUsers.ownerUid, ownerUid)))
+      .returning();
+
+    if (!deleted) return null;
+
+    await logAudit(
+      ownerUid,
+      actorEmail,
+      'user',
+      'delete',
+      `Удалён пользователь ${deleted.fullName} (${deleted.username})`
+    );
+    return deleted;
+  } catch (error) {
+    wrapDbError('deleteManagedUser', error);
+  }
+}
+
+export async function bulkMoveUsersToAccessGroup(
+  ownerUid: string,
+  actorEmail: string,
+  userIds: number[],
+  accessGroupId: number | null
+) {
+  try {
+    if (userIds.length === 0) return [];
+    await assertAccessGroupOwnership(ownerUid, accessGroupId);
+    const updated = await db
+      .update(managedUsers)
+      .set({ accessGroupId })
+      .where(
+        and(
+          eq(managedUsers.ownerUid, ownerUid),
+          inArray(managedUsers.id, userIds)
+        )
+      )
+      .returning();
+
+    await logAudit(
+      ownerUid,
+      actorEmail,
+      'user',
+      'move',
+      `Перенесено пользователей в группу доступа: ${updated.length}`
+    );
+    return updated;
+  } catch (error) {
+    if (error instanceof Error && error.message.startsWith('Указанная')) throw error;
+    wrapDbError('bulkMoveUsersToAccessGroup', error);
+  }
+}
+
+// --- Access Groups CRUD ---
+
+export async function createAccessGroup(
+  ownerUid: string,
+  actorEmail: string,
+  input: {
+    name: string;
+    code: string;
+    description: string;
+    accessType: string;
+    allowCrossGroup: boolean;
+    defaultPermissions?: PermissionSet;
+  }
+) {
+  try {
+    const [created] = await db
+      .insert(accessGroups)
+      .values({
+        ownerUid,
+        name: input.name,
+        code: input.code,
+        description: input.description,
+        accessType: input.accessType,
+        allowCrossGroup: input.allowCrossGroup,
+        defaultPermissions: input.defaultPermissions ?? DEFAULT_PERMISSIONS,
+      })
+      .returning();
+
+    await logAudit(
+      ownerUid,
+      actorEmail,
+      'access_group',
+      'create',
+      `Создана группа доступа «${created.name}» (${created.code})`
+    );
+    return created;
+  } catch (error) {
+    wrapDbError('createAccessGroup', error);
+  }
+}
+
+export async function updateAccessGroup(
+  ownerUid: string,
+  actorEmail: string,
+  id: number,
+  input: {
+    name?: string;
+    code?: string;
+    description?: string;
+    accessType?: string;
+    allowCrossGroup?: boolean;
+    defaultPermissions?: PermissionSet;
+  }
+) {
+  try {
+    const [updated] = await db
+      .update(accessGroups)
+      .set({ ...input, updatedAt: new Date() })
+      .where(and(eq(accessGroups.id, id), eq(accessGroups.ownerUid, ownerUid)))
+      .returning();
+
+    if (!updated) return null;
+
+    await logAudit(
+      ownerUid,
+      actorEmail,
+      'access_group',
+      'update',
+      `Обновлена группа доступа «${updated.name}» (${updated.code})`
+    );
+    return updated;
+  } catch (error) {
+    wrapDbError('updateAccessGroup', error);
+  }
+}
+
+export async function deleteAccessGroup(
+  ownerUid: string,
+  actorEmail: string,
+  id: number
+) {
+  try {
+    const [deleted] = await db
+      .delete(accessGroups)
+      .where(and(eq(accessGroups.id, id), eq(accessGroups.ownerUid, ownerUid)))
+      .returning();
+
+    if (!deleted) return null;
+
+    await logAudit(
+      ownerUid,
+      actorEmail,
+      'access_group',
+      'delete',
+      `Удалена группа доступа «${deleted.name}» (${deleted.code})`
+    );
+    return deleted;
+  } catch (error) {
+    wrapDbError('deleteAccessGroup', error);
+  }
+}
+
+// --- Device Groups CRUD ---
+
+export async function createDeviceGroup(
+  ownerUid: string,
+  actorEmail: string,
+  input: {
+    name: string;
+    code: string;
+    description: string;
+    networkZone: string;
+    relayServer?: string;
+    vncPort?: number;
+    silentMode?: boolean;
+    require2fa: boolean;
+    unattendedPassword?: string;
+  }
+) {
+  try {
+    if (input.code.trim().toUpperCase() === ALL_DEVICES_GROUP_CODE) {
+      throw new Error('Код ALL-DEVICES зарезервирован для системной группы «Все компьютеры».');
+    }
+    const cleanPwd = input.unattendedPassword?.trim() || '';
+    const vncPort = input.vncPort && input.vncPort > 0 && input.vncPort <= 65535 ? input.vncPort : 5950;
+    const [created] = await db
+      .insert(deviceGroups)
+      .values({
+        ownerUid,
+        name: input.name,
+        code: input.code,
+        description: input.description,
+        networkZone: input.networkZone,
+        relayServer: input.relayServer || `direct-lan:${vncPort}`,
+        vncPort,
+        silentMode: input.silentMode !== false,
+        require2fa: input.require2fa,
+        unattendedPasswordEnc: cleanPwd ? encryptVaultSecret(cleanPwd) : null,
+      })
+      .returning();
+
+    await logAudit(
+      ownerUid,
+      actorEmail,
+      'device_group',
+      'create',
+      `Создана группа компьютеров «${created.name}» (${created.code}, VNC-порт ${created.vncPort})${cleanPwd ? ' с локальным паролем настроек агента' : ''}`
+    );
+    return sanitizeDeviceGroup(created);
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('ALL-DEVICES')) throw error;
+    wrapDbError('createDeviceGroup', error);
+  }
+}
+
+export async function updateDeviceGroup(
+  ownerUid: string,
+  actorEmail: string,
+  id: number,
+  input: {
+    name?: string;
+    code?: string;
+    description?: string;
+    networkZone?: string;
+    relayServer?: string;
+    vncPort?: number;
+    silentMode?: boolean;
+    require2fa?: boolean;
+    unattendedPassword?: string;
+    clearUnattendedPassword?: boolean;
+  }
+) {
+  try {
+    const existingRows = await db
+      .select()
+      .from(deviceGroups)
+      .where(and(eq(deviceGroups.id, id), eq(deviceGroups.ownerUid, ownerUid)))
+      .limit(1);
+    const existing = existingRows[0];
+    if (!existing) return null;
+
+    const { unattendedPassword, clearUnattendedPassword, ...rest } = input;
+    const updateSet: Record<string, unknown> = { ...rest, updatedAt: new Date() };
+
+    if (isAllDevicesGroup(existing)) {
+      updateSet.code = ALL_DEVICES_GROUP_CODE;
+    } else if (
+      typeof rest.code === 'string' &&
+      rest.code.trim().toUpperCase() === ALL_DEVICES_GROUP_CODE
+    ) {
+      throw new Error('Код ALL-DEVICES зарезервирован для системной группы «Все компьютеры».');
+    }
+
+    let pwdAuditSuffix = '';
+    if (clearUnattendedPassword) {
+      updateSet.unattendedPasswordEnc = null;
+      pwdAuditSuffix = ' (пароль неконтролируемого доступа очищен)';
+    } else if (typeof unattendedPassword === 'string' && unattendedPassword.trim().length > 0) {
+      updateSet.unattendedPasswordEnc = encryptVaultSecret(unattendedPassword.trim());
+      pwdAuditSuffix = ' (обновлён пароль неконтролируемого доступа)';
+    }
+
+    const [updated] = await db
+      .update(deviceGroups)
+      .set(updateSet)
+      .where(and(eq(deviceGroups.id, id), eq(deviceGroups.ownerUid, ownerUid)))
+      .returning();
+
+    if (!updated) return null;
+
+    await logAudit(
+      ownerUid,
+      actorEmail,
+      'device_group',
+      'update',
+      `Обновлена группа компьютеров «${updated.name}» (${updated.code})${pwdAuditSuffix}`
+    );
+    return sanitizeDeviceGroup(updated);
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('ALL-DEVICES')) throw error;
+    wrapDbError('updateDeviceGroup', error);
+  }
+}
+
+export async function deleteDeviceGroup(
+  ownerUid: string,
+  actorEmail: string,
+  id: number
+) {
+  try {
+    const existingRows = await db
+      .select()
+      .from(deviceGroups)
+      .where(and(eq(deviceGroups.id, id), eq(deviceGroups.ownerUid, ownerUid)))
+      .limit(1);
+    if (existingRows[0] && isAllDevicesGroup(existingRows[0])) {
+      throw new Error('Системную группу «Все компьютеры» нельзя удалить.');
+    }
+
+    const [deleted] = await db
+      .delete(deviceGroups)
+      .where(and(eq(deviceGroups.id, id), eq(deviceGroups.ownerUid, ownerUid)))
+      .returning();
+
+    if (!deleted) return null;
+
+    await logAudit(
+      ownerUid,
+      actorEmail,
+      'device_group',
+      'delete',
+      `Удалена группа компьютеров «${deleted.name}» (${deleted.code})`
+    );
+    return sanitizeDeviceGroup(deleted);
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('Все компьютеры')) throw error;
+    wrapDbError('deleteDeviceGroup', error);
+  }
+}
+
+// --- Devices CRUD ---
+
+export async function createDevice(
+  ownerUid: string,
+  actorEmail: string,
+  input: {
+    deviceId: string;
+    hostname: string;
+    os: string;
+    ipAddress: string;
+    status: string;
+    deviceGroupId: number | null;
+    assignedUserId: number | null;
+    userFullName?: string;
+    inventoryNumber?: string;
+    clientVersion: string;
+    tags: string;
+    vncPortOverride?: number | null;
+    agentCertFingerprint?: string;
+    unattendedPassword?: string;
+  }
+) {
+  try {
+    await assertDeviceGroupOwnership(ownerUid, input.deviceGroupId);
+    await assertUserOwnership(ownerUid, input.assignedUserId);
+    const cleanPwd = input.unattendedPassword?.trim() || '';
+    const cleanUserFullName = (input.userFullName || '').trim();
+    const cleanInventoryNumber = (input.inventoryNumber || '').trim();
+    const [created] = await db
+      .insert(devices)
+      .values({
+        ownerUid,
+        deviceId: input.deviceId,
+        hostname: input.hostname,
+        os: input.os,
+        ipAddress: input.ipAddress,
+        status: input.status,
+        deviceGroupId: input.deviceGroupId,
+        assignedUserId: input.assignedUserId,
+        userFullName: cleanUserFullName,
+        inventoryNumber: cleanInventoryNumber,
+        clientVersion: input.clientVersion,
+        tags: input.tags,
+        vncPortOverride: input.vncPortOverride ?? null,
+        agentCertFingerprint: (input.agentCertFingerprint || '').trim(),
+        unattendedPasswordEnc: cleanPwd ? encryptVaultSecret(cleanPwd) : null,
+      })
+      .returning();
+
+    const metaParts: string[] = [];
+    if (cleanInventoryNumber) metaParts.push(`инв. № ${cleanInventoryNumber}`);
+    if (cleanUserFullName) metaParts.push(`польз. ${cleanUserFullName}`);
+    const metaSuffix = metaParts.length > 0 ? `, ${metaParts.join(', ')}` : '';
+    await logAudit(
+      ownerUid,
+      actorEmail,
+      'device',
+      'create',
+      `Зарегистрирован компьютер ${created.hostname} (ID: ${created.deviceId}, IP: ${created.ipAddress}${metaSuffix})${cleanPwd ? ' с локальным паролем настроек агента' : ''}`
+    );
+    return sanitizeDevice(created);
+  } catch (error) {
+    if (error instanceof Error && error.message.startsWith('Указан')) throw error;
+    wrapDbError('createDevice', error);
+  }
+}
+
+export async function updateDevice(
+  ownerUid: string,
+  actorEmail: string,
+  id: number,
+  input: {
+    deviceId?: string;
+    hostname?: string;
+    os?: string;
+    ipAddress?: string;
+    status?: string;
+    deviceGroupId?: number | null;
+    assignedUserId?: number | null;
+    userFullName?: string;
+    inventoryNumber?: string;
+    clientVersion?: string;
+    tags?: string;
+    vncPortOverride?: number | null;
+    agentCertFingerprint?: string;
+    unattendedPassword?: string;
+    clearUnattendedPassword?: boolean;
+  }
+) {
+  try {
+    if (input.deviceGroupId !== undefined) {
+      await assertDeviceGroupOwnership(ownerUid, input.deviceGroupId);
+    }
+    if (input.assignedUserId !== undefined) {
+      await assertUserOwnership(ownerUid, input.assignedUserId);
+    }
+
+    const { unattendedPassword, clearUnattendedPassword, ...rest } = input;
+    const updateSet: Record<string, unknown> = { ...rest, lastSeenAt: new Date() };
+    let pwdAuditSuffix = '';
+    if (clearUnattendedPassword) {
+      updateSet.unattendedPasswordEnc = null;
+      pwdAuditSuffix = ' (индивидуальный пароль доступа очищен)';
+    } else if (typeof unattendedPassword === 'string' && unattendedPassword.trim().length > 0) {
+      updateSet.unattendedPasswordEnc = encryptVaultSecret(unattendedPassword.trim());
+      pwdAuditSuffix = ' (обновлён индивидуальный пароль доступа)';
+    }
+
+    const [updated] = await db
+      .update(devices)
+      .set(updateSet)
+      .where(and(eq(devices.id, id), eq(devices.ownerUid, ownerUid)))
+      .returning();
+
+    if (!updated) return null;
+
+    await logAudit(
+      ownerUid,
+      actorEmail,
+      'device',
+      'update',
+      `Обновлён компьютер ${updated.hostname} (ID: ${updated.deviceId})${pwdAuditSuffix}`
+    );
+    return sanitizeDevice(updated);
+  } catch (error) {
+    if (error instanceof Error && error.message.startsWith('Указан')) throw error;
+    wrapDbError('updateDevice', error);
+  }
+}
+
+export async function deleteDevice(
+  ownerUid: string,
+  actorEmail: string,
+  id: number
+) {
+  try {
+    const [deleted] = await db
+      .delete(devices)
+      .where(and(eq(devices.id, id), eq(devices.ownerUid, ownerUid)))
+      .returning();
+
+    if (!deleted) return null;
+
+    await logAudit(
+      ownerUid,
+      actorEmail,
+      'device',
+      'delete',
+      `Удалён компьютер ${deleted.hostname} (ID: ${deleted.deviceId})`
+    );
+    return deleted;
+  } catch (error) {
+    wrapDbError('deleteDevice', error);
+  }
+}
+
+export async function upsertDeviceFromAgent(input: {
+  deviceId: string;
+  hostname: string;
+  os: string;
+  ipAddress: string;
+  clientVersion: string;
+  groupCode?: string;
+  tags?: string;
+  vncPort?: number | null;
+  certFingerprint?: string;
+}) {
+  try {
+    const accounts = await db.select().from(consoleAccounts).limit(1);
+    const ownerUid = accounts[0]?.uid ?? 'corp-workspace';
+
+    const settings = await getWorkspaceSettings(ownerUid);
+
+    let agentGroupId: number | null = null;
+    let agentGroupCode: string | null = null;
+    if (input.groupCode) {
+      const grpRows = await db
+        .select({ id: deviceGroups.id, code: deviceGroups.code })
+        .from(deviceGroups)
+        .where(
+          and(
+            eq(deviceGroups.ownerUid, ownerUid),
+            eq(deviceGroups.code, input.groupCode.toUpperCase())
+          )
+        )
+        .limit(1);
+      if (grpRows.length > 0 && grpRows[0].code !== ALL_DEVICES_GROUP_CODE) {
+        agentGroupId = grpRows[0].id;
+        agentGroupCode = grpRows[0].code;
+      }
+    }
+
+    const existing = await db
+      .select()
+      .from(devices)
+      .where(and(eq(devices.ownerUid, ownerUid), eq(devices.deviceId, input.deviceId)))
+      .limit(1);
+
+    const validPort =
+      input.vncPort && input.vncPort > 0 && input.vncPort <= 65535
+        ? input.vncPort
+        : null;
+    const cleanFp = (input.certFingerprint || '').trim().slice(0, 128);
+
+    if (existing.length > 0) {
+      const [updated] = await db
+        .update(devices)
+        .set({
+          hostname: input.hostname,
+          os: input.os,
+          ipAddress: input.ipAddress,
+          clientVersion: input.clientVersion,
+          status: 'online',
+          lastSeenAt: new Date(),
+          ...(validPort !== null ? { vncPortOverride: validPort } : {}),
+          ...(cleanFp ? { agentCertFingerprint: cleanFp } : {}),
+          ...(agentGroupId !== null ? { deviceGroupId: agentGroupId } : {}),
+        })
+        .where(eq(devices.id, existing[0].id))
+        .returning();
+      return {
+        action: 'updated' as const,
+        device: sanitizeDevice(updated),
+        assignedGroupCode: agentGroupCode,
+      };
+    }
+
+    // Resolve group for newly registered device using workspace default settings
+    let newDeviceGroupId: number | null = agentGroupId;
+    let assignedGroupCode: string | null = agentGroupCode;
+    let assignedByDefault = false;
+
+    const shouldUseDefault =
+      settings.defaultDeviceGroupId !== null &&
+      (settings.ignoreAgentGroupCode || agentGroupId === null);
+
+    if (shouldUseDefault && settings.defaultDeviceGroupId !== null) {
+      const defaultGrpRows = await db
+        .select({ id: deviceGroups.id, code: deviceGroups.code })
+        .from(deviceGroups)
+        .where(
+          and(
+            eq(deviceGroups.ownerUid, ownerUid),
+            eq(deviceGroups.id, settings.defaultDeviceGroupId)
+          )
+        )
+        .limit(1);
+      if (defaultGrpRows.length > 0) {
+        newDeviceGroupId = defaultGrpRows[0].id;
+        assignedGroupCode = defaultGrpRows[0].code;
+        assignedByDefault = true;
+      }
+    }
+
+    const [created] = await db
+      .insert(devices)
+      .values({
+        ownerUid,
+        deviceId: input.deviceId,
+        hostname: input.hostname,
+        os: input.os,
+        ipAddress: input.ipAddress,
+        status: 'online',
+        deviceGroupId: newDeviceGroupId,
+        assignedUserId: null,
+        clientVersion: input.clientVersion,
+        tags: input.tags || 'vnc-agent',
+        vncPortOverride: validPort,
+        agentCertFingerprint: cleanFp,
+      })
+      .returning();
+
+    const groupAuditSuffix = assignedGroupCode
+      ? `, группа: ${assignedGroupCode}${assignedByDefault ? ' (по умолчанию)' : ''}`
+      : ', без группы';
+
+    await logAudit(
+      ownerUid,
+      'deskport-vnc-agent',
+      'device',
+      'create',
+      `VNC-агент зарегистрировал хост ${created.hostname} (${created.os}, IP: ${created.ipAddress}, ID: ${created.deviceId}${groupAuditSuffix})`
+    );
+    return {
+      action: 'created' as const,
+      device: sanitizeDevice(created),
+      assignedGroupCode,
+    };
+  } catch (error) {
+    wrapDbError('upsertDeviceFromAgent', error);
+  }
+}
+
+export async function bulkMoveDevicesToGroup(
+  ownerUid: string,
+  actorEmail: string,
+  deviceIds: number[],
+  deviceGroupId: number | null
+) {
+  try {
+    if (deviceIds.length === 0) return [];
+    await assertDeviceGroupOwnership(ownerUid, deviceGroupId);
+    const updated = await db
+      .update(devices)
+      .set({ deviceGroupId })
+      .where(
+        and(eq(devices.ownerUid, ownerUid), inArray(devices.id, deviceIds))
+      )
+      .returning();
+
+    await logAudit(
+      ownerUid,
+      actorEmail,
+      'device',
+      'move',
+      `Перенесено компьютеров в группу: ${updated.length}`
+    );
+    return updated.map(sanitizeDevice);
+  } catch (error) {
+    if (error instanceof Error && error.message.startsWith('Указан')) throw error;
+    wrapDbError('bulkMoveDevicesToGroup', error);
+  }
+}
+
+// --- Access Policies CRUD ---
+
+export async function upsertAccessPolicy(
+  ownerUid: string,
+  actorEmail: string,
+  input: {
+    accessGroupId: number;
+    deviceGroupId: number;
+    permissionLevel: string;
+    canControl: boolean;
+    canFileTransfer: boolean;
+    canClipboard: boolean;
+    canAudio: boolean;
+    canRestart: boolean;
+    requireApproval: boolean;
+  }
+) {
+  try {
+    await assertAccessGroupOwnership(ownerUid, input.accessGroupId);
+    await assertDeviceGroupOwnership(ownerUid, input.deviceGroupId);
+
+    const [policy] = await db
+      .insert(accessPolicies)
+      .values({
+        ownerUid,
+        accessGroupId: input.accessGroupId,
+        deviceGroupId: input.deviceGroupId,
+        permissionLevel: input.permissionLevel,
+        canControl: input.canControl,
+        canFileTransfer: input.canFileTransfer,
+        canClipboard: input.canClipboard,
+        canAudio: input.canAudio,
+        canRestart: input.canRestart,
+        requireApproval: input.requireApproval,
+      })
+      .onConflictDoUpdate({
+        target: [
+          accessPolicies.ownerUid,
+          accessPolicies.accessGroupId,
+          accessPolicies.deviceGroupId,
+        ],
+        set: {
+          permissionLevel: input.permissionLevel,
+          canControl: input.canControl,
+          canFileTransfer: input.canFileTransfer,
+          canClipboard: input.canClipboard,
+          canAudio: input.canAudio,
+          canRestart: input.canRestart,
+          requireApproval: input.requireApproval,
+        },
+      })
+      .returning();
+
+    await logAudit(
+      ownerUid,
+      actorEmail,
+      'policy',
+      'update',
+      `Сохранено правило доступа (уровень: ${policy.permissionLevel}) для группы #${policy.accessGroupId} → компьютеры #${policy.deviceGroupId}`
+    );
+    return policy;
+  } catch (error) {
+    if (error instanceof Error && error.message.startsWith('Указан')) throw error;
+    wrapDbError('upsertAccessPolicy', error);
+  }
+}
+
+export async function deleteAccessPolicy(
+  ownerUid: string,
+  actorEmail: string,
+  id: number
+) {
+  try {
+    const [deleted] = await db
+      .delete(accessPolicies)
+      .where(
+        and(eq(accessPolicies.id, id), eq(accessPolicies.ownerUid, ownerUid))
+      )
+      .returning();
+
+    if (!deleted) return null;
+
+    await logAudit(
+      ownerUid,
+      actorEmail,
+      'policy',
+      'delete',
+      `Отозвано правило доступа #${deleted.id} (группа #${deleted.accessGroupId} → компьютеры #${deleted.deviceGroupId})`
+    );
+    return deleted;
+  } catch (error) {
+    wrapDbError('deleteAccessPolicy', error);
+  }
+}
+
+// --- Authoritative Server-Side Access & Strategy Evaluation (Plan v3.0) ---
+
+function normalizePeerDigits(raw: string): string {
+  return raw.replace(/[^a-zA-Z0-9_-]/g, '').toLowerCase();
+}
+
+export async function evaluateUserDeviceAccessFromDb(
+  ownerUid: string,
+  params: {
+    userId?: number | null;
+    username?: string;
+    deviceId?: number | null;
+    peerId?: string;
+    recordAudit?: boolean;
+    actorLabel?: string;
+  }
+) {
+  try {
+    await ensureAllDevicesGroup(ownerUid);
+
+    const [groupRows, deviceGroupRows, userRows, deviceRows, policyRows] =
+      await Promise.all([
+        db
+          .select()
+          .from(accessGroups)
+          .where(eq(accessGroups.ownerUid, ownerUid)),
+        db
+          .select()
+          .from(deviceGroups)
+          .where(eq(deviceGroups.ownerUid, ownerUid)),
+        db
+          .select()
+          .from(managedUsers)
+          .where(eq(managedUsers.ownerUid, ownerUid)),
+        db
+          .select()
+          .from(devices)
+          .where(eq(devices.ownerUid, ownerUid)),
+        db
+          .select()
+          .from(accessPolicies)
+          .where(eq(accessPolicies.ownerUid, ownerUid)),
+      ]);
+
+    let user =
+      params.userId != null
+        ? userRows.find((u) => u.id === params.userId) ?? null
+        : null;
+
+    if (!user && params.username) {
+      const normalized = params.username.trim().toLowerCase();
+      user =
+        userRows.find(
+          (u) =>
+            u.username.toLowerCase() === normalized ||
+            u.email.toLowerCase() === normalized
+        ) ?? null;
+    }
+
+    let device =
+      params.deviceId != null
+        ? deviceRows.find((d) => d.id === params.deviceId) ?? null
+        : null;
+
+    if (!device && params.peerId) {
+      const compactTarget = normalizePeerDigits(params.peerId);
+      device =
+        deviceRows.find(
+          (d) => normalizePeerDigits(d.deviceId) === compactTarget
+        ) ?? null;
+    }
+
+    const actor = params.actorLabel || params.username || 'enforcement';
+
+    if (!user) {
+      const reason = params.username
+        ? `Пользователь «${params.username}» не найден в каталоге Дескпорт.`
+        : 'Указанный пользователь не найден в каталоге Дескпорт.';
+      if (params.recordAudit) {
+        await logAudit(
+          ownerUid,
+          actor,
+          'session',
+          'deny',
+          `Отказ enforcement: ${reason}${params.peerId ? ` (цель: ${params.peerId})` : ''}`
+        );
+      }
+      return {
+        allowed: false,
+        reason,
+        user: null,
+        device: device ? sanitizeDevice(device) : null,
+        accessGroup: null,
+        deviceGroup: null,
+        policy: null,
+        strategyOptions: null,
+      };
+    }
+
+    if (!device) {
+      const reason = params.peerId
+        ? `Целевой компьютер (ID: ${params.peerId}) не зарегистрирован в каталоге Дескпорт.`
+        : 'Целевой компьютер не найден в каталоге Дескпорт.';
+      if (params.recordAudit) {
+        await logAudit(
+          ownerUid,
+          actor,
+          'session',
+          'deny',
+          `Отказ enforcement для ${user.username}: ${reason}`
+        );
+      }
+      return {
+        allowed: false,
+        reason,
+        user: sanitizeUser(user),
+        device: null,
+        accessGroup: null,
+        deviceGroup: null,
+        policy: null,
+        strategyOptions: null,
+      };
+    }
+
+    const result = evaluateEffectiveAccess({
+      user: sanitizeUser(user),
+      device: sanitizeDevice(device),
+      accessGroups: groupRows,
+      deviceGroups: deviceGroupRows.map(sanitizeDeviceGroup),
+      policies: policyRows,
+    });
+
+    if (params.recordAudit) {
+      await logAudit(
+        ownerUid,
+        actor,
+        'session',
+        result.allowed ? 'create' : 'deny',
+        result.allowed
+          ? `Enforcement разрешил сессию ${user.username} → ${device.hostname} (${device.deviceId}), режим: ${result.strategyOptions?.['access-mode'] ?? 'custom'}`
+          : `Enforcement заблокировал сессию ${user.username} → ${device.hostname} (${device.deviceId}): ${result.reason}`
+      );
+    }
+
+    return result;
+  } catch (error) {
+    wrapDbError('evaluateUserDeviceAccessFromDb', error);
+  }
+}
+
+// --- PoC v3.0 Readiness Gates (Phase 1 -> Phase 2) ---
+
+export async function updatePocGate(
+  ownerUid: string,
+  actorEmail: string,
+  code: string,
+  input: { status: string; notes: string }
+) {
+  try {
+    await ensurePocGatesSeeded(ownerUid);
+    const [updated] = await db
+      .update(pocGates)
+      .set({
+        status: input.status,
+        notes: input.notes,
+        updatedBy: actorEmail,
+        updatedAt: new Date(),
+      })
+      .where(and(eq(pocGates.ownerUid, ownerUid), eq(pocGates.code, code)))
+      .returning();
+
+    if (!updated) return null;
+
+    await logAudit(
+      ownerUid,
+      actorEmail,
+      'policy',
+      'update',
+      `Обновлён статус PoC-ворот ${updated.code} («${updated.title}»): ${updated.status}`
+    );
+    return updated;
+  } catch (error) {
+    wrapDbError('updatePocGate', error);
+  }
+}
+
+export async function runServerPocDiagnostics(
+  ownerUid: string,
+  actorEmail: string
+) {
+  try {
+    await ensurePocGatesSeeded(ownerUid);
+    let appendOnlyActive = await isAuditAppendOnlyActive();
+    if (!appendOnlyActive) {
+      await ensureAuditAppendOnlyTrigger();
+      appendOnlyActive = await isAuditAppendOnlyActive();
+    }
+
+    const [policyRows, deviceRows] = await Promise.all([
+      db
+        .select({ id: accessPolicies.id })
+        .from(accessPolicies)
+        .where(eq(accessPolicies.ownerUid, ownerUid)),
+      db
+        .select({
+          id: devices.id,
+          os: devices.os,
+          agentCertFingerprint: devices.agentCertFingerprint,
+        })
+        .from(devices)
+        .where(eq(devices.ownerUid, ownerUid)),
+    ]);
+
+    const ticketSecretConfigured = Boolean(
+      (process.env.DESKPORT_TICKET_SECRET || '').trim() ||
+        (process.env.DESKPORT_VAULT_KEY || '').trim()
+    );
+    const wsProxyEnabled =
+      (process.env.VNC_WS_PROXY_ENABLED ?? 'true').trim().toLowerCase() !== 'false';
+    const hasTlsPinnedHost = deviceRows.some(
+      (d) => (d.agentCertFingerprint || '').trim().length > 0
+    );
+    const hasLinuxHost = deviceRows.some((d) =>
+      /linux|ubuntu|debian|suse|astra|redos/i.test(d.os)
+    );
+
+    const autoMap: Record<string, boolean> = {
+      'POC-1': deviceRows.length > 0,
+      'POC-2': true,
+      'POC-3': ticketSecretConfigured,
+      'POC-4': policyRows.length > 0,
+      'POC-5': appendOnlyActive,
+      'POC-6': wsProxyEnabled,
+      'POC-7': hasLinuxHost,
+    };
+
+    for (const [code, verified] of Object.entries(autoMap)) {
+      await db
+        .update(pocGates)
+        .set({
+          autoVerified: verified,
+          updatedAt: new Date(),
+        })
+        .where(and(eq(pocGates.ownerUid, ownerUid), eq(pocGates.code, code)));
+    }
+
+    const updatedGates = await db
+      .select()
+      .from(pocGates)
+      .where(eq(pocGates.ownerUid, ownerUid))
+      .orderBy(asc(pocGates.code));
+
+    await logAudit(
+      ownerUid,
+      actorEmail,
+      'policy',
+      'update',
+      `Автопроверка VNC-контура: аудит=${appendOnlyActive ? 'активен' : 'нет'}, ключ тикетов=${ticketSecretConfigured ? 'задан' : 'встроенный'}, политик=${policyRows.length}, WS-прокси=${wsProxyEnabled ? 'вкл' : 'выкл'}, TLS-pinned хостов=${hasTlsPinnedHost ? 'да' : 'нет'}`
+    );
+
+    return {
+      checks: {
+        appendOnlyActive,
+        ticketSecretConfigured,
+        wsProxyEnabled,
+        policyCount: policyRows.length,
+        deviceCount: deviceRows.length,
+        hasTlsPinnedHost,
+        hasLinuxHost,
+      },
+      pocGates: updatedGates,
+    };
+  } catch (error) {
+    wrapDbError('runServerPocDiagnostics', error);
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "serverUrl": "https://deskport.corp.local",
+  "enrollmentToken": "CHANGE_ME_AGENT_ENROLLMENT_TOKEN",
+  "groupCode": "WS-HQ-LAN",
+  "vncPort": 5950,
+  "silentMode": true,
+  "incomingOnly": true,
+  "tlsEnabled": true,
+  "adminSettingsPasswordHash": "",
+  "tags": "workstation",
+  "heartbeatIntervalSeconds": 60,
+  "caCertPath": "",
+  "insecureSkipVerify": false
+}
