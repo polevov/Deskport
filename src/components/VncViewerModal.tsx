@@ -55,9 +55,28 @@ export function VncViewerModal({
   const [statusMessage, setStatusMessage] = useState('Проверка прав в матрице доступа...');
   const [reconnectLeftSec, setReconnectLeftSec] = useState<number>(0);
   const [ticketInfo, setTicketInfo] = useState<VncTicketResponse | null>(null);
-  const [scaleViewport, setScaleViewport] = useState(true);
+  const [scaleMode, setScaleMode] = useState<'fit' | 'height' | 'actual'>(() => {
+    try {
+      const saved = localStorage.getItem('dp_web_scale_mode');
+      if (saved === 'fit' || saved === 'height' || saved === 'actual') return saved;
+    } catch {
+      // ignore storage errors
+    }
+    return 'fit';
+  });
   const [manualViewOnly, setManualViewOnly] = useState(false);
   const [qualityPreset, setQualityPreset] = useState<'high' | 'medium' | 'low'>('high');
+  const [monitorState, setMonitorState] = useState<{
+    active: number;
+    monitors: Array<{
+      index: number;
+      label: string;
+      width: number;
+      height: number;
+      primary?: boolean;
+    }>;
+  } | null>(null);
+  const [switchingMonitor, setSwitchingMonitor] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [clipboardOpen, setClipboardOpen] = useState(false);
@@ -196,7 +215,7 @@ export function VncViewerModal({
         const rfb = new RFB(targetEl, wsUrl, {
           shared: true,
         });
-        rfb.scaleViewport = scaleViewport;
+        rfb.scaleViewport = scaleMode === 'fit';
         rfb.resizeSession = false;
         rfb.viewOnly = !ticketRes.capabilities.canControl || manualViewOnly;
         const rfbAny = rfb as unknown as { qualityLevel?: number; compressionLevel?: number };
@@ -337,12 +356,123 @@ export function VncViewerModal({
     };
   }, [device, attempt, cleanupRfb, clearReconnectTimers, onSessionChanged]);
 
-  // Apply live scaling changes
-  useEffect(() => {
-    if (rfbRef.current) {
-      rfbRef.current.scaleViewport = scaleViewport;
+  // Apply live scaling mode (fit / height / actual) with accurate noVNC coordinate scale
+  const applyScaleMode = useCallback((mode: 'fit' | 'height' | 'actual') => {
+    const rfb = rfbRef.current as
+      | (RFB & { _display?: { scale: number; height: number; width: number } })
+      | null;
+    const stage = stageRef.current;
+    const screenEl = stage?.firstElementChild as HTMLElement | null;
+    if (screenEl) {
+      screenEl.style.overflow = 'hidden';
+      screenEl.style.display = 'flex';
+      screenEl.style.width = '100%';
+      screenEl.style.height = '100%';
+      screenEl.style.background = '#0b1220';
+      const canvas = screenEl.querySelector('canvas') as HTMLCanvasElement | null;
+      if (canvas) {
+        canvas.style.margin = 'auto';
+        canvas.style.flex = '0 0 auto';
+      }
     }
-  }, [scaleViewport]);
+    if (!rfb) return;
+    if (mode === 'fit') {
+      rfb.scaleViewport = true;
+      rfb.clipViewport = false;
+      if (screenEl) {
+        screenEl.scrollLeft = 0;
+        screenEl.scrollTop = 0;
+      }
+    } else if (mode === 'actual') {
+      rfb.scaleViewport = false;
+      rfb.clipViewport = false;
+      if (rfb._display) {
+        rfb._display.scale = 1;
+      }
+    } else if (mode === 'height') {
+      rfb.scaleViewport = false;
+      rfb.clipViewport = false;
+      const disp = rfb._display;
+      if (disp && stage && disp.height > 0 && stage.clientHeight > 0) {
+        disp.scale = stage.clientHeight / disp.height;
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('dp_web_scale_mode', scaleMode);
+    } catch {
+      // ignore storage errors
+    }
+    if (state !== 'connected') return;
+    applyScaleMode(scaleMode);
+    const stage = stageRef.current;
+    if (!stage || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => applyScaleMode(scaleMode));
+    ro.observe(stage);
+    return () => ro.disconnect();
+  }, [scaleMode, state, applyScaleMode]);
+
+  // Query remote monitors once connected (bridged via server WS proxy so noVNC never receives RFB 249)
+  useEffect(() => {
+    if (state !== 'connected' || !ticketInfo?.sessionId) {
+      setMonitorState(null);
+      return;
+    }
+    let cancelled = false;
+    api
+      .getVncSessionMonitors(ticketInfo.sessionId)
+      .then((res) => {
+        if (!cancelled && Array.isArray(res.monitors)) {
+          setMonitorState({ active: res.active ?? 0, monitors: res.monitors });
+        }
+      })
+      .catch(() => {
+        // Agent may not support monitor query or session closed
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [state, ticketInfo?.sessionId]);
+
+  const handleSelectMonitor = useCallback(
+    async (index: number) => {
+      if (!ticketInfo?.sessionId || switchingMonitor) return;
+      setSwitchingMonitor(true);
+      try {
+        const res = await api.selectVncSessionMonitor(ticketInfo.sessionId, index);
+        if (Array.isArray(res.monitors)) {
+          setMonitorState({ active: res.active ?? index, monitors: res.monitors });
+        }
+        window.setTimeout(() => applyScaleMode(scaleMode), 180);
+        window.setTimeout(() => applyScaleMode(scaleMode), 500);
+      } catch {
+        // Ignore transient switch error
+      } finally {
+        setSwitchingMonitor(false);
+      }
+    },
+    [ticketInfo?.sessionId, switchingMonitor, applyScaleMode, scaleMode]
+  );
+
+  const handleStageMouseMove = useCallback(
+    (e: React.MouseEvent<HTMLDivElement>) => {
+      if (scaleMode === 'fit' || state !== 'connected') return;
+      const stage = stageRef.current;
+      const screenEl = (stage?.firstElementChild as HTMLElement | null) ?? stage;
+      if (!stage || !screenEl) return;
+      const maxX = Math.max(0, screenEl.scrollWidth - screenEl.clientWidth);
+      const maxY = Math.max(0, screenEl.scrollHeight - screenEl.clientHeight);
+      if (maxX <= 0 && maxY <= 0) return;
+      const sr = stage.getBoundingClientRect();
+      if (sr.width <= 0 || sr.height <= 0) return;
+      const normEdge = (t: number) => Math.max(0, Math.min(1, (t - 0.08) / 0.84));
+      if (maxX > 0) screenEl.scrollLeft = normEdge((e.clientX - sr.left) / sr.width) * maxX;
+      if (maxY > 0) screenEl.scrollTop = normEdge((e.clientY - sr.top) / sr.height) * maxY;
+    },
+    [scaleMode, state]
+  );
 
   // Apply live view-only toggle (never grants control if policy denies it)
   useEffect(() => {
@@ -489,6 +619,28 @@ export function VncViewerModal({
         <div className="flex items-center gap-1.5 shrink-0">
           {state === 'connected' && (
             <>
+              {monitorState && monitorState.monitors.length > 1 && (
+                <select
+                  value={String(monitorState.active)}
+                  disabled={switchingMonitor}
+                  onChange={(e) => {
+                    const idx = Number.parseInt(e.target.value, 10);
+                    if (!Number.isNaN(idx)) void handleSelectMonitor(idx);
+                  }}
+                  className="rounded-md border border-[#2a3f5f] bg-[#16253d] px-2 py-1.5 text-xs font-medium text-slate-100 outline-none hover:bg-[#1e3252] disabled:opacity-60"
+                  aria-label="Выбор монитора"
+                  title="Выбор монитора на удалённом ПК"
+                >
+                  <option value="-1">Все мониторы</option>
+                  {monitorState.monitors.map((m) => (
+                    <option key={m.index} value={String(m.index)}>
+                      {m.label}
+                      {m.primary ? ' ★' : ''} ({m.width}×{m.height})
+                    </option>
+                  ))}
+                </select>
+              )}
+
               <select
                 value={qualityPreset}
                 onChange={(e) => setQualityPreset(e.target.value as 'high' | 'medium' | 'low')}
@@ -523,13 +675,17 @@ export function VncViewerModal({
                 </button>
               )}
 
-              <button
-                type="button"
-                onClick={() => setScaleViewport((v) => !v)}
-                className="rounded-md border border-[#2a3f5f] bg-[#16253d] px-2.5 py-1.5 text-xs font-medium text-slate-100 transition-colors hover:bg-[#1e3252] whitespace-nowrap"
+              <select
+                value={scaleMode}
+                onChange={(e) => setScaleMode(e.target.value as 'fit' | 'height' | 'actual')}
+                className="rounded-md border border-[#2a3f5f] bg-[#16253d] px-2 py-1.5 text-xs font-medium text-slate-100 outline-none hover:bg-[#1e3252]"
+                aria-label="Режим масштабирования"
+                title="Режим масштабирования (в режимах «По высоте» и «1:1» экран плавно двигается за курсором)"
               >
-                {scaleViewport ? 'Масштаб 1:1' : 'Вписать в окно'}
-              </button>
+                <option value="fit">Масштаб: По окну</option>
+                <option value="height">Масштаб: По высоте</option>
+                <option value="actual">Масштаб: 1:1</option>
+              </select>
 
               {effectiveControl && (
                 <button
@@ -596,7 +752,8 @@ export function VncViewerModal({
       <div className="relative flex-1 overflow-hidden bg-[#0b1220]">
         <div
           ref={stageRef}
-          className={`h-full w-full ${state === 'connected' ? 'block' : 'hidden'}`}
+          onMouseMoveCapture={handleStageMouseMove}
+          className={`h-full w-full overflow-hidden ${state === 'connected' ? 'block' : 'hidden'}`}
         />
 
         {state !== 'connected' && (

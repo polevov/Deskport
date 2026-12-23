@@ -240,9 +240,11 @@
       font-size: 11.5px; font-weight: 600; outline: none; cursor: pointer;
     }
     .vnc-select option { background: #04254a; color: #fff; }
-    .vnc-stage { flex: 1; display: flex; align-items: center; justify-content: center; overflow: auto; position: relative; outline: none; background: #091322; min-height: 0; }
-    .rfb-canvas { background: #0b1626; cursor: default; outline: none; box-shadow: 0 8px 36px rgba(0,0,0,.45); }
+    .vnc-stage { flex: 1; display: flex; overflow: hidden; position: relative; outline: none; background: #091322; min-height: 0; }
+    .rfb-canvas { margin: auto; flex: 0 0 auto; background: #0b1626; cursor: default; outline: none; box-shadow: 0 8px 36px rgba(0,0,0,.45); }
     .rfb-canvas.fit { max-width: 100%; max-height: 100%; width: auto; height: auto; object-fit: contain; }
+    .rfb-canvas.height { height: 100%; width: auto; max-width: none; max-height: none; }
+    .rfb-canvas.actual { width: auto; height: auto; max-width: none; max-height: none; }
     .vnc-overlay {
       position: absolute; inset: 0; display: flex; flex-direction: column;
       align-items: center; justify-content: center; gap: 12px;
@@ -717,7 +719,11 @@
           </select>
           <button class="btn btn-ghost js-mode" type="button">Режим: Управление</button>
           <button class="btn btn-ghost hidden js-clip" type="button" title="Передача файлов через буфер обмена">Буфер файлов<span class="clip-badge-cnt hidden js-clip-cnt">0</span></button>
-          <button class="btn btn-ghost js-scale" type="button">По окну</button>
+          <select class="vnc-select js-scale" title="Режим масштабирования экрана">
+            <option value="fit">Масштаб: По окну</option>
+            <option value="height">Масштаб: По высоте</option>
+            <option value="actual">Масштаб: 1:1</option>
+          </select>
           <button class="btn btn-ghost js-cad" type="button">Ctrl+Alt+Del</button>
           <button class="btn btn-ghost js-fs" type="button">Полный экран</button>
           <button class="btn btn-danger js-disconnect" type="button">Отключиться</button>
@@ -794,7 +800,8 @@
       overlayTextEl: paneEl.querySelector('.js-overlay-text'),
       retryBtn: paneEl.querySelector('.js-retry'),
       backBtn: paneEl.querySelector('.js-back'),
-      ws: null, fbW: 640, fbH: 360, mouseMask: 0, scaleFit: true,
+      ws: null, fbW: 640, fbH: 360, mouseMask: 0,
+      scaleMode: (['fit', 'height', 'actual'].includes(localStorage.getItem('dp_scale_mode') || '') ? localStorage.getItem('dp_scale_mode') : 'fit'),
       canControl: false, canClipFiles: false, viewOnly: false,
       qualityPreset: DEFAULT_QUALITY, connected: false, closedByUser: false,
       everConnected: false, reconnectDeadline: 0, reconnectTimer: null, reconnectTick: null,
@@ -877,11 +884,35 @@
       sess.reconnectDeadline = 0;
       startVncSession(sess, false);
     };
-    sess.scaleBtn.onclick = () => {
-      sess.scaleFit = !sess.scaleFit;
-      sess.canvas.classList.toggle('fit', sess.scaleFit);
-      sess.scaleBtn.textContent = sess.scaleFit ? 'По окну' : '1:1';
+    const applyScaleMode = (mode) => {
+      sess.scaleMode = mode;
+      localStorage.setItem('dp_scale_mode', mode);
+      sess.scaleBtn.value = mode;
+      sess.canvas.classList.remove('fit', 'height', 'actual');
+      sess.canvas.classList.add(mode);
+      if (mode === 'fit') {
+        sess.stageEl.scrollLeft = 0;
+        sess.stageEl.scrollTop = 0;
+      }
     };
+    const updateCursorPan = (e) => {
+      if (sess.scaleMode === 'fit') return;
+      const stage = sess.stageEl;
+      const maxX = Math.max(0, stage.scrollWidth - stage.clientWidth);
+      const maxY = Math.max(0, stage.scrollHeight - stage.clientHeight);
+      if (maxX <= 0 && maxY <= 0) return;
+      const sr = stage.getBoundingClientRect();
+      if (sr.width <= 0 || sr.height <= 0) return;
+      const normEdge = (t) => Math.max(0, Math.min(1, (t - 0.08) / 0.84));
+      if (maxX > 0) stage.scrollLeft = normEdge((e.clientX - sr.left) / sr.width) * maxX;
+      if (maxY > 0) stage.scrollTop = normEdge((e.clientY - sr.top) / sr.height) * maxY;
+    };
+    applyScaleMode(sess.scaleMode);
+    sess.scaleBtn.onchange = () => {
+      const val = sess.scaleBtn.value;
+      if (val === 'fit' || val === 'height' || val === 'actual') applyScaleMode(val);
+    };
+    sess.stageEl.addEventListener('mousemove', updateCursorPan);
     sess.modeBtn.onclick = () => {
       if (!sess.canControl) return;
       sess.viewOnly = !sess.viewOnly;
@@ -957,7 +988,7 @@
     };
     const btnBit = (b) => (b === 0 ? 1 : b === 1 ? 2 : b === 2 ? 4 : 0);
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
-    canvas.addEventListener('mousemove', (e) => { if (!sess.sendPointer) return; const c = coords(e); sess.sendPointer(c.x, c.y, sess.mouseMask); });
+    canvas.addEventListener('mousemove', (e) => { updateCursorPan(e); if (!sess.sendPointer) return; const c = coords(e); sess.sendPointer(c.x, c.y, sess.mouseMask); });
     canvas.addEventListener('mousedown', (e) => { canvas.focus(); if (!sess.sendPointer) return; sess.mouseMask |= btnBit(e.button); const c = coords(e); sess.sendPointer(c.x, c.y, sess.mouseMask); e.preventDefault(); });
     canvas.addEventListener('mouseup', (e) => { if (!sess.sendPointer) return; sess.mouseMask &= ~btnBit(e.button); const c = coords(e); sess.sendPointer(c.x, c.y, sess.mouseMask); e.preventDefault(); });
     canvas.addEventListener('wheel', (e) => {

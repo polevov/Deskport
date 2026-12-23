@@ -177,6 +177,35 @@ export const api = {
       }
     ),
 
+  getVncSessionMonitors: (sessionId: string) =>
+    apiRequest<{
+      active: number;
+      monitors: Array<{
+        index: number;
+        label: string;
+        width: number;
+        height: number;
+        primary?: boolean;
+      }>;
+      error?: string;
+    }>(`/api/vnc/sessions/${encodeURIComponent(sessionId)}/monitors`),
+
+  selectVncSessionMonitor: (sessionId: string, index: number) =>
+    apiRequest<{
+      active: number;
+      monitors: Array<{
+        index: number;
+        label: string;
+        width: number;
+        height: number;
+        primary?: boolean;
+      }>;
+      error?: string;
+    }>(`/api/vnc/sessions/${encodeURIComponent(sessionId)}/monitors`, {
+      method: 'POST',
+      body: JSON.stringify({ index }),
+    }),
+
   // Users
   createUser: (payload: {
     username: string;

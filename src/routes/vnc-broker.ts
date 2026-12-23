@@ -21,6 +21,7 @@ import {
   isAllDevicesGroup,
 } from '../lib/policy-engine.ts';
 import { ensureAllDevicesGroup } from '../db/repository.ts';
+import { requestWebSessionMonitors } from '../lib/vnc-ws-proxy.ts';
 
 const TICKET_TTL_MS = 60 * 1000; // 60 seconds single-use ticket
 const EPHEMERAL_TICKET_SECRET = crypto.randomBytes(32).toString('hex');
@@ -536,6 +537,60 @@ export function createVncBrokerRouter(): Router {
       res.status(500).json({ error: 'Не удалось загрузить историю VNC-сессий.' });
     }
   });
+
+  // 3b. Query / switch remote monitors for an active web VNC session
+  router.get(
+    '/sessions/:sessionId/monitors',
+    requireAuth,
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const s = req.session!;
+        const sessionId = cleanStr(req.params.sessionId, 64);
+        if (!sessionId) {
+          res.status(400).json({ error: 'Некорректный идентификатор сессии.' });
+          return;
+        }
+        const state = await requestWebSessionMonitors(sessionId, s.ownerUid);
+        res.json(state);
+      } catch (error) {
+        res.status(409).json({
+          error:
+            error instanceof Error
+              ? error.message
+              : 'Не удалось получить список мониторов.',
+        });
+      }
+    }
+  );
+
+  router.post(
+    '/sessions/:sessionId/monitors',
+    requireAuth,
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const s = req.session!;
+        const sessionId = cleanStr(req.params.sessionId, 64);
+        const index = Number(req.body?.index);
+        if (!sessionId || !Number.isInteger(index) || index < -1 || index > 15) {
+          res.status(400).json({ error: 'Некорректный индекс монитора.' });
+          return;
+        }
+        const state = await requestWebSessionMonitors(
+          sessionId,
+          s.ownerUid,
+          index
+        );
+        res.json(state);
+      } catch (error) {
+        res.status(409).json({
+          error:
+            error instanceof Error
+              ? error.message
+              : 'Не удалось переключить монитор.',
+        });
+      }
+    }
+  );
 
   // 4. Report session lifecycle state (from desktop viewer or console)
   router.post(

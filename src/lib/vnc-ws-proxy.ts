@@ -71,7 +71,78 @@ function closeWsWithError(ws: WebSocket, code: number, reason: string) {
  * unsolicited clipboard state updates. Falls back to raw passthrough if any
  * non-Deskport message or encoding is seen.
  */
-function createDeskportWebRfbFilter(onOutput: (chunk: Buffer) => void) {
+export interface VncMonitorInfo {
+  index: number;
+  label: string;
+  width: number;
+  height: number;
+  primary?: boolean;
+}
+
+export interface VncMonitorState {
+  active: number;
+  monitors: VncMonitorInfo[];
+  error?: string;
+}
+
+interface ActiveWebProxySession {
+  ownerUid: string;
+  sendDP: (subType: number, payload: unknown) => boolean;
+  lastMonitorState: VncMonitorState | null;
+  waiters: Array<{
+    resolve: (state: VncMonitorState) => void;
+    reject: (err: Error) => void;
+    timer: NodeJS.Timeout;
+  }>;
+}
+
+const activeWebProxySessions = new Map<string, ActiveWebProxySession>();
+
+const DP_MSG_TYPE = 249;
+const DP_SUB_MONITOR_LIST = 8;
+const DP_SUB_MONITOR_SELECT = 9;
+const DP_SUB_MONITOR_STATE = 14;
+
+export function requestWebSessionMonitors(
+  sessionId: string,
+  ownerUid: string,
+  selectIndex?: number
+): Promise<VncMonitorState> {
+  const entry = activeWebProxySessions.get(sessionId);
+  if (!entry || entry.ownerUid !== ownerUid) {
+    return Promise.reject(new Error('Активный веб-сеанс не найден.'));
+  }
+
+  return new Promise<VncMonitorState>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      const idx = entry.waiters.findIndex((w) => w.timer === timer);
+      if (idx >= 0) entry.waiters.splice(idx, 1);
+      if (entry.lastMonitorState && selectIndex === undefined) {
+        resolve(entry.lastMonitorState);
+      } else {
+        reject(new Error('Хост-агент не ответил на запрос списка мониторов.'));
+      }
+    }, 3000);
+
+    entry.waiters.push({ resolve, reject, timer });
+
+    const sent =
+      selectIndex === undefined
+        ? entry.sendDP(DP_SUB_MONITOR_LIST, {})
+        : entry.sendDP(DP_SUB_MONITOR_SELECT, { index: selectIndex });
+    if (!sent) {
+      clearTimeout(timer);
+      const idx = entry.waiters.findIndex((w) => w.timer === timer);
+      if (idx >= 0) entry.waiters.splice(idx, 1);
+      reject(new Error('Соединение с хост-агентом ещё не готово.'));
+    }
+  });
+}
+
+function createDeskportWebRfbFilter(
+  onOutput: (chunk: Buffer) => void,
+  onDPMessage?: (subType: number, body: Buffer) => void
+) {
   type Phase =
     | 'version'
     | 'sec_count'
@@ -99,6 +170,8 @@ function createDeskportWebRfbFilter(onOutput: (chunk: Buffer) => void) {
   let rectsLeft = 0;
   let tightLen = 0;
   let tightShift = 0;
+  let dpSubType = 0;
+  let dpChunks: Buffer[] = [];
   let bytesPerPixel = 4;
   let dropped249 = 0;
   let lastMsgType: number | null = null;
@@ -212,6 +285,7 @@ function createDeskportWebRfbFilter(onOutput: (chunk: Buffer) => void) {
         }
       } else if (phase === 'dp_hdr') {
         if (avail < 5) break;
+        dpSubType = buf[off];
         const len = buf.readUInt32BE(off + 1);
         if (len > 1024 * 1024) {
           phase = 'passthrough';
@@ -219,12 +293,30 @@ function createDeskportWebRfbFilter(onOutput: (chunk: Buffer) => void) {
         }
         off += 5;
         remaining = len;
-        phase = len > 0 ? 'dp_body' : 'running';
+        dpChunks = [];
+        if (len === 0) {
+          if (onDPMessage && dpSubType === DP_SUB_MONITOR_STATE) {
+            onDPMessage(dpSubType, Buffer.alloc(0));
+          }
+          phase = 'running';
+        } else {
+          phase = 'dp_body';
+        }
       } else if (phase === 'dp_body') {
         const take = Math.min(avail, remaining);
+        if (onDPMessage && dpSubType === DP_SUB_MONITOR_STATE) {
+          dpChunks.push(Buffer.from(buf.subarray(off, off + take)));
+        }
         off += take;
         remaining -= take;
-        if (remaining === 0) phase = 'running';
+        if (remaining === 0) {
+          if (onDPMessage && dpSubType === DP_SUB_MONITOR_STATE) {
+            const payload = dpChunks.length === 1 ? dpChunks[0] : Buffer.concat(dpChunks);
+            dpChunks = [];
+            onDPMessage(dpSubType, payload);
+          }
+          phase = 'running';
+        }
       } else if (phase === 'fbu_hdr') {
         if (avail < 3) break;
         rectsLeft = buf.readUInt16BE(off + 1);
@@ -567,14 +659,63 @@ export function attachVncWsProxy(server: http.Server) {
       let c2sBytes = 0;
       let sentToWsBytes = 0;
 
+      const proxyEntry: ActiveWebProxySession = {
+        ownerUid: consumed.ownerUid,
+        lastMonitorState: null,
+        waiters: [],
+        sendDP: (subType, payload) => {
+          if (!remoteSocket || remoteSocket.destroyed || !handshakePassed) {
+            return false;
+          }
+          const body = Buffer.from(JSON.stringify(payload ?? {}), 'utf8');
+          const hdr = Buffer.allocUnsafe(6);
+          hdr[0] = DP_MSG_TYPE;
+          hdr[1] = subType;
+          hdr.writeUInt32BE(body.length, 2);
+          remoteSocket.write(Buffer.concat([hdr, body]));
+          c2sBytes += hdr.length + body.length;
+          return true;
+        },
+      };
+      if (preludeMode === 'ticket') {
+        activeWebProxySessions.set(consumed.sessionId, proxyEntry);
+      }
+
+      const unregisterProxyEntry = () => {
+        if (activeWebProxySessions.get(consumed.sessionId) === proxyEntry) {
+          activeWebProxySessions.delete(consumed.sessionId);
+        }
+        while (proxyEntry.waiters.length > 0) {
+          const w = proxyEntry.waiters.shift()!;
+          clearTimeout(w.timer);
+          w.reject(new Error('Сессия завершена.'));
+        }
+      };
+
       const rfbFilter =
         preludeMode === 'ticket'
-          ? createDeskportWebRfbFilter((out) => {
-              if (ws.readyState === WebSocket.OPEN) {
-                sentToWsBytes += out.length;
-                ws.send(out);
+          ? createDeskportWebRfbFilter(
+              (out) => {
+                if (ws.readyState === WebSocket.OPEN) {
+                  sentToWsBytes += out.length;
+                  ws.send(out);
+                }
+              },
+              (subType, body) => {
+                if (subType !== DP_SUB_MONITOR_STATE || body.length === 0) return;
+                try {
+                  const parsed = JSON.parse(body.toString('utf8')) as VncMonitorState;
+                  proxyEntry.lastMonitorState = parsed;
+                  while (proxyEntry.waiters.length > 0) {
+                    const w = proxyEntry.waiters.shift()!;
+                    clearTimeout(w.timer);
+                    w.resolve(parsed);
+                  }
+                } catch {
+                  // ignore malformed monitor state JSON
+                }
               }
-            })
+            )
           : null;
 
       remoteSocket.on('data', (chunk: Buffer) => {
@@ -589,6 +730,7 @@ export function attachVncWsProxy(server: http.Server) {
       });
 
       remoteSocket.on('error', (err: Error) => {
+        unregisterProxyEntry();
         const code = (err as NodeJS.ErrnoException).code;
         const message =
           code === 'ECONNREFUSED'
@@ -602,6 +744,7 @@ export function attachVncWsProxy(server: http.Server) {
       });
 
       remoteSocket.on('close', () => {
+        unregisterProxyEntry();
         const stats = rfbFilter?.getStats();
         console.warn(
           `[vnc-proxy] upstream closed ${consumed.hostname} (${consumed.ipAddress}:${consumed.vncPort}) s2c=${s2cBytes}B c2s=${c2sBytes}B sent=${sentToWsBytes}B dropped249=${stats?.dropped249 ?? 0} phase=${stats?.phase ?? 'raw'} lastMsg=${stats?.lastMsgType ?? 'none'} lastEnc=${stats?.lastEnc ?? 'none'}`
@@ -635,6 +778,7 @@ export function attachVncWsProxy(server: http.Server) {
       });
 
       ws.on('close', (code: number, reasonBuf: Buffer) => {
+        unregisterProxyEntry();
         const closeReason = reasonBuf?.toString('utf8') || '';
         const stats = rfbFilter?.getStats();
         console.warn(
@@ -650,6 +794,7 @@ export function attachVncWsProxy(server: http.Server) {
       });
 
       ws.on('error', (err) => {
+        unregisterProxyEntry();
         void finalize('closed', `Ошибка WebSocket: ${err.message}`);
       });
     } catch (err) {
