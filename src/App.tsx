@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  BookOpen,
   Download,
   FileText,
   Grid2x2,
@@ -259,6 +260,15 @@ function ConsoleWorkspace() {
             {user?.username} · {user?.email}
           </div>
           <div className="mt-3 flex flex-col gap-1.5">
+            <a
+              href="/docs/admin-guide.html"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-[#234e80] bg-[#072b54] px-3 py-1.5 text-xs font-medium text-[#cfe6fc] transition-colors hover:bg-[#11427b] hover:text-white whitespace-nowrap"
+            >
+              <BookOpen className="h-3.5 w-3.5" />
+              Инструкция
+            </a>
             {user?.accountType !== 'env_admin' && (
               <button
                 type="button"
@@ -332,6 +342,16 @@ function ConsoleWorkspace() {
               <div className="truncate font-mono text-xs text-[#9fd4f5]">
                 {user?.username}
               </div>
+              <a
+                href="/docs/admin-guide.html"
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => setMobileMenuOpen(false)}
+                className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-[#234e80] bg-[#072b54] px-3 py-2 text-xs font-medium text-[#cfe6fc]"
+              >
+                <BookOpen className="h-3.5 w-3.5" />
+                Инструкция
+              </a>
               {user?.accountType !== 'env_admin' && (
                 <button
                   type="button"

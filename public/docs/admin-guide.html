@@ -1,0 +1,1394 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Дескпорт — Руководство администратора</title>
+  <link rel="icon" href="/favicon.ico" />
+  <style>
+    :root {
+      --navy-deep: #07182f;
+      --navy: #04254a;
+      --navy-mid: #0a4c8d;
+      --blue: #1187d4;
+      --blue-dark: #0c72b8;
+      --accent: #0052a5;
+      --sky: #5ec2f2;
+      --bg: #f1f6fb;
+      --card: #ffffff;
+      --line: #d4e2f0;
+      --line-soft: #e6eef7;
+      --text: #0f243d;
+      --muted: #526982;
+      --ok: #047857;
+      --ok-bg: #ecfdf5;
+      --warn: #b45309;
+      --warn-bg: #fffbeb;
+      --err: #b91c1c;
+      --err-bg: #fef2f2;
+      --pin: #dc2626;
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+      font-size: 14px;
+    }
+
+    .corp-ribbed {
+      background:
+        repeating-linear-gradient(
+          90deg,
+          rgba(255,255,255,0.03) 0px,
+          rgba(255,255,255,0.03) 2px,
+          rgba(0,0,0,0.06) 2px,
+          rgba(0,0,0,0.06) 5px
+        ),
+        linear-gradient(120deg, #07182f 0%, #052c57 48%, #0a4c8d 100%);
+    }
+
+    /* Top bar */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      height: 58px;
+      color: #fff;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 24px;
+      border-bottom: 1px solid rgba(94,194,242,0.22);
+      box-shadow: 0 2px 12px rgba(4,37,74,0.25);
+    }
+    .topbar-brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .topbar-logo {
+      width: 30px;
+      height: 30px;
+      border-radius: 7px;
+      background: linear-gradient(135deg, #1187d4, #0c72b8);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 800;
+      font-size: 15px;
+      color: #fff;
+      box-shadow: inset 0 1px 0 rgba(255,255,255,0.3);
+    }
+    .topbar-title {
+      font-size: 16px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+      line-height: 1.15;
+    }
+    .topbar-sub {
+      font-size: 11px;
+      color: var(--sky);
+    }
+    .topbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 34px;
+      padding: 0 14px;
+      border-radius: 7px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      text-decoration: none;
+      border: 1px solid transparent;
+      white-space: nowrap;
+    }
+    .btn-primary {
+      background: linear-gradient(180deg, var(--blue), var(--blue-dark));
+      color: #fff;
+      border-color: #0b66a8;
+    }
+    .btn-ghost {
+      background: rgba(255,255,255,0.1);
+      color: #e8f3fd;
+      border-color: rgba(255,255,255,0.22);
+    }
+    .btn:hover { filter: brightness(1.06); }
+
+    /* Layout */
+    .layout {
+      max-width: 1440px;
+      margin: 0 auto;
+      display: grid;
+      grid-template-columns: 270px minmax(0, 1fr);
+      gap: 24px;
+      padding: 24px;
+    }
+
+    /* Sticky TOC */
+    .toc {
+      position: sticky;
+      top: 82px;
+      align-self: start;
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      overflow: hidden;
+      box-shadow: 0 2px 8px rgba(4,37,74,0.05);
+    }
+    .toc-head {
+      background: var(--navy);
+      color: #fff;
+      padding: 12px 16px;
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.03em;
+      text-transform: uppercase;
+    }
+    .toc-list {
+      list-style: none;
+      margin: 0;
+      padding: 8px;
+    }
+    .toc-list a {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 10px;
+      border-radius: 7px;
+      color: var(--text);
+      text-decoration: none;
+      font-size: 12.5px;
+      font-weight: 500;
+      transition: background 0.15s;
+    }
+    .toc-list a:hover {
+      background: #e9f2fc;
+      color: var(--accent);
+    }
+    .toc-num {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 20px;
+      height: 20px;
+      border-radius: 50%;
+      background: #e6eff9;
+      color: var(--navy);
+      font-size: 10.5px;
+      font-weight: 700;
+      flex-shrink: 0;
+    }
+
+    /* Main content */
+    main {
+      display: flex;
+      flex-direction: column;
+      gap: 24px;
+      min-width: 0;
+    }
+
+    .hero {
+      border-radius: 14px;
+      color: #fff;
+      padding: 28px 32px;
+      box-shadow: 0 6px 24px rgba(4,37,74,0.16);
+    }
+    .hero h1 {
+      margin: 0 0 8px;
+      font-size: 26px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+    }
+    .hero p {
+      margin: 0;
+      max-width: 780px;
+      color: #d6e9fb;
+      font-size: 14px;
+    }
+    .hero-meta {
+      margin-top: 16px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+    .hero-tag {
+      background: rgba(255,255,255,0.12);
+      border: 1px solid rgba(94,194,242,0.3);
+      padding: 4px 10px;
+      border-radius: 6px;
+      font-size: 11.5px;
+      color: #e8f4ff;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+
+    /* Section Card */
+    section.guide-sec {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      overflow: hidden;
+      box-shadow: 0 2px 10px rgba(4,37,74,0.04);
+      scroll-margin-top: 78px;
+    }
+    .sec-head {
+      background: var(--navy);
+      color: #fff;
+      padding: 14px 22px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .sec-head h2 {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .sec-idx {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 24px;
+      height: 24px;
+      border-radius: 6px;
+      background: var(--blue);
+      font-size: 12px;
+      font-weight: 800;
+    }
+    .sec-path {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 11.5px;
+      color: var(--sky);
+    }
+    .sec-body {
+      padding: 20px 22px 24px;
+    }
+    .sec-lead {
+      margin: 0 0 16px;
+      color: var(--muted);
+      font-size: 13.5px;
+    }
+
+    /* Callout Pin */
+    .pin {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 20px;
+      height: 20px;
+      border-radius: 50%;
+      background: var(--pin);
+      color: #fff;
+      font-size: 11px;
+      font-weight: 800;
+      box-shadow: 0 2px 6px rgba(185,28,28,0.45), 0 0 0 2px #fff;
+      vertical-align: middle;
+      flex-shrink: 0;
+    }
+    .pin-abs {
+      position: absolute;
+      z-index: 5;
+    }
+
+    /* Mockup Window Frame */
+    .mock-frame {
+      position: relative;
+      border: 1px solid #b9cde2;
+      border-radius: 10px;
+      overflow: hidden;
+      background: var(--bg);
+      box-shadow: 0 6px 18px rgba(4,37,74,0.09);
+      margin: 0 0 18px;
+      font-size: 12px;
+    }
+    .mock-shell {
+      display: grid;
+      grid-template-columns: 168px minmax(0, 1fr);
+      min-height: 230px;
+    }
+    .mock-side {
+      background: var(--navy);
+      color: #cfe3f7;
+      padding: 12px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .mock-side-brand {
+      font-weight: 800;
+      color: #fff;
+      font-size: 13px;
+      padding: 0 6px 8px;
+      margin-bottom: 6px;
+      border-bottom: 1px solid #163d6a;
+    }
+    .mock-side-brand small {
+      display: block;
+      font-size: 9px;
+      font-weight: 500;
+      color: var(--sky);
+    }
+    .mock-nav {
+      padding: 5px 8px;
+      border-radius: 5px;
+      font-size: 11px;
+      display: flex;
+      justify-content: space-between;
+      color: #d2e4f6;
+    }
+    .mock-nav.active {
+      background: linear-gradient(180deg, var(--blue), var(--blue-dark));
+      color: #fff;
+      font-weight: 600;
+    }
+    .mock-main {
+      background: var(--bg);
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+    .mock-hdr {
+      background: #fff;
+      border-bottom: 1px solid var(--line);
+      padding: 9px 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-weight: 700;
+      color: var(--navy);
+      font-size: 12.5px;
+    }
+    .mock-content {
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .mock-card {
+      background: #fff;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      overflow: hidden;
+    }
+    .mock-card-pad {
+      padding: 10px 12px;
+    }
+    .mock-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 4px 10px;
+      border-radius: 5px;
+      font-size: 10.5px;
+      font-weight: 600;
+      border: 1px solid #cdd7e3;
+      background: #fff;
+      color: var(--navy);
+      white-space: nowrap;
+    }
+    .mock-btn.blue {
+      background: linear-gradient(180deg, var(--blue), var(--blue-dark));
+      color: #fff;
+      border-color: #0b66a8;
+    }
+    .mock-btn.red {
+      background: #fef2f2;
+      color: #b91c1c;
+      border-color: #fecaca;
+    }
+    .mock-btn.ok {
+      background: #ecfdf5;
+      color: #047857;
+      border-color: #a7f3d0;
+    }
+    .mock-input {
+      background: #fff;
+      border: 1px solid #cdd7e3;
+      border-radius: 5px;
+      padding: 4px 8px;
+      font-size: 10.5px;
+      color: #334155;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      min-height: 25px;
+    }
+    .mock-label {
+      font-size: 10px;
+      font-weight: 700;
+      color: #334155;
+      margin-bottom: 3px;
+      display: flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .mock-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+    .mock-grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+    .mock-grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+    .mock-kpi {
+      background: #fff;
+      border: 1px solid var(--line);
+      border-radius: 7px;
+      padding: 9px 11px;
+    }
+    .mock-kpi-l { font-size: 9.5px; color: var(--muted); }
+    .mock-kpi-v { font-size: 19px; font-weight: 800; color: var(--navy); font-family: ui-monospace, monospace; }
+
+    .mock-tbl {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 10.5px;
+    }
+    .mock-tbl th {
+      background: var(--navy);
+      color: #fff;
+      padding: 6px 8px;
+      text-align: left;
+      font-weight: 600;
+      font-size: 10px;
+    }
+    .mock-tbl td {
+      padding: 6px 8px;
+      border-bottom: 1px solid var(--line-soft);
+      background: #fff;
+      vertical-align: middle;
+    }
+    .badge {
+      display: inline-block;
+      padding: 2px 7px;
+      border-radius: 4px;
+      font-size: 10px;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+    .b-ok { background: var(--ok-bg); color: var(--ok); }
+    .b-warn { background: var(--warn-bg); color: var(--warn); }
+    .b-err { background: var(--err-bg); color: var(--err); }
+    .b-blue { background: #e8f3fd; color: var(--accent); }
+    .b-gray { background: #f1f5f9; color: #475569; }
+    .chk {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 10.5px;
+      color: #1e293b;
+      padding: 2px 0;
+    }
+    .chk-box {
+      width: 13px;
+      height: 13px;
+      border-radius: 3px;
+      background: var(--accent);
+      color: #fff;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 9px;
+      font-weight: 800;
+      flex-shrink: 0;
+    }
+    .chk-box.off {
+      background: #fff;
+      border: 1.5px solid #94a3b8;
+    }
+    .mock-caption {
+      background: #eaf1f8;
+      border-top: 1px solid var(--line);
+      padding: 6px 12px;
+      font-size: 11px;
+      color: var(--muted);
+    }
+
+    /* Explanation table */
+    .exp-tbl {
+      width: 100%;
+      border-collapse: collapse;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      overflow: hidden;
+      font-size: 12.5px;
+    }
+    .exp-tbl th {
+      background: #eef4fb;
+      color: var(--navy);
+      padding: 9px 12px;
+      text-align: left;
+      font-size: 11.5px;
+      font-weight: 700;
+      border-bottom: 1px solid var(--line);
+    }
+    .exp-tbl td {
+      padding: 9px 12px;
+      border-bottom: 1px solid var(--line-soft);
+      vertical-align: top;
+    }
+    .exp-tbl tr:last-child td { border-bottom: none; }
+    .exp-tbl code {
+      background: #eef3f8;
+      padding: 1px 5px;
+      border-radius: 4px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 11.5px;
+      color: var(--navy);
+    }
+
+    .tip {
+      margin-top: 14px;
+      padding: 11px 14px;
+      border-radius: 8px;
+      border-left: 4px solid var(--blue);
+      background: #edf5fd;
+      font-size: 12.5px;
+      color: #163759;
+    }
+    .tip.warn {
+      border-left-color: #d97706;
+      background: #fffbeb;
+      color: #78350f;
+    }
+
+    /* Code block */
+    pre.cmd {
+      margin: 12px 0 0;
+      background: #07182f;
+      color: #d7ebff;
+      padding: 14px 16px;
+      border-radius: 9px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+      line-height: 1.55;
+      overflow-x: auto;
+    }
+
+    /* Desktop Viewer Dark Toolbar Mockup */
+    .viewer-tabbar {
+      height: 40px;
+      padding: 0 12px;
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 8px;
+      color: #fff;
+    }
+    .viewer-tabs {
+      display: flex;
+      align-items: flex-end;
+      gap: 4px;
+    }
+    .vtab {
+      padding: 6px 14px;
+      border-radius: 7px 7px 0 0;
+      font-size: 11px;
+      font-weight: 600;
+      background: rgba(255,255,255,0.1);
+      color: #d9ebfb;
+      border: 1px solid rgba(255,255,255,0.14);
+      border-bottom: none;
+    }
+    .vtab.active {
+      background: var(--navy);
+      color: #fff;
+      border-color: #1e4b7c;
+    }
+    .viewer-toolbar {
+      background: var(--navy);
+      color: #fff;
+      padding: 8px 12px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      border-bottom: 1px solid #163b64;
+    }
+    .vtool-btn {
+      padding: 4px 9px;
+      border-radius: 5px;
+      border: 1px solid #2b5482;
+      background: #0b335f;
+      color: #e6f2ff;
+      font-size: 10.5px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .vtool-btn.active {
+      background: var(--blue);
+      border-color: #46a8ea;
+      color: #fff;
+    }
+    .viewer-stage {
+      background: #0b1626;
+      min-height: 205px;
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #93b4d8;
+      font-size: 12px;
+      padding: 16px;
+    }
+    .viewer-popover {
+      position: absolute;
+      top: 10px;
+      right: 12px;
+      width: 265px;
+      background: #0f2137;
+      border: 1px solid #2b5482;
+      border-radius: 8px;
+      padding: 10px;
+      color: #e2eefb;
+      box-shadow: 0 12px 30px rgba(0,0,0,0.45);
+      font-size: 10.5px;
+    }
+
+    @media (max-width: 1024px) {
+      .layout { grid-template-columns: 1fr; }
+      .toc { position: static; }
+      .mock-shell { grid-template-columns: 1fr; }
+      .mock-grid-4 { grid-template-columns: repeat(2, 1fr); }
+      .mock-grid-3 { grid-template-columns: 1fr; }
+    }
+    @media print {
+      .topbar, .toc { display: none !important; }
+      .layout { display: block; padding: 0; max-width: none; }
+      body { background: #fff; }
+      section.guide-sec { break-inside: avoid; box-shadow: none; margin-bottom: 16px; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar corp-ribbed">
+    <div class="topbar-brand">
+      <div class="topbar-logo">Д</div>
+      <div>
+        <div class="topbar-title">Дескпорт — Руководство администратора</div>
+        <div class="topbar-sub">ОАО «Уральский трубный завод» · Полное описание интерфейса и настроек</div>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <a href="/" class="btn btn-ghost">← В консоль</a>
+      <button type="button" class="btn btn-primary" onclick="window.print()">Печать / PDF</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <nav class="toc" aria-label="Содержание руководства">
+      <div class="toc-head">Содержание</div>
+      <ul class="toc-list">
+        <li><a href="#arch"><span class="toc-num">1</span>Архитектура и схема работы</a></li>
+        <li><a href="#login"><span class="toc-num">2</span>Экран входа и первый запуск</a></li>
+        <li><a href="#overview"><span class="toc-num">3</span>Раздел «Обзор»</a></li>
+        <li><a href="#users"><span class="toc-num">4</span>Раздел «Пользователи»</a></li>
+        <li><a href="#access-groups"><span class="toc-num">5</span>Раздел «Группы доступа»</a></li>
+        <li><a href="#device-groups"><span class="toc-num">6</span>Раздел «Группы компьютеров»</a></li>
+        <li><a href="#matrix"><span class="toc-num">7</span>Раздел «Матрица доступа»</a></li>
+        <li><a href="#clients"><span class="toc-num">8</span>«Дистрибутивы и сборка»</a></li>
+        <li><a href="#audit"><span class="toc-num">9</span>Раздел «Журнал аудита»</a></li>
+        <li><a href="#settings"><span class="toc-num">10</span>Раздел «Настройки»</a></li>
+        <li><a href="#viewer"><span class="toc-num">11</span>Настольный и веб-клиент</a></li>
+        <li><a href="#ops"><span class="toc-num">12</span>Команды и диагностика</a></li>
+      </ul>
+    </nav>
+
+    <main>
+      <div class="hero corp-ribbed">
+        <h1>Администрирование и настройка «Дескпорт»</h1>
+        <p>Наглядное руководство по каждому разделу веб-консоли, настольного клиента и хост-агента. Все схемы интерфейса соответствуют актуальной версии без устаревших модулей — с пронумерованными пояснениями для каждой настройки, чекбокса и переменной окружения.</p>
+        <div class="hero-meta">
+          <span class="hero-tag">RFB 3.8 + TLS 1.3</span>
+          <span class="hero-tag">Порт агента: TCP 5950</span>
+          <span class="hero-tag">Тикеты: HMAC TTL 60 с</span>
+          <span class="hero-tag">PostgreSQL Append-Only Audit</span>
+          <span class="hero-tag">Буфер файлов (RFB 249)</span>
+        </div>
+      </div>
+
+      <!-- 1. ARCHITECTURE -->
+      <section id="arch" class="guide-sec">
+        <div class="sec-head">
+          <h2><span class="sec-idx">1</span>Архитектура и схема работы</h2>
+          <span class="sec-path">Закрытый LAN-контур</span>
+        </div>
+        <div class="sec-body">
+          <p class="sec-lead">Все подключения проходят внутри корпоративной сети без облачных сервисов. Доступ определяется матрицей прав в PostgreSQL и выдаётся одноразовым подписанным тикетом на 60 секунд.</p>
+          <div class="mock-frame" style="background:#fff;padding:18px">
+            <svg viewBox="0 0 920 220" width="100%" style="display:block;max-height:240px" role="img" aria-label="Схема работы Дескпорт">
+              <defs>
+                <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                  <path d="M 0 0 L 10 5 L 0 10 z" fill="#0a4c8d" />
+                </marker>
+                <marker id="arrBlue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                  <path d="M 0 0 L 10 5 L 0 10 z" fill="#1187d4" />
+                </marker>
+              </defs>
+              <!-- Operator -->
+              <rect x="20" y="34" width="210" height="145" rx="10" fill="#eef4fb" stroke="#0a4c8d" stroke-width="2" />
+              <rect x="20" y="34" width="210" height="32" rx="10" fill="#04254a" />
+              <rect x="20" y="54" width="210" height="12" fill="#04254a" />
+              <text x="125" y="55" text-anchor="middle" fill="#fff" font-size="13" font-weight="700">Рабочее место оператора</text>
+              <text x="125" y="92" text-anchor="middle" fill="#04254a" font-size="12" font-weight="700">Веб-консоль (noVNC)</text>
+              <text x="125" y="109" text-anchor="middle" fill="#526982" font-size="11">через /ws/vnc (HTTPS/WSS)</text>
+              <line x1="45" y1="122" x2="205" y2="122" stroke="#c8daee" />
+              <text x="125" y="143" text-anchor="middle" fill="#04254a" font-size="12" font-weight="700">Настольный клиент «Дескпорт»</text>
+              <text x="125" y="160" text-anchor="middle" fill="#526982" font-size="11">прямой TLS 1.3 + буфер файлов</text>
+
+              <!-- Server -->
+              <rect x="345" y="20" width="230" height="175" rx="10" fill="#f8fbff" stroke="#1187d4" stroke-width="2" />
+              <rect x="345" y="20" width="230" height="34" rx="10" fill="#0a4c8d" />
+              <rect x="345" y="42" width="230" height="12" fill="#0a4c8d" />
+              <text x="460" y="42" text-anchor="middle" fill="#fff" font-size="13" font-weight="700">Сервер «Дескпорт»</text>
+              <text x="460" y="76" text-anchor="middle" fill="#04254a" font-size="11.5" font-weight="700">1. Брокер билетов (/api/vnc/*)</text>
+              <text x="460" y="94" text-anchor="middle" fill="#526982" font-size="10.5">Проверка прав RBAC, выдача тикета (60 с)</text>
+              <text x="460" y="118" text-anchor="middle" fill="#04254a" font-size="11.5" font-weight="700">2. WebSocket-прокси (/ws/vnc)</text>
+              <text x="460" y="136" text-anchor="middle" fill="#526982" font-size="10.5">Контроль прав ввода, фильтр RFB 249</text>
+              <rect x="372" y="148" width="176" height="34" rx="6" fill="#04254a" />
+              <text x="460" y="169" text-anchor="middle" fill="#5ec2f2" font-size="11" font-weight="700">PostgreSQL 16 (Append-Only)</text>
+
+              <!-- Host Agent -->
+              <rect x="690" y="34" width="210" height="145" rx="10" fill="#ecfdf5" stroke="#047857" stroke-width="2" />
+              <rect x="690" y="34" width="210" height="32" rx="10" fill="#065f46" />
+              <rect x="690" y="54" width="210" height="12" fill="#065f46" />
+              <text x="795" y="55" text-anchor="middle" fill="#fff" font-size="13" font-weight="700">Удалённый ПК (хост-агент)</text>
+              <text x="795" y="92" text-anchor="middle" fill="#064e3b" font-size="12" font-weight="700">Служба deskport-agent</text>
+              <text x="795" y="109" text-anchor="middle" fill="#047857" font-size="11">TCP 5950 (TLS 1.3)</text>
+              <text x="795" y="133" text-anchor="middle" fill="#334155" font-size="10.5">• Гасит тикет в брокере</text>
+              <text x="795" y="149" text-anchor="middle" fill="#334155" font-size="10.5">• Запрос согласия (если не тихий)</text>
+              <text x="795" y="165" text-anchor="middle" fill="#334155" font-size="10.5">• Буфер файлов (CF_HDROP / xclip)</text>
+
+              <!-- Arrows -->
+              <line x1="232" y1="86" x2="342" y2="86" stroke="#0a4c8d" stroke-width="2" marker-end="url(#arr)" />
+              <text x="287" y="79" text-anchor="middle" fill="#0a4c8d" font-size="10" font-weight="700">Запрос тикета</text>
+
+              <line x1="577" y1="115" x2="687" y2="115" stroke="#0a4c8d" stroke-width="2" marker-end="url(#arr)" />
+              <text x="632" y="108" text-anchor="middle" fill="#0a4c8d" font-size="10" font-weight="700">DESKPORT-TICKET</text>
+
+              <line x1="687" y1="80" x2="577" y2="80" stroke="#047857" stroke-width="1.8" stroke-dasharray="4 3" marker-end="url(#arr)" />
+              <text x="632" y="73" text-anchor="middle" fill="#047857" font-size="10" font-weight="700">heartbeat / verify</text>
+
+              <path d="M 232 162 C 320 212, 600 212, 687 162" fill="none" stroke="#1187d4" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#arrBlue)" />
+              <text x="460" y="211" text-anchor="middle" fill="#0c72b8" font-size="10.5" font-weight="700">Прямой канал настольного клиента (TLS 1.3 · TCP 5950 · быстрее, с файлами в буфере и выбором мониторов)</text>
+            </svg>
+          </div>
+          <table class="exp-tbl">
+            <thead><tr><th style="width:220px">Компонент</th><th>За что отвечает</th></tr></thead>
+            <tbody>
+              <tr><td><strong>Сервер «Дескпорт»</strong></td><td>Хранит пользователей, компьютеры, группы, политики и аудит в PostgreSQL. Выдаёт одноразовые тикеты и проксирует веб-сессии через <code>/ws/vnc</code>.</td></tr>
+              <tr><td><strong>Хост-агент</strong></td><td>Лёгкая служба (Go, без внешних зависимостей), устанавливается на управляемые ПК. Раз в минуту шлёт <code>heartbeat</code> на сервер и принимает VNC-сессии по TLS 1.3 на порту <code>5950</code>.</td></tr>
+              <tr><td><strong>Настольный клиент</strong></td><td>Программа оператора под Windows/Linux. Даёт вкладки сессий, выбор мониторов, сжатие JPEG для медленных каналов и двустороннюю передачу файлов через буфер обмена.</td></tr>
+              <tr><td><strong>Веб-консоль</strong></td><td>Администрирование прав и подключение из браузера (<code>noVNC</code>) без установки клиента. Поддерживает текстовый буфер, выбор качества и режим «Только просмотр».</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- 2. LOGIN -->
+      <section id="login" class="guide-sec">
+        <div class="sec-head">
+          <h2><span class="sec-idx">2</span>Экран входа и первичная настройка</h2>
+          <span class="sec-path">/ · /api/auth/*</span>
+        </div>
+        <div class="sec-body">
+          <p class="sec-lead">При самом первом запуске система автоматически создаёт администратора из переменных окружения <code>ADMIN_USERNAME</code>/<code>ADMIN_PASSWORD</code> или предлагает форму первичной настройки.</p>
+          <div class="mock-frame corp-ribbed" style="padding:26px;display:flex;justify-content:center;align-items:center">
+            <div style="background:#fff;border-radius:12px;width:360px;padding:22px;box-shadow:0 16px 40px rgba(0,0,0,0.35);position:relative">
+              <div style="text-align:center;margin-bottom:14px">
+                <div style="font-size:18px;font-weight:800;color:#04254a">Дескпорт</div>
+                <div style="font-size:10.5px;color:#526982">ОАО «Уралтрубпром» · Вход в консоль</div>
+              </div>
+              <div style="margin-bottom:10px">
+                <div class="mock-label"><span class="pin">1</span>Логин</div>
+                <div class="mock-input">admin</div>
+              </div>
+              <div style="margin-bottom:14px">
+                <div class="mock-label"><span class="pin">2</span>Пароль</div>
+                <div class="mock-input">••••••••••••</div>
+              </div>
+              <div class="mock-btn blue" style="width:100%;justify-content:center;height:32px;font-size:12px"><span class="pin">3</span>ВОЙТИ</div>
+              <div style="margin-top:12px;font-size:10px;color:#64748b;text-align:center"><span class="pin">4</span>Защита от перебора: 10 попыток / 15 мин</div>
+            </div>
+          </div>
+          <table class="exp-tbl">
+            <thead><tr><th style="width:42px">№</th><th style="width:220px">Элемент</th><th>Назначение</th></tr></thead>
+            <tbody>
+              <tr><td><span class="pin">1</span></td><td><strong>Логин</strong></td><td>Имя учётной записи (латиница, цифры, <code>.</code>, <code>_</code>, <code>-</code>, от 3 до 48 символов). Работает как для администратора консоли, так и для сотрудников из раздела «Пользователи».</td></tr>
+              <tr><td><span class="pin">2</span></td><td><strong>Пароль</strong></td><td>Хранится в PostgreSQL в виде стойкого криптографического хеша (scrypt). От 8 до 128 символов. Изменить свой пароль можно внизу бокового меню кнопкой <strong>«Сменить пароль»</strong>.</td></tr>
+              <tr><td><span class="pin">3</span></td><td><strong>ВОЙТИ</strong></td><td>Создаёт сессию с HttpOnly-cookie и Bearer-токеном. При выходе (кнопка «Выход») сессия немедленно отзывается в БД.</td></tr>
+              <tr><td><span class="pin">4</span></td><td><strong>Ограничение попыток</strong></td><td>После 10 неудачных входов с одного IP вход блокируется на 15 минут (HTTP 429).</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- 3. OVERVIEW -->
+      <section id="overview" class="guide-sec">
+        <div class="sec-head">
+          <h2><span class="sec-idx">3</span>Раздел «Обзор»</h2>
+          <span class="sec-path">#overview</span>
+        </div>
+        <div class="sec-body">
+          <p class="sec-lead">Стартовая сводка о состоянии контура: сколько заведено сотрудников, компьютеров, правил доступа, какие VNC-сессии проходили недавно и какие изменения вносились в консоль.</p>
+          <div class="mock-frame">
+            <div class="mock-shell">
+              <div class="mock-side">
+                <div class="mock-side-brand">Дескпорт<small>ОАО «Уралтрубпром»</small></div>
+                <div class="mock-nav active"><span>Обзор</span></div>
+                <div class="mock-nav"><span>Пользователи</span><span>14</span></div>
+                <div class="mock-nav"><span>Группы доступа</span><span>4</span></div>
+                <div class="mock-nav"><span>Группы компьютеров</span><span>48</span></div>
+                <div class="mock-nav"><span>Матрица доступа</span><span>9</span></div>
+                <div class="mock-nav"><span>Дистрибутивы и сборка</span></div>
+                <div class="mock-nav"><span>Журнал аудита</span></div>
+                <div class="mock-nav"><span>Настройки</span></div>
+              </div>
+              <div class="mock-main">
+                <div class="mock-hdr">
+                  <span>Обзор <span class="pin">1</span></span>
+                  <span class="mock-btn">Обновить</span>
+                </div>
+                <div class="mock-content">
+                  <div class="mock-grid-4">
+                    <div class="mock-kpi"><div class="mock-kpi-l">Пользователи <span class="pin">2</span></div><div class="mock-kpi-v">14</div></div>
+                    <div class="mock-kpi"><div class="mock-kpi-l">Группы доступа</div><div class="mock-kpi-v">4</div></div>
+                    <div class="mock-kpi"><div class="mock-kpi-l">Компьютеры</div><div class="mock-kpi-v">48</div></div>
+                    <div class="mock-kpi"><div class="mock-kpi-l">Правила доступа</div><div class="mock-kpi-v">9</div></div>
+                  </div>
+                  <div class="mock-grid-2">
+                    <div class="mock-card">
+                      <table class="mock-tbl">
+                        <thead><tr><th colspan="3"><span class="pin">3</span> Покрытие групп доступа</th></tr></thead>
+                        <tbody>
+                          <tr><td>Администраторы</td><td>Полный</td><td><span class="badge b-blue">3 ПК-группы</span></td></tr>
+                          <tr><td>Поддержка L2</td><td>Управление</td><td><span class="badge b-ok">2 ПК-группы</span></td></tr>
+                        </tbody>
+                      </table>
+                    </div>
+                    <div class="mock-card">
+                      <table class="mock-tbl">
+                        <thead><tr><th colspan="3"><span class="pin">4</span> Группы компьютеров</th></tr></thead>
+                        <tbody>
+                          <tr><td>Офис</td><td>TCP 5950</td><td><span class="badge b-ok">тихий</span></td></tr>
+                          <tr><td>Бухгалтерия</td><td>TCP 5950</td><td><span class="badge b-warn">подтверждение</span></td></tr>
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                  <div class="mock-card">
+                    <table class="mock-tbl">
+                      <thead><tr><th colspan="4"><span class="pin">5</span> Последние VNC-сессии</th></tr></thead>
+                      <tbody>
+                        <tr><td>ivanov → PC-104</td><td>192.168.10.25:5950</td><td><span class="badge b-ok">active</span></td><td>десктоп</td></tr>
+                        <tr><td>admin → utp-vm</td><td>192.168.98.1:5950</td><td><span class="badge b-gray">closed</span></td><td>веб</td></tr>
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="mock-caption">Боковое меню отображает счётчики записей и кнопку «Инструкция» в нижней части панели.</div>
+          </div>
+          <table class="exp-tbl">
+            <thead><tr><th style="width:42px">№</th><th style="width:220px">Блок</th><th>За что отвечает</th></tr></thead>
+            <tbody>
+              <tr><td><span class="pin">1</span></td><td><strong>Кнопка «Обновить»</strong></td><td>Заново загружает данные из PostgreSQL без перезагрузки страницы.</td></tr>
+              <tr><td><span class="pin">2</span></td><td><strong>Карточки показателей</strong></td><td>Суммарное количество сотрудников, групп доступа, зарегистрированных компьютеров и активных правил в матрице.</td></tr>
+              <tr><td><span class="pin">3</span></td><td><strong>Покрытие групп доступа</strong></td><td>Показывает, какие группы пользователей уже привязаны к группам ПК и не осталось ли «пустых» групп без прав.</td></tr>
+              <tr><td><span class="pin">4</span></td><td><strong>Группы компьютеров</strong></td><td>Краткая сводка по сегментам ПК: порт VNC и режим входа (тихий / с подтверждением).</td></tr>
+              <tr><td><span class="pin">5</span></td><td><strong>Последние VNC-сессии и изменения</strong></td><td>Оперативный контроль активных/недавних подключений (транспорт <code>web</code> или <code>desktop</code>, статус, причина завершения) и последних действий администраторов.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- 4. USERS -->
+      <section id="users" class="guide-sec">
+        <div class="sec-head">
+          <h2><span class="sec-idx">4</span>Раздел «Пользователи»</h2>
+          <span class="sec-path">#users</span>
+        </div>
+        <div class="sec-body">
+          <p class="sec-lead">Управление учётными записями операторов техподдержки, инженеров и наблюдателей. Пользователь получает доступ к ПК только через свою <strong>группу доступа</strong>.</p>
+          <div class="mock-frame">
+            <div class="mock-hdr"><span>Пользователи</span><span class="mock-btn blue">+ Новый пользователь</span></div>
+            <div class="mock-content mock-grid-2">
+              <div class="mock-card">
+                <table class="mock-tbl">
+                  <thead><tr><th><span class="pin">1</span> Сотрудник</th><th>Логин</th><th>Группа</th><th>Статус</th></tr></thead>
+                  <tbody>
+                    <tr><td>Петров И.С.</td><td>petrov</td><td>Поддержка L2</td><td><span class="badge b-ok">Активен</span></td></tr>
+                    <tr><td>Сидорова А.В.</td><td>sidorova</td><td>Наблюдатели</td><td><span class="badge b-err">Отключён</span></td></tr>
+                  </tbody>
+                </table>
+                <div style="padding:8px 10px;background:#f8fbff;border-top:1px solid var(--line-soft);display:flex;gap:8px;align-items:center">
+                  <span class="pin">2</span>
+                  <span style="font-size:10px;color:#475569">Массовый перенос выбранных строк в другую группу доступа</span>
+                </div>
+              </div>
+              <div class="mock-card mock-card-pad">
+                <div style="font-weight:700;color:var(--navy);margin-bottom:8px;font-size:11.5px">Форма «Новый / Редактировать пользователя»</div>
+                <div class="mock-grid-2" style="margin-bottom:6px">
+                  <div><div class="mock-label"><span class="pin">3</span>ФИО</div><div class="mock-input">Петров Иван Сергеевич</div></div>
+                  <div><div class="mock-label"><span class="pin">4</span>Логин</div><div class="mock-input">petrov</div></div>
+                </div>
+                <div class="mock-grid-2" style="margin-bottom:6px">
+                  <div><div class="mock-label"><span class="pin">5</span>Роль в системе</div><div class="mock-input">user / manager / admin ▾</div></div>
+                  <div><div class="mock-label"><span class="pin">6</span>Статус учётной записи</div><div class="mock-input">Активен ▾</div></div>
+                </div>
+                <div class="mock-grid-2" style="margin-bottom:6px">
+                  <div><div class="mock-label"><span class="pin">7</span>Группа доступа</div><div class="mock-input">Поддержка L2 ▾</div></div>
+                  <div><div class="mock-label"><span class="pin">8</span>Пароль</div><div class="mock-input">••••••••</div></div>
+                </div>
+                <div class="chk"><span class="chk-box">✓</span> <span class="pin">9</span> Признак MFA / 2FA включена</div>
+              </div>
+            </div>
+          </div>
+          <table class="exp-tbl">
+            <thead><tr><th style="width:42px">№</th><th style="width:220px">Поле / Настройка</th><th>За что отвечает</th></tr></thead>
+            <tbody>
+              <tr><td><span class="pin">1</span></td><td><strong>Фильтр и поиск</strong></td><td>Быстрый отбор по группе доступа, статусу, ФИО, логину или email.</td></tr>
+              <tr><td><span class="pin">2</span></td><td><strong>Массовый перенос</strong></td><td>Отметьте галочками нескольких сотрудников и перенесите их в другую группу доступа одним действием.</td></tr>
+              <tr><td><span class="pin">3</span></td><td><strong>ФИО и Корпоративный Email</strong></td><td>Отображаются в таблице и в всплывающем запросе подтверждения на экране удалённого ПК.</td></tr>
+              <tr><td><span class="pin">4</span></td><td><strong>Логин</strong></td><td>Используется для входа в настольный клиент «Дескпорт» и в веб-консоль.</td></tr>
+              <tr><td><span class="pin">5</span></td><td><strong>Роль в системе</strong></td><td><code>user</code> — обычный оператор (права строго по матрице); <code>manager</code> — руководитель группы; <code>admin</code> — полный доступ администратора ко всем ПК и настройкам без ограничений матрицы.</td></tr>
+              <tr><td><span class="pin">6</span></td><td><strong>Статус учётной записи</strong></td><td><code>Активен</code> — вход разрешён; <code>Отключён</code> — немедленный запрет входа и выдачи билетов; <code>Приглашён</code> — черновик учётной записи до выдачи доступа.</td></tr>
+              <tr><td><span class="pin">7</span></td><td><strong>Группа доступа</strong></td><td>Привязка к строке матрицы доступа. Без группы обычный пользователь (<code>user</code>) не увидит ни одного компьютера.</td></tr>
+              <tr><td><span class="pin">8</span></td><td><strong>Пароль</strong></td><td>Задаёт или меняет пароль пользователя (8–128 символов). При редактировании оставьте пустым, чтобы сохранить старый; флажок очистки удаляет локальный пароль.</td></tr>
+              <tr><td><span class="pin">9</span></td><td><strong>MFA / 2FA</strong></td><td>Отметка о наличии у сотрудника двухфакторной аутентификации. Проверяется, если в целевой группе компьютеров включена опция <em>«Требовать MFA/2FA»</em>.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- 5. ACCESS GROUPS -->
+      <section id="access-groups" class="guide-sec">
+        <div class="sec-head">
+          <h2><span class="sec-idx">5</span>Раздел «Группы доступа»</h2>
+          <span class="sec-path">#access-groups</span>
+        </div>
+        <div class="sec-body">
+          <p class="sec-lead">Объединяет сотрудников с одинаковыми обязанностями (например, «Поддержка L1», «Инженеры АСУТП», «Наблюдатели»). Параметры группы задают шаблон разрешений по умолчанию при создании новых правил в матрице.</p>
+          <div class="mock-frame">
+            <div class="mock-hdr"><span>Группы доступа</span><span class="mock-btn blue">+ Новая группа доступа</span></div>
+            <div class="mock-content mock-grid-2">
+              <div class="mock-card mock-card-pad">
+                <div class="mock-grid-2" style="margin-bottom:6px">
+                  <div><div class="mock-label"><span class="pin">1</span>Название группы</div><div class="mock-input">Инженеры поддержки L2</div></div>
+                  <div><div class="mock-label"><span class="pin">2</span>Код группы</div><div class="mock-input">GRP-SUP-L2</div></div>
+                </div>
+                <div style="margin-bottom:6px"><div class="mock-label"><span class="pin">3</span>Режим доступа</div><div class="mock-input">restricted (Ограниченный) ▾</div></div>
+                <div class="chk"><span class="chk-box off"></span> <span class="pin">4</span> Разрешить межгрупповой доступ</div>
+              </div>
+              <div class="mock-card mock-card-pad">
+                <div class="mock-label" style="margin-bottom:6px"><span class="pin">5</span> Разрешения сессий по умолчанию</div>
+                <div class="mock-grid-2">
+                  <div class="chk"><span class="chk-box">✓</span> Управление экраном и вводом</div>
+                  <div class="chk"><span class="chk-box">✓</span> Передача файлов</div>
+                  <div class="chk"><span class="chk-box">✓</span> Синхронизация буфера обмена</div>
+                  <div class="chk"><span class="chk-box off"></span> Передача аудио</div>
+                  <div class="chk"><span class="chk-box off"></span> Удалённая перезагрузка</div>
+                  <div class="chk"><span class="chk-box">✓</span> Запись сессий на сервер</div>
+                  <div class="chk"><span class="chk-box off"></span> TCP-туннелирование</div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <table class="exp-tbl">
+            <thead><tr><th style="width:42px">№</th><th style="width:220px">Параметр</th><th>Назначение</th></tr></thead>
+            <tbody>
+              <tr><td><span class="pin">1</span></td><td><strong>Название и Описание</strong></td><td>Понятное имя группы для администраторов и пояснение зоны ответственности.</td></tr>
+              <tr><td><span class="pin">2</span></td><td><strong>Код группы</strong></td><td>Короткий уникальный идентификатор в верхнем регистре (например, <code>GRP-SUP-L2</code>), используется в аудите и экспорте.</td></tr>
+              <tr><td><span class="pin">3</span></td><td><strong>Режим доступа</strong></td><td><code>full</code> (полный), <code>restricted</code> (ограниченный — только разрешённые в матрице ПК-группы), <code>readonly</code> (только просмотр по умолчанию).</td></tr>
+              <tr><td><span class="pin">4</span></td><td><strong>Межгрупповой доступ</strong></td><td>Позволяет гибко включать правила доступа к ПК-группам из других подразделений/сегментов.</td></tr>
+              <tr><td><span class="pin">5</span></td><td><strong>Разрешения по умолчанию</strong></td><td>Подставляются автоматически при открытии новой ячейки в «Матрице доступа». Для работы <strong>передачи файлов через буфер обмена</strong> должны быть включены оба пункта: <em>«Передача файлов»</em> и <em>«Синхронизация буфера обмена»</em>.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- 6. DEVICE GROUPS -->
+      <section id="device-groups" class="guide-sec">
+        <div class="sec-head">
+          <h2><span class="sec-idx">6</span>Раздел «Группы компьютеров» и карточка ПК</h2>
+          <span class="sec-path">#device-groups</span>
+        </div>
+        <div class="sec-body">
+          <p class="sec-lead">Слева — список групп (сегментов) ПК, справа — таблица устройств выбранной группы. Здесь же задаётся сетевой порт VNC-агента, тихий режим и выполняется прямое веб-подключение к ПК.</p>
+          <div class="mock-frame">
+            <div class="mock-hdr"><span>Группы компьютеров</span><div style="display:flex;gap:6px"><span class="mock-btn">+ Новая группа</span><span class="mock-btn blue">+ Добавить компьютер</span></div></div>
+            <div class="mock-content mock-grid-3">
+              <div class="mock-card">
+                <table class="mock-tbl">
+                  <thead><tr><th><span class="pin">1</span> Группа</th><th>Порт</th></tr></thead>
+                  <tbody>
+                    <tr style="background:#edf5fd"><td><strong>Все компьютеры</strong><br/><span style="color:#64748b;font-size:9.5px">ALL-DEVICES</span></td><td>5950</td></tr>
+                    <tr><td>Офис<br/><span style="color:#047857;font-size:9.5px">тихий</span></td><td>5950</td></tr>
+                    <tr><td>Бухгалтерия<br/><span style="color:#b45309;font-size:9.5px">подтверждение</span></td><td>5950</td></tr>
+                  </tbody>
+                </table>
+              </div>
+              <div class="mock-card mock-card-pad">
+                <div style="font-weight:700;color:var(--navy);font-size:11px;margin-bottom:6px">Настройки группы ПК</div>
+                <div class="mock-grid-2" style="margin-bottom:5px">
+                  <div><div class="mock-label"><span class="pin">2</span>Сетевая зона</div><div class="mock-input">corp-lan ▾</div></div>
+                  <div><div class="mock-label"><span class="pin">3</span>Порт VNC (TCP)</div><div class="mock-input">5950</div></div>
+                </div>
+                <div class="chk"><span class="chk-box">✓</span> <span class="pin">4</span> Тихий режим (без запроса на ПК)</div>
+                <div class="chk"><span class="chk-box off"></span> <span class="pin">5</span> Требовать MFA/2FA</div>
+                <div style="margin-top:6px"><div class="mock-label"><span class="pin">6</span>Локальный пароль настроек агента</div><div class="mock-input">••••••••</div></div>
+              </div>
+              <div class="mock-card mock-card-pad">
+                <div style="font-weight:700;color:var(--navy);font-size:11px;margin-bottom:6px">Карточка компьютера</div>
+                <div style="margin-bottom:5px"><div class="mock-label"><span class="pin">7</span>Хост / ID / IP-адрес</div><div class="mock-input">PC-104 · 192.168.10.25</div></div>
+                <div class="mock-grid-2" style="margin-bottom:5px">
+                  <div><div class="mock-label"><span class="pin">8</span>Порт (переопр.)</div><div class="mock-input">пусто (=5950)</div></div>
+                  <div><div class="mock-label"><span class="pin">9</span>ФИО / Инв. №</div><div class="mock-input">Иванов · 0412</div></div>
+                </div>
+                <div><div class="mock-label"><span class="pin">10</span>Отпечаток TLS-сертификата (SHA-256)</div><div class="mock-input">ab:12:cd:34:... (необяз.)</div></div>
+              </div>
+            </div>
+          </div>
+          <table class="exp-tbl">
+            <thead><tr><th style="width:42px">№</th><th style="width:230px">Настройка</th><th>За что отвечает</th></tr></thead>
+            <tbody>
+              <tr><td><span class="pin">1</span></td><td><strong>Все компьютеры (<code>ALL-DEVICES</code>)</strong></td><td>Системная глобальная группа. Её политика применяется ко всем ПК организации (в том числе к ПК без назначенной группы), если для конкретной группы ПК не создано отдельное правило в матрице.</td></tr>
+              <tr><td><span class="pin">2</span></td><td><strong>Сетевая зона</strong></td><td>Логическая метка сегмента сети: <code>production</code> (ЦОД), <code>corp-lan</code> (Офис), <code>branch-vpn</code> (Филиалы), <code>dmz</code> (Стенд).</td></tr>
+              <tr><td><span class="pin">3</span></td><td><strong>Порт VNC-агента (TCP)</strong></td><td>По умолчанию <code>5950</code>. Используется сервером и настольным клиентом при подключении ко всем ПК этой группы. Должен совпадать с портом в <code>agent.json</code> и быть открыт в фаерволе.</td></tr>
+              <tr><td><span class="pin">4</span></td><td><strong>Тихий режим</strong></td><td><strong>Включён:</strong> оператор подключается сразу без диалога на экране пользователя. <strong>Выключен:</strong> на удалённом ПК всплывает реальный системный запрос согласия (Windows <code>WTSSendMessageW</code>, Linux <code>zenity</code>/<code>kdialog</code>/<code>xmessage</code>) — сессия начнётся только после нажатия «Да».</td></tr>
+              <tr><td><span class="pin">5</span></td><td><strong>Требовать MFA/2FA</strong></td><td>Запрещает подключение к ПК этой группы сотрудникам, у которых в карточке не отмечен признак MFA/2FA.</td></tr>
+              <tr><td><span class="pin">6</span></td><td><strong>Локальный пароль настроек агента</strong></td><td>Защищает только локальное окно настроек агента на самом ПК. VNC-сессии <em>никогда</em> не используют этот пароль — они авторизуются одноразовыми тикетами (TTL 60 с).</td></tr>
+              <tr><td><span class="pin">7</span></td><td><strong>Хост / ID / IP-адрес</strong></td><td>Заполняются автоматически при <code>heartbeat</code> от агента или вручную администратором. Поле IP-адрес — именно тот адрес, к которому подключаются сервер и клиент.</td></tr>
+              <tr><td><span class="pin">8</span></td><td><strong>Порт VNC (переопределение)</strong></td><td>Индивидуальный TCP-порт для конкретного ПК (например, при пробросе портов через NAT). Если пусто — берётся порт группы.</td></tr>
+              <tr><td><span class="pin">9</span></td><td><strong>ФИО, Инв. №, Теги, Ответственный</strong></td><td>Учётные поля для удобного поиска в веб-консоли и в настольном клиенте (поиск работает по ФИО, IP, имени хоста, ID и инв. номеру).</td></tr>
+              <tr><td><span class="pin">10</span></td><td><strong>Отпечаток TLS (SHA-256)</strong></td><td><strong>Pinning сертификата:</strong> если заполнен, сервер и клиент при каждом подключении строго сверяют отпечаток TLS-сертификата хост-агента и отклоняют соединение при несовпадении (защита от подмены узла в сети).</td></tr>
+            </tbody>
+          </table>
+          <div class="tip"><strong>Кнопка «Подключиться»</strong> в строке таблицы открывает веб-сессию через <code>/ws/vnc</code>. Для передачи файлов через буфер обмена и переключения нескольких мониторов используйте настольный клиент «Дескпорт».</div>
+        </div>
+      </section>
+
+      <!-- 7. MATRIX -->
+      <section id="matrix" class="guide-sec">
+        <div class="sec-head">
+          <h2><span class="sec-idx">7</span>Раздел «Матрица доступа» и симулятор проверки</h2>
+          <span class="sec-path">#matrix</span>
+        </div>
+        <div class="sec-body">
+          <p class="sec-lead">Центральное место настройки прав (RBAC): строки — группы доступа (пользователи), столбцы — группы компьютеров. Нажмите на любую ячейку, чтобы создать, изменить или отозвать правило.</p>
+          <div class="mock-frame">
+            <div class="mock-hdr"><span>Матрица доступа</span><span style="font-size:10.5px;font-weight:500;color:var(--muted)">Приоритет: конкретная группа ПК &gt; «Все компьютеры»</span></div>
+            <div class="mock-content">
+              <div class="mock-card">
+                <table class="mock-tbl">
+                  <thead>
+                    <tr>
+                      <th style="width:170px"><span class="pin">1</span> Группа доступа ↓ / ПК →</th>
+                      <th>Все компьютеры</th>
+                      <th>Офис</th>
+                      <th>Бухгалтерия</th>
+                      <th>Серверная ЦОД</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr><td><strong>Администраторы</strong></td><td><span class="badge b-blue">Полный</span></td><td><span class="badge b-blue">Полный</span></td><td><span class="badge b-blue">Полный</span></td><td><span class="badge b-blue">Полный</span></td></tr>
+                    <tr><td><strong>Поддержка L2</strong></td><td><span class="badge b-gray">Нет доступа</span></td><td><span class="badge b-ok">Управление</span></td><td><span class="badge b-warn">Просмотр + Согласие</span></td><td><span class="badge b-gray">Нет доступа</span></td></tr>
+                    <tr><td><strong>Наблюдатели</strong></td><td><span class="badge b-warn">Просмотр</span></td><td><span class="badge b-gray">Нет доступа</span></td><td><span class="badge b-gray">Нет доступа</span></td><td><span class="badge b-gray">Нет доступа</span></td></tr>
+                  </tbody>
+                </table>
+              </div>
+              <div class="mock-grid-2">
+                <div class="mock-card mock-card-pad">
+                  <div style="font-weight:700;color:var(--navy);font-size:11px;margin-bottom:6px"><span class="pin">2</span> Редактор ячейки правила</div>
+                  <div style="display:flex;gap:5px;margin-bottom:7px">
+                    <span class="mock-btn blue">Полный</span><span class="mock-btn">Управление</span><span class="mock-btn">Просмотр</span>
+                  </div>
+                  <div class="chk"><span class="chk-box">✓</span> Управление клавиатурой и мышью</div>
+                  <div class="chk"><span class="chk-box">✓</span> Передача файлов (в буфер обмена)</div>
+                  <div class="chk"><span class="chk-box">✓</span> Общий буфер обмена</div>
+                  <div class="chk"><span class="chk-box off"></span> Передача звука</div>
+                  <div class="chk"><span class="chk-box off"></span> Удалённая перезагрузка компьютера</div>
+                  <div class="chk"><span class="chk-box">✓</span> Требовать подтверждение на экране ПК</div>
+                  <div style="margin-top:8px;display:flex;justify-content:space-between"><span class="mock-btn red">Отозвать доступ</span><span class="mock-btn blue">Сохранить правило</span></div>
+                </div>
+                <div class="mock-card mock-card-pad">
+                  <div style="font-weight:700;color:var(--navy);font-size:11px;margin-bottom:6px"><span class="pin">3</span> Симулятор проверки доступа</div>
+                  <div class="mock-grid-2" style="margin-bottom:7px">
+                    <div><div class="mock-label">Пользователь</div><div class="mock-input">petrov (L2) ▾</div></div>
+                    <div><div class="mock-label">Целевой компьютер</div><div class="mock-input">PC-104 (Офис) ▾</div></div>
+                  </div>
+                  <div style="background:var(--ok-bg);border:1px solid #a7f3d0;border-radius:6px;padding:7px 9px;color:var(--ok);font-size:10.5px;margin-bottom:7px">
+                    <strong>ДОСТУП РАЗРЕШЁН (ALLOW)</strong> · Управление · Буфер · Файлы
+                  </div>
+                  <span class="mock-btn">Проверить на сервере (записать в аудит)</span>
+                </div>
+              </div>
+            </div>
+          </div>
+          <table class="exp-tbl">
+            <thead><tr><th style="width:42px">№</th><th style="width:230px">Элемент</th><th>Как работает</th></tr></thead>
+            <tbody>
+              <tr><td><span class="pin">1</span></td><td><strong>Логика приоритетов</strong></td><td>Сначала ищется правило для конкретной группы ПК. Если его нет — применяется правило для глобальной группы <code>ALL-DEVICES</code>. Если нет и его — доступ запрещён (принцип Zero Trust / default deny).</td></tr>
+              <tr><td><span class="pin">2</span></td><td><strong>Флажки возможностей сессии</strong></td><td>Применяются принудительно не только в UI, но и на сервере (<code>WS-прокси</code> отбрасывает запрещённые <code>KeyEvent</code>/<code>PointerEvent</code>/<code>CutText</code>/RFB <code>249</code>) и в самом хост-агенте. Важно: если выключен <em>«Требовать подтверждение»</em> в ячейке, но в самой группе ПК выключен <em>«Тихий режим»</em> — подтверждение всё равно запросится.</td></tr>
+              <tr><td><span class="pin">3</span></td><td><strong>Симулятор доступа</strong></td><td>Мгновенно показывает итоговое решение и набор разрешений для любой пары «сотрудник → ПК». Кнопка <strong>«Проверить на сервере»</strong> выполняет реальную серверную проверку и записывает результат (<code>ALLOW</code> / <code>DENY</code>) в журнал аудита.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- 8. CLIENTS -->
+      <section id="clients" class="guide-sec">
+        <div class="sec-head">
+          <h2><span class="sec-idx">8</span>Раздел «Дистрибутивы и сборка»</h2>
+          <span class="sec-path">#clients</span>
+        </div>
+        <div class="sec-body">
+          <p class="sec-lead">Генератор конфигураций (<code>.env</code>, <code>agent.json</code>), команд установки и сборки Docker-пакетов для сервера, хост-агента и настольного клиента.</p>
+          <div class="mock-frame">
+            <div class="mock-hdr">
+              <div style="display:flex;gap:6px">
+                <span class="mock-btn blue"><span class="pin">1</span> Сервер</span>
+                <span class="mock-btn"><span class="pin">2</span> Хост-агент</span>
+                <span class="mock-btn"><span class="pin">3</span> Клиент</span>
+              </div>
+              <span style="font-size:10px;color:var(--muted)">6 целевых сборок (Windows / Ubuntu / openSUSE)</span>
+            </div>
+            <div class="mock-content mock-grid-2">
+              <div class="mock-card mock-card-pad">
+                <div style="font-weight:700;color:var(--navy);font-size:11px;margin-bottom:6px"><span class="pin">4</span> Чек-лист готовности (POC-1 … POC-7)</div>
+                <div class="chk"><span class="chk-box">✓</span> POC-1 … POC-7: автопроверка сервера</div>
+                <div style="margin-top:6px"><span class="mock-btn">Выполнить автопроверку</span></div>
+              </div>
+              <div class="mock-card mock-card-pad">
+                <div style="font-weight:700;color:var(--navy);font-size:11px;margin-bottom:6px"><span class="pin">5</span> Основные переменные окружения (.env)</div>
+                <div style="font-family:ui-monospace,monospace;font-size:10px;color:#334155;line-height:1.55">
+                  AGENT_ENROLLMENT_TOKEN=...<br/>
+                  DESKPORT_TICKET_SECRET=...<br/>
+                  VNC_WS_PROXY_ENABLED=true<br/>
+                  VNC_AGENT_TLS=true<br/>
+                  VNC_AGENT_PRELUDE=ticket
+                </div>
+              </div>
+            </div>
+          </div>
+          <table class="exp-tbl">
+            <thead><tr><th style="width:42px">№</th><th style="width:240px">Вкладка / Переменная</th><th>За что отвечает</th></tr></thead>
+            <tbody>
+              <tr><td><span class="pin">1</span></td><td><strong>Вкладка «Сервер»</strong></td><td>Готовый блок <code>.env</code>, команды развёртывания Linux/Docker и список протокольных точек VNC-брокера (<code>/api/vnc/*</code>, <code>/ws/vnc</code>, <code>/api/client/heartbeat</code>).</td></tr>
+              <tr><td><span class="pin">2</span></td><td><strong>Вкладка «Хост-агент»</strong></td><td>Выбор ОС (Windows / Ubuntu / openSUSE), группы ПК и URL сервера — генерирует готовый <code>agent.json</code> и команды установки службы.</td></tr>
+              <tr><td><span class="pin">3</span></td><td><strong>Вкладка «Клиент»</strong></td><td>Инструкция запуска настольного клиента оператора и Docker-сборки артефактов в <code>dist-clients/{windows,ubuntu,opensuse}/</code>.</td></tr>
+              <tr><td><span class="pin">4</span></td><td><strong>Чек-лист POC-1 … POC-7</strong></td><td>Статусы готовности промышленного контура. Можно менять вручную (с комментарием) или запустить автоматическую диагностику сервера.</td></tr>
+              <tr><td><span class="pin">5</span></td><td><strong><code>AGENT_ENROLLMENT_TOKEN</code></strong></td><td>Общий секретный токен, без которого сервер отклоняет <code>/api/client/heartbeat</code> и проверку билетов. Задаётся одинаковым на сервере и в <code>agent.json</code>.</td></tr>
+              <tr><td><span class="pin">5</span></td><td><strong><code>DESKPORT_TICKET_SECRET</code></strong></td><td>Секретный ключ HMAC-SHA256 для подписи одноразовых VNC-тикетов (минимум 32 случайных символа).</td></tr>
+              <tr><td><span class="pin">5</span></td><td><strong><code>VNC_WS_PROXY_ENABLED</code></strong></td><td><code>true</code> — разрешить веб-сессии через <code>/ws/vnc</code>; <code>false</code> — полностью отключить веб-прокси.</td></tr>
+              <tr><td><span class="pin">5</span></td><td><strong><code>VNC_AGENT_TLS</code> / <code>VNC_AGENT_PRELUDE</code></strong></td><td>В промышленном режиме всегда <code>true</code> и <code>ticket</code> (TLS 1.3 + заголовок <code>DESKPORT-TICKET</code>). Значения <code>false</code>/<code>raw</code> допустимы только для локального стенда без агента Дескпорт.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- 9. AUDIT -->
+      <section id="audit" class="guide-sec">
+        <div class="sec-head">
+          <h2><span class="sec-idx">9</span>Раздел «Журнал аудита»</h2>
+          <span class="sec-path">#audit</span>
+        </div>
+        <div class="sec-body">
+          <p class="sec-lead">Неизменяемый (append-only) журнал всех действий администраторов, выдачи тикетов, завершённых сессий и отказов доступа. Записи защищены триггером PostgreSQL от изменения и удаления.</p>
+          <div class="mock-frame">
+            <div class="mock-content">
+              <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:space-between">
+                <div style="display:flex;flex-wrap:wrap;gap:5px;align-items:center">
+                  <div class="mock-input" style="width:160px"><span class="pin">1</span> Поиск по журналу...</div>
+                  <span class="mock-btn blue"><span class="pin">2</span> Все</span>
+                  <span class="mock-btn">Сессии и отказы</span>
+                  <span class="mock-btn">Политики</span>
+                  <span class="mock-btn red"><span class="pin">3</span> Только отказы</span>
+                </div>
+                <div style="display:flex;gap:8px;align-items:center">
+                  <span class="badge b-ok"><span class="pin">4</span> Append-only PostgreSQL активен</span>
+                  <span class="mock-btn"><span class="pin">5</span> Экспорт CSV</span>
+                </div>
+              </div>
+              <div class="mock-card">
+                <table class="mock-tbl">
+                  <thead><tr><th>Дата и время</th><th>Объект</th><th>Действие</th><th>Событие</th><th>Инициатор</th></tr></thead>
+                  <tbody>
+                    <tr><td>23.12.2026 11:20:14</td><td>Сессии и отказы</td><td><span class="badge b-err">Отказ</span></td><td>Отказ VNC (web) sidorova → SRV-DB: нет политики</td><td>sidorova</td></tr>
+                    <tr><td>23.12.2026 11:18:02</td><td>Сессии и отказы</td><td><span class="badge b-ok">Создание</span></td><td>Выдан одноразовый VNC-тикет petrov → PC-104 (192.168.10.25:5950)</td><td>petrov</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+          <table class="exp-tbl">
+            <thead><tr><th style="width:42px">№</th><th style="width:220px">Элемент</th><th>Назначение</th></tr></thead>
+            <tbody>
+              <tr><td><span class="pin">1</span></td><td><strong>Поиск</strong></td><td>Ищет по тексту события и логину/email инициатора.</td></tr>
+              <tr><td><span class="pin">2</span></td><td><strong>Фильтры по объекту</strong></td><td>Быстро сужают журнал: <em>Все</em>, <em>Сессии и отказы</em>, <em>Пользователи</em>, <em>Группы доступа</em>, <em>Группы ПК</em>, <em>Компьютеры</em>, <em>Политики</em>.</td></tr>
+              <tr><td><span class="pin">3</span></td><td><strong>Только отказы</strong></td><td>Показывает исключительно попытки несанкционированного доступа, несовпадения TLS-отпечатков и отклонённые сессии.</td></tr>
+              <tr><td><span class="pin">4</span></td><td><strong>Статус Append-only</strong></td><td>Подтверждает, что на таблице аудита в PostgreSQL активен триггер запрета <code>UPDATE</code>/<code>DELETE</code>.</td></tr>
+              <tr><td><span class="pin">5</span></td><td><strong>Экспорт CSV</strong></td><td>Выгружает отфильтрованный список в CSV (UTF-8 с BOM, разделитель <code>;</code>) — открывается в Excel без проблем с кириллицей.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- 10. SETTINGS -->
+      <section id="settings" class="guide-sec">
+        <div class="sec-head">
+          <h2><span class="sec-idx">10</span>Раздел «Настройки»</h2>
+          <span class="sec-path">#settings</span>
+        </div>
+        <div class="sec-body">
+          <p class="sec-lead">Глобальные правила первичной регистрации новых компьютеров, когда хост-агент впервые отправляет <code>POST /api/client/heartbeat</code>.</p>
+          <div class="mock-frame">
+            <div class="mock-content mock-grid-3">
+              <div class="mock-card mock-card-pad" style="grid-column:span 2">
+                <div style="font-weight:700;color:var(--navy);font-size:11.5px;margin-bottom:8px">Автоматическая регистрация новых компьютеров</div>
+                <div class="mock-label"><span class="pin">1</span>Группа компьютеров по умолчанию</div>
+                <div class="mock-input" style="margin-bottom:9px">Карантин новых ПК (NEW-PENDING) — VNC:5950 ▾</div>
+                <div class="chk" style="margin-bottom:10px"><span class="chk-box">✓</span> <span class="pin">2</span> Всегда помещать новые ПК в группу по умолчанию (игнорировать groupCode агента)</div>
+                <div style="display:flex;justify-content:flex-end"><span class="mock-btn blue">Сохранить настройки</span></div>
+              </div>
+              <div class="mock-card mock-card-pad">
+                <div style="font-weight:700;color:var(--navy);font-size:11.5px;margin-bottom:8px"><span class="pin">3</span> Приём VNC-агентов</div>
+                <div style="font-size:10.5px;color:#334155;line-height:1.7">
+                  Endpoint: <code>/api/client/heartbeat</code><br/>
+                  Токен: <span class="badge b-ok">Задан</span><br/>
+                  Без группы: <strong>2 ПК</strong>
+                </div>
+                <div style="margin-top:8px"><span class="mock-btn" style="width:100%;justify-content:center;border-color:#0052a5;color:#0052a5"><span class="pin">4</span> Назначить выбранную группу (2 ПК)</span></div>
+              </div>
+            </div>
+          </div>
+          <table class="exp-tbl">
+            <thead><tr><th style="width:42px">№</th><th style="width:240px">Настройка</th><th>За что отвечает</th></tr></thead>
+            <tbody>
+              <tr><td><span class="pin">1</span></td><td><strong>Группа компьютеров по умолчанию</strong></td><td>Группа, в которую автоматически попадает каждый новый ПК при первом подключении агента. Рекомендуется создать отдельную карантинную группу (например, <code>NEW-PENDING</code>) с ограниченным доступом, пока администратор не проверит хост.</td></tr>
+              <tr><td><span class="pin">2</span></td><td><strong>Всегда помещать новые ПК в группу по умолчанию</strong></td><td><strong>Включено:</strong> значение <code>groupCode</code> из файла <code>agent.json</code> игнорируется — все новые ПК попадают только в группу по умолчанию. <strong>Выключено:</strong> группа по умолчанию сработает лишь если агент не передал корректный код группы. Уже зарегистрированные ПК эта настройка не перемещает.</td></tr>
+              <tr><td><span class="pin">3</span></td><td><strong>Карточка «Приём VNC-агентов»</strong></td><td>Показывает endpoint регистрации, факт наличия <code>AGENT_ENROLLMENT_TOKEN</code> на сервере и число ПК, оставшихся без группы.</td></tr>
+              <tr><td><span class="pin">4</span></td><td><strong>Массовое назначение</strong></td><td>Кнопка появляется, если есть ПК без группы и задана группа по умолчанию — позволяет одним кликом разнести все такие хосты в выбранную группу.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- 11. DESKTOP CLIENT & WEB VIEWER -->
+      <section id="viewer" class="guide-sec">
+        <div class="sec-head">
+          <h2><span class="sec-idx">11</span>Настольный клиент «Дескпорт» и веб-просмотрщик</h2>
+          <span class="sec-path">dist-clients/* · /ws/vnc</span>
+        </div>
+        <div class="sec-body">
+          <p class="sec-lead">Настольный клиент открывается единым окном с вкладками в корпоративном стиле ОАО «Уралтрубпром». При входе можно сохранить пароль (шифруется AES-256-GCM локально) для автоматического входа сразу в список компьютеров.</p>
+          <div class="mock-frame">
+            <div class="viewer-tabbar corp-ribbed">
+              <div class="viewer-tabs">
+                <div class="vtab"><span class="pin">1</span> Компьютеры</div>
+                <div class="vtab active">PC-104 (192.168.10.25) ×</div>
+              </div>
+              <div style="display:flex;gap:6px;padding-bottom:6px">
+                <span class="vtool-btn">Обновить</span>
+                <span class="vtool-btn">Выход</span>
+              </div>
+            </div>
+            <div class="viewer-toolbar">
+              <div style="display:flex;align-items:center;gap:8px">
+                <span class="badge b-ok">Подключено (1920×1080)</span>
+                <span class="vtool-btn"><span class="pin">2</span> Все мониторы ▾</span>
+                <span class="vtool-btn"><span class="pin">3</span> JPEG (среднее) ▾</span>
+              </div>
+              <div style="display:flex;align-items:center;gap:6px">
+                <span class="vtool-btn"><span class="pin">4</span> Просмотр</span>
+                <span class="vtool-btn"><span class="pin">5</span> Вписать</span>
+                <span class="vtool-btn"><span class="pin">6</span> Ctrl+Alt+Del</span>
+                <span class="vtool-btn active"><span class="pin">7</span> Буфер файлов <span style="background:#fff;color:#04254a;padding:0 5px;border-radius:10px;font-size:9.5px">2</span></span>
+              </div>
+            </div>
+            <div class="viewer-stage">
+              <div style="text-align:center;opacity:0.8">
+                Удалённый рабочий стол (RFB 3.8 поверх TLS 1.3)<br/>
+                <span style="font-size:10.5px;color:#5ec2f2">Перетащите файлы прямо в это окно или нажмите Ctrl+V, чтобы скопировать их в буфер обмена удалённого ПК</span>
+              </div>
+              <div class="viewer-popover">
+                <div style="font-weight:700;color:#fff;margin-bottom:6px;display:flex;justify-content:space-between">
+                  <span>Буфер файлов (ПК)</span><span style="color:#5ec2f2">2 файла</span>
+                </div>
+                <div style="display:flex;gap:4px;margin-bottom:7px">
+                  <span class="vtool-btn active" style="flex:1;justify-content:center">Отправить</span>
+                  <span class="vtool-btn">Проверить</span>
+                </div>
+                <div style="background:#081626;border:1px solid #1f3d5f;border-radius:5px;padding:6px;margin-bottom:7px;font-family:ui-monospace,monospace;font-size:9.5px">
+                  • report_2026.xlsx (124 КБ)<br/>
+                  • scheme.pdf (1.8 МБ)
+                </div>
+                <span class="vtool-btn" style="width:100%;justify-content:center">Скачать из буфера ПК</span>
+              </div>
+            </div>
+          </div>
+          <table class="exp-tbl">
+            <thead><tr><th style="width:42px">№</th><th style="width:220px">Элемент управления</th><th>За что отвечает</th></tr></thead>
+            <tbody>
+              <tr><td><span class="pin">1</span></td><td><strong>Вкладка «Компьютеры» и вкладки сессий</strong></td><td>Позволяет держать открытыми несколько удалённых ПК одновременно. Поиск в списке работает по ФИО, IP, имени хоста, ID и инвентарному номеру.</td></tr>
+              <tr><td><span class="pin">2</span></td><td><strong>Выбор монитора</strong></td><td>Появляется, если на удалённом ПК подключено 2+ экрана: можно смотреть все сразу (<em>Все мониторы</em>) или переключиться на конкретный дисплей.</td></tr>
+              <tr><td><span class="pin">3</span></td><td><strong>Качество изображения</strong></td><td><code>Raw (максимум)</code> — без потерь для быстрой LAN; режимы <code>JPEG</code> (высокое / среднее / эконом) снижают трафик в 5–15 раз на медленных каналах и VPN.</td></tr>
+              <tr><td><span class="pin">4</span></td><td><strong>Просмотр / Управление</strong></td><td>Временно блокирует отправку мыши и клавиатуры (режим наблюдения). Если право управления запрещено матрицей, кнопка заблокирована в режиме просмотра.</td></tr>
+              <tr><td><span class="pin">5</span></td><td><strong>Вписать / Масштаб 1:1</strong></td><td>Подгоняет удалённый экран под размер окна или показывает в оригинальном разрешении с прокруткой.</td></tr>
+              <tr><td><span class="pin">6</span></td><td><strong>Ctrl+Alt+Del</strong></td><td>Отправляет системную комбинацию на удалённый ПК (доступна только в режиме управления).</td></tr>
+              <tr><td><span class="pin">7</span></td><td><strong>Буфер файлов (RFB 249)</strong></td><td>Двусторонняя передача файлов через буфер обмена ОС (до 512 МБ/файл, до 50 файлов за раз):<br/>• <strong>На ПК:</strong> кнопка <em>«Отправить»</em>, перетаскивание мышью (Drag &amp; Drop) на экран или вставка <code>Ctrl+V</code> — на удалённом ПК файлы сразу попадают в буфер обмена (нажмите <code>Ctrl+V</code> в Проводнике/папке).<br/>• <strong>С ПК:</strong> скопируйте файлы на удалённом ПК (<code>Ctrl+C</code>), счётчик на кнопке обновится автоматически — нажмите <em>«Скачать из буфера ПК»</em>.</td></tr>
+            </tbody>
+          </table>
+          <div class="tip warn"><strong>Требования для буфера файлов на удалённом ПК:</strong><br/>• <strong>Windows:</strong> работает штатно через <code>CF_HDROP</code> и общий каталог <code>%PUBLIC%\DeskportClipboard</code> (чтобы файлы из службы Session 0 были доступны пользователю Session 1+).<br/>• <strong>Linux:</strong> должен быть установлен пакет <code>xclip</code> (для X11) или <code>wl-clipboard</code> (для Wayland).<br/>• <strong>Права:</strong> в матрице доступа для пары «оператор → группа ПК» должны быть включены оба флажка — <em>«Передача файлов»</em> и <em>«Общий буфер обмена»</em>.</div>
+        </div>
+      </section>
+
+      <!-- 12. OPS & TROUBLESHOOTING -->
+      <section id="ops" class="guide-sec">
+        <div class="sec-head">
+          <h2><span class="sec-idx">12</span>Команды пересборки, запуска и диагностики</h2>
+          <span class="sec-path">Docker Compose</span>
+        </div>
+        <div class="sec-body">
+          <p class="sec-lead">Основные команды для обновления сервера, сборки клиентских дистрибутивов и быстрой диагностики подключений.</p>
+          <pre class="cmd"># 1. Пересобрать и перезапустить сервер (веб-консоль, API, /ws/vnc)
+docker compose -f server-build/docker-compose.prod.yml up -d --build
+
+# 2. Собрать серверные пакеты (dist-server/{windows,ubuntu,opensuse}/)
+docker compose -f server-build/docker-compose.build.yml run --rm --build server-builder
+
+# 3. Пересобрать хост-агент и настольный клиент (dist-clients/{windows,ubuntu,opensuse}/)
+docker compose -f client/docker-compose.build.yml run --rm --build client-builder
+
+# 4. Посмотреть логи веб-прокси VNC (диагностика подключений из браузера)
+docker compose -f server-build/docker-compose.prod.yml logs --tail=50 deskport-server</pre>
+
+          <table class="exp-tbl" style="margin-top:16px">
+            <thead><tr><th style="width:270px">Симптом</th><th>Причина и решение</th></tr></thead>
+            <tbody>
+              <tr><td><strong>«Агент отклонил подключение (порт закрыт)»</strong></td><td>Не запущена служба <code>deskport-agent</code> на целевом ПК, указан неверный порт или TCP <code>5950</code> закрыт фаерволом.</td></tr>
+              <tr><td><strong>«Отпечаток TLS-сертификата не совпал»</strong></td><td>Агент переустанавливался и сгенерировал новый сертификат. Обновите поле SHA-256 в карточке ПК или очистите его.</td></tr>
+              <tr><td><strong>«Тикет недействителен или срок истёк»</strong></td><td>Время жизни тикета 60 с; проверьте, что на сервере задан постоянный <code>DESKPORT_TICKET_SECRET</code> (при пустом значении он меняется при каждом рестарте сервера).</td></tr>
+              <tr><td><strong>Вместо подключения всплывает запрос на ПК</strong></td><td>В настройках группы ПК снята галочка <em>«Тихий режим»</em> либо в ячейке матрицы включено <em>«Требовать подтверждение»</em>.</td></tr>
+              <tr><td><strong>На Linux не вставляются файлы из буфера</strong></td><td>Установите <code>xclip</code> (X11) или <code>wl-clipboard</code> (Wayland) на удалённом Linux-ПК и проверьте права в матрице (<em>Передача файлов</em> + <em>Буфер обмена</em>).</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+  </div>
+</body>
+</html>
