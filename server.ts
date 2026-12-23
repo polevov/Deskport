@@ -1,8 +1,14 @@
 import 'dotenv/config';
+import dgram from 'dgram';
 import express, { Request, Response } from 'express';
 import http from 'http';
+import net from 'net';
 import path from 'path';
+import tls from 'tls';
 import { fileURLToPath } from 'url';
+import { and, eq } from 'drizzle-orm';
+import { db } from './src/db/index.ts';
+import { auditEvents, deviceGroups, devices } from './src/db/schema.ts';
 import {
   AuthRequest,
   clearSessionCookie,
@@ -857,6 +863,255 @@ app.post('/api/devices/bulk-move', requireAuth, async (req: AuthRequest, res) =>
     res.json({ count: updated.length });
   } catch (error) {
     sendRouteError(res, error, 'Не удалось перенести компьютеры');
+  }
+});
+
+const MAC_REGEX = /^([0-9A-Fa-f]{2}[:-]){5}([0-9A-Fa-f]{2})$/;
+
+function extractMacFromTags(tags: string): string {
+  const m = tags.match(/(?:^|[,;\s])(?:mac[=:\s]*)?((?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2})(?:$|[,;\s])/i);
+  return m ? m[1].toUpperCase().replace(/-/g, ':') : '';
+}
+
+function normalizeCertFp(fp: string): string {
+  return fp
+    .trim()
+    .replace(/^sha-?256:\s*/i, '')
+    .replace(/[^a-fA-F0-9]/g, '')
+    .toLowerCase();
+}
+
+function isLinkLocalOrMetadataIp(ip: string): boolean {
+  const t = ip.trim();
+  return !t || t === '169.254.169.254' || t.startsWith('169.254.');
+}
+
+app.post('/api/devices/:id/wol', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const id = parsePositiveInt(req.params.id);
+    if (!id) {
+      res.status(400).json({ error: 'Некорректный идентификатор компьютера.' });
+      return;
+    }
+    const s = req.session!;
+    const rows = await db
+      .select()
+      .from(devices)
+      .where(and(eq(devices.id, id), eq(devices.ownerUid, s.ownerUid)))
+      .limit(1);
+    const device = rows[0];
+    if (!device) {
+      res.status(404).json({ error: 'Компьютер не найден.' });
+      return;
+    }
+
+    const rawMac = cleanStr(req.body?.macAddress, 32).replace(/-/g, ':').toUpperCase();
+    const mac = rawMac || extractMacFromTags(device.tags || '');
+    if (!mac || !MAC_REGEX.test(mac)) {
+      res.status(400).json({
+        error: 'Укажите MAC-адрес в формате AA:BB:CC:DD:EE:FF.',
+        needsMac: true,
+      });
+      return;
+    }
+
+    const macBytes = Buffer.from(mac.split(':').map((h) => parseInt(h, 16)));
+    const packet = Buffer.alloc(6 + 16 * 6, 0xff);
+    for (let i = 0; i < 16; i += 1) {
+      macBytes.copy(packet, 6 + i * 6);
+    }
+
+    const targets = new Set<string>(['255.255.255.255']);
+    const ipParts = device.ipAddress.trim().split('.');
+    if (ipParts.length === 4 && ipParts.every((p) => /^\d{1,3}$/.test(p) && Number(p) <= 255)) {
+      targets.add(`${ipParts[0]}.${ipParts[1]}.${ipParts[2]}.255`);
+    }
+
+    await new Promise<void>((resolve, reject) => {
+      const sock = dgram.createSocket('udp4');
+      sock.once('error', (err) => {
+        try { sock.close(); } catch { /* ignore */ }
+        reject(err);
+      });
+      sock.bind(() => {
+        try {
+          sock.setBroadcast(true);
+          const list = Array.from(targets);
+          let left = list.length;
+          for (const addr of list) {
+            sock.send(packet, 0, packet.length, 9, addr, (err) => {
+              left -= 1;
+              if (err && left === 0) {
+                try { sock.close(); } catch { /* ignore */ }
+                reject(err);
+                return;
+              }
+              if (left === 0) {
+                try { sock.close(); } catch { /* ignore */ }
+                resolve();
+              }
+            });
+          }
+        } catch (err) {
+          try { sock.close(); } catch { /* ignore */ }
+          reject(err);
+        }
+      });
+    });
+
+    if (req.body?.saveMac === true && !extractMacFromTags(device.tags || '')) {
+      const nextTags = [device.tags?.trim(), `mac=${mac}`].filter(Boolean).join(', ').slice(0, 200);
+      await db
+        .update(devices)
+        .set({ tags: nextTags })
+        .where(and(eq(devices.id, device.id), eq(devices.ownerUid, s.ownerUid)));
+    }
+
+    await db.insert(auditEvents).values({
+      ownerUid: s.ownerUid,
+      actorEmail: s.username,
+      entityType: 'device',
+      action: 'update',
+      summary: `Wake-on-LAN пакет отправлен на ${device.hostname} (${mac} → ${Array.from(targets).join(', ')}:9)`,
+    });
+
+    res.json({ ok: true, mac, targets: Array.from(targets), port: 9 });
+  } catch (error) {
+    sendRouteError(res, error, 'Не удалось отправить пакет Wake-on-LAN');
+  }
+});
+
+app.post('/api/devices/:id/diagnose', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const id = parsePositiveInt(req.params.id);
+    if (!id) {
+      res.status(400).json({ error: 'Некорректный идентификатор компьютера.' });
+      return;
+    }
+    const s = req.session!;
+    const rows = await db
+      .select()
+      .from(devices)
+      .where(and(eq(devices.id, id), eq(devices.ownerUid, s.ownerUid)))
+      .limit(1);
+    const device = rows[0];
+    if (!device) {
+      res.status(404).json({ error: 'Компьютер не найден.' });
+      return;
+    }
+
+    if (isLinkLocalOrMetadataIp(device.ipAddress)) {
+      res.status(400).json({ error: 'Недопустимый IP-адрес для проверки связи.' });
+      return;
+    }
+
+    let groupPort = 5950;
+    if (device.deviceGroupId) {
+      const grp = await db
+        .select({ vncPort: deviceGroups.vncPort })
+        .from(deviceGroups)
+        .where(eq(deviceGroups.id, device.deviceGroupId))
+        .limit(1);
+      if (grp[0]?.vncPort) groupPort = grp[0].vncPort;
+    }
+    const port = device.vncPortOverride ?? groupPort;
+    const host = device.ipAddress.trim();
+
+    const tcpStart = Date.now();
+    const tcpRes = await new Promise<{ ok: boolean; latencyMs: number; error: string }>((resolve) => {
+      const sock = net.createConnection({ host, port });
+      let done = false;
+      const finish = (ok: boolean, error: string) => {
+        if (done) return;
+        done = true;
+        try { sock.destroy(); } catch { /* ignore */ }
+        resolve({ ok, latencyMs: Date.now() - tcpStart, error });
+      };
+      sock.setTimeout(3500);
+      sock.once('connect', () => finish(true, ''));
+      sock.once('timeout', () => finish(false, 'Таймаут подключения TCP (3.5 с)'));
+      sock.once('error', (err) => {
+        const code = (err as NodeJS.ErrnoException).code;
+        finish(
+          false,
+          code === 'ECONNREFUSED'
+            ? 'Порт закрыт (агент не запущен)'
+            : code === 'EHOSTUNREACH'
+              ? 'Хост недоступен в сети'
+              : err.message
+        );
+      });
+    });
+
+    const useTls = (process.env.VNC_AGENT_TLS ?? 'true').trim().toLowerCase() !== 'false';
+    let tlsOk = false;
+    let tlsProtocol = '';
+    let certFingerprint = '';
+    let certStatus: 'matched' | 'mismatch' | 'unpinned' | 'skipped' = 'skipped';
+    let tlsError = '';
+
+    if (tcpRes.ok && useTls) {
+      const tlsProbe = await new Promise<{
+        ok: boolean;
+        protocol: string;
+        fingerprint: string;
+        error: string;
+      }>((resolve) => {
+        const tlsSock = tls.connect({ host, port, rejectUnauthorized: false });
+        let done = false;
+        const finish = (ok: boolean, protocol: string, fingerprint: string, error: string) => {
+          if (done) return;
+          done = true;
+          try { tlsSock.destroy(); } catch { /* ignore */ }
+          resolve({ ok, protocol, fingerprint, error });
+        };
+        tlsSock.setTimeout(3500);
+        tlsSock.once('secureConnect', () => {
+          const cert = tlsSock.getPeerCertificate();
+          finish(
+            true,
+            tlsSock.getProtocol() || 'TLS',
+            normalizeCertFp(cert?.fingerprint256 || ''),
+            ''
+          );
+        });
+        tlsSock.once('timeout', () => finish(false, '', '', 'Таймаут TLS handshake'));
+        tlsSock.once('error', (err) => finish(false, '', '', err.message));
+      });
+
+      tlsOk = tlsProbe.ok;
+      tlsProtocol = tlsProbe.protocol;
+      certFingerprint = tlsProbe.fingerprint;
+      tlsError = tlsProbe.error;
+
+      if (tlsOk) {
+        const pinned = normalizeCertFp(device.agentCertFingerprint || '');
+        if (!pinned) certStatus = 'unpinned';
+        else if (certFingerprint && timingSafeStringEqual(certFingerprint, pinned)) {
+          certStatus = 'matched';
+        } else {
+          certStatus = 'mismatch';
+        }
+      }
+    }
+
+    res.json({
+      hostname: device.hostname,
+      ipAddress: host,
+      port,
+      reachable: tcpRes.ok,
+      tcpLatencyMs: tcpRes.latencyMs,
+      tlsEnabled: useTls,
+      tlsOk,
+      tlsProtocol,
+      certFingerprint,
+      certStatus,
+      clientVersion: device.clientVersion || '',
+      error: tcpRes.error || tlsError || '',
+      checkedAt: new Date().toISOString(),
+    });
+  } catch (error) {
+    sendRouteError(res, error, 'Не удалось выполнить диагностику подключения');
   }
 });
 

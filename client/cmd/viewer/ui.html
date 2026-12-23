@@ -297,6 +297,50 @@
       display: flex; align-items: center; justify-content: center;
       font-size: 16px; font-weight: 700; text-align: center; padding: 24px;
     }
+    .fav-btn {
+      border: 0; background: transparent; cursor: pointer; font-size: 15px; line-height: 1;
+      color: #cbd5e1; padding: 2px 4px; vertical-align: middle; margin-right: 4px;
+    }
+    .fav-btn:hover { color: #f59e0b; }
+    .fav-btn.active { color: #f59e0b; }
+    .filter-pills { display: inline-flex; gap: 4px; background: #e2ecf6; padding: 3px; border-radius: 8px; }
+    .filter-pill {
+      border: 0; background: transparent; color: #365270; font-size: 12px; font-weight: 600;
+      padding: 5px 10px; border-radius: 6px; cursor: pointer; white-space: nowrap;
+    }
+    .filter-pill.active { background: #fff; color: #04254a; box-shadow: 0 1px 2px rgba(4,37,74,.12); }
+    .vnc-stats {
+      font-size: 11px; font-weight: 600; padding: 2px 7px; border-radius: 4px;
+      background: rgba(14, 165, 233, 0.16); color: #bae6fd; white-space: nowrap;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+    .vnc-stats.adapt { background: rgba(245, 158, 11, 0.22); color: #fde68a; }
+    .vnc-toast {
+      position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 11;
+      background: rgba(4, 37, 74, 0.94); color: #f8fafc; border: 1px solid #38bdf8;
+      border-radius: 8px; padding: 7px 14px; font-size: 12px; font-weight: 600;
+      box-shadow: 0 10px 24px rgba(0,0,0,.4); pointer-events: none;
+    }
+    .vnc-toast.err { border-color: #f87171; background: rgba(127, 29, 29, 0.94); color: #fee2e2; }
+    .vnc-toast.ok { border-color: #34d399; background: rgba(6, 78, 59, 0.94); color: #d1fae5; }
+    .tool-popover {
+      position: absolute; top: 10px; right: 12px; width: 320px; max-width: calc(100% - 24px);
+      background: #0f1d31; color: #e2e8f0; border: 1px solid #234166; border-radius: 10px;
+      box-shadow: 0 16px 36px rgba(0,0,0,.5); z-index: 10; overflow: hidden;
+    }
+    .tool-textarea {
+      width: 100%; min-height: 82px; padding: 8px 10px; border-radius: 6px;
+      border: 1px solid #234166; background: #091526; color: #f1f5f9;
+      font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; resize: vertical; outline: none;
+    }
+    .tool-textarea:focus { border-color: #38bdf8; }
+    .act-item {
+      width: 100%; text-align: left; justify-content: flex-start;
+      background: rgba(255,255,255,.05); color: #e2e8f0; border: 1px solid rgba(255,255,255,.12);
+    }
+    .act-item:hover:not(:disabled) { background: rgba(255,255,255,.12); }
+    .act-item.danger { border-color: rgba(248,113,113,.45); color: #fecaca; background: rgba(185,28,28,.22); }
+    .act-item.danger:hover:not(:disabled) { background: rgba(185,28,28,.4); }
   </style>
 </head>
 <body>
@@ -387,7 +431,12 @@
           <div class="toolbar">
             <div class="search-box">
               <span class="search-ico">⌕</span>
-              <input id="searchInput" class="input" type="search" placeholder="Поиск: ФИО, IP, имя хоста, инв. №..." />
+              <input id="searchInput" class="input" type="search" placeholder="Поиск (Ctrl+K): ФИО, IP, имя хоста, инв. №..." />
+            </div>
+            <div class="filter-pills" role="group" aria-label="Фильтр списка">
+              <button type="button" class="filter-pill active" data-home-filter="all">Все</button>
+              <button type="button" class="filter-pill" data-home-filter="fav">Избранные</button>
+              <button type="button" class="filter-pill" data-home-filter="recent">Недавние</button>
             </div>
             <button id="searchBtn" class="btn btn-primary" type="button">Найти</button>
             <div class="server-chip mono" id="serverMeta" title="Сервер Дескпорт">—</div>
@@ -427,6 +476,7 @@
   const RECONNECT_INTERVAL_MS = 3 * 1000;
   const DP_MSG_TYPE = 249;
   const DP_SUB_QUALITY = 1;
+  const DP_SUB_STATS_TOGGLE = 2;
   const DP_SUB_MONITOR_LIST = 8;
   const DP_SUB_MONITOR_SELECT = 9;
   const DP_SUB_CLIP_PUSH_BEGIN = 20;
@@ -434,13 +484,19 @@
   const DP_SUB_CLIP_PUSH_END = 22;
   const DP_SUB_CLIP_CHECK = 23;
   const DP_SUB_CLIP_PULL_REQ = 24;
+  const DP_SUB_LOCK_SCREEN = 30;
+  const DP_SUB_REBOOT = 31;
+  const DP_SUB_SET_PRIVACY = 32;
+  const DP_SUB_TYPE_TEXT = 33;
 
   const DP_SUB_MONITOR_STATE = 14;
+  const DP_SUB_STATS = 15;
   const DP_SUB_CLIP_STATE = 25;
   const DP_SUB_CLIP_PULL_START = 26;
   const DP_SUB_CLIP_PULL_CHUNK = 27;
   const DP_SUB_CLIP_PULL_END = 28;
   const DP_SUB_CLIP_OP_RESULT = 29;
+  const DP_SUB_ACTION_RESULT = 34;
 
   const FILE_CHUNK_SIZE = 64 * 1024;
   const QUALITY_PRESETS = {
@@ -454,6 +510,22 @@
     return QUALITY_PRESETS[saved] ? saved : 'balanced';
   })();
 
+  const loadJsonArray = (k) => {
+    try { const v = JSON.parse(localStorage.getItem(k) || '[]'); return Array.isArray(v) ? v : []; } catch (_) { return []; }
+  };
+  const saveFavorites = () => { try { localStorage.setItem('dp_favorites', JSON.stringify(Array.from(app.favorites))); } catch (_) {} };
+  const recordRecent = (deviceId) => {
+    if (!deviceId) return;
+    app.recentIds = [deviceId, ...app.recentIds.filter((x) => x !== deviceId)].slice(0, 15);
+    try { localStorage.setItem('dp_recent', JSON.stringify(app.recentIds)); } catch (_) {}
+  };
+  const loadPeerPref = (keyPrefix, deviceId, fallback) => {
+    try { return localStorage.getItem(`${keyPrefix}_${deviceId}`) || fallback; } catch (_) { return fallback; }
+  };
+  const savePeerPref = (keyPrefix, deviceId, val) => {
+    try { localStorage.setItem(`${keyPrefix}_${deviceId}`, val); } catch (_) {}
+  };
+
   const $ = (id) => document.getElementById(id);
   const textEncoder = new TextEncoder();
   const textDecoder = new TextDecoder();
@@ -461,6 +533,9 @@
   const app = {
     version: '', serverUrl: '', username: '',
     peers: [], tabs: new Map(), activeTabId: 'home',
+    homeFilter: 'all',
+    favorites: new Set(loadJsonArray('dp_favorites')),
+    recentIds: loadJsonArray('dp_recent'),
     nextTabSeq: 1, nextReqSeq: 1,
   };
 
@@ -589,7 +664,13 @@
 
   function renderPeers() {
     const body = $('peersBody');
-    const list = filterLocal(app.peers, $('searchInput').value);
+    let list = filterLocal(app.peers, $('searchInput').value);
+    if (app.homeFilter === 'fav') {
+      list = list.filter((p) => app.favorites.has(p.deviceId));
+    } else if (app.homeFilter === 'recent') {
+      const rank = new Map(app.recentIds.map((id, i) => [id, i]));
+      list = list.filter((p) => rank.has(p.deviceId)).sort((a, b) => rank.get(a.deviceId) - rank.get(b.deviceId));
+    }
     const online = list.filter((p) => p.status === 'online').length;
     $('statsText').innerHTML = `Всего: <b>${list.length}</b> · Онлайн: <b>${online}</b>`;
     if (list.length === 0) {
@@ -600,8 +681,21 @@
     for (const p of list) {
       const tr = document.createElement('tr');
       const vncTab = findTab(p.deviceId, 'vnc');
+      const isFav = app.favorites.has(p.deviceId);
 
-      const idTd = document.createElement('td'); idTd.className = 'mono'; idTd.textContent = p.deviceId || '—';
+      const idTd = document.createElement('td'); idTd.className = 'mono';
+      const favBtn = document.createElement('button');
+      favBtn.type = 'button'; favBtn.className = 'fav-btn' + (isFav ? ' active' : '');
+      favBtn.title = isFav ? 'Убрать из избранного' : 'В избранное';
+      favBtn.textContent = isFav ? '★' : '☆';
+      favBtn.onclick = (e) => {
+        e.stopPropagation();
+        if (app.favorites.has(p.deviceId)) app.favorites.delete(p.deviceId);
+        else app.favorites.add(p.deviceId);
+        saveFavorites();
+        renderPeers();
+      };
+      idTd.append(favBtn, document.createTextNode(p.deviceId || '—'));
       const hostTd = document.createElement('td'); hostTd.textContent = p.hostname || '—';
       if (vncTab) {
         const pill = document.createElement('span'); pill.className = 'open-pill';
@@ -699,6 +793,7 @@
     const subText = [peer.ipAddress + ':' + (peer.vncPort || 5950), peer.userFullName].filter(Boolean).join(' · ');
     const { tabEl, tabDot } = makeTabChip('vnc', hostTitle, subText, () => setActiveTab(tabId), () => closeTab(tabId));
 
+    recordRecent(peer.deviceId);
     const paneEl = document.createElement('section');
     paneEl.className = 'vnc-pane hidden';
     paneEl.innerHTML = `
@@ -707,30 +802,43 @@
           <span class="vnc-host"></span>
           <span class="vnc-sub mono"></span>
           <span class="vnc-badge js-status">Подключение…</span>
+          <span class="vnc-stats hidden js-stats">—</span>
           <span class="vnc-badge warn hidden js-ro-badge">Только просмотр</span>
         </div>
         <div class="vnc-controls">
           <select class="vnc-select hidden js-monitor" title="Выбор монитора на удалённом ПК"></select>
-          <select class="vnc-select js-quality" title="Качество изображения для медленных соединений">
+          <select class="vnc-select js-quality" title="Качество изображения (запоминается для этого ПК)">
             <option value="raw">Качество: Высокое (без потерь)</option>
             <option value="balanced">Качество: Среднее (JPEG 75)</option>
             <option value="low">Качество: Эконом (JPEG 45)</option>
             <option value="ultra">Качество: Мин. трафик (JPEG 22)</option>
           </select>
           <button class="btn btn-ghost js-mode" type="button">Режим: Управление</button>
-          <button class="btn btn-ghost hidden js-clip" type="button" title="Передача файлов через буфер обмена">Буфер файлов<span class="clip-badge-cnt hidden js-clip-cnt">0</span></button>
-          <select class="vnc-select js-scale" title="Режим масштабирования экрана">
+          <button class="btn btn-ghost js-type-btn" type="button" title="Ввести текст (работает на экране входа и UAC)">Текст</button>
+          <button class="btn btn-ghost js-shot" type="button" title="Сохранить снимок экрана (PNG)">Снимок</button>
+          <button class="btn btn-ghost hidden js-clip" type="button" title="Передача файлов через буфер обмена">Файлы<span class="clip-badge-cnt hidden js-clip-cnt">0</span></button>
+          <select class="vnc-select js-scale" title="Режим масштабирования (запоминается для этого ПК)">
             <option value="fit">Масштаб: По окну</option>
             <option value="height">Масштаб: По высоте</option>
             <option value="actual">Масштаб: 1:1</option>
           </select>
-          <button class="btn btn-ghost js-cad" type="button">Ctrl+Alt+Del</button>
+          <select class="vnc-select js-hotkeys" title="Отправить комбинацию клавиш">
+            <option value="">Клавиши…</option>
+            <option value="cad">Ctrl+Alt+Del</option>
+            <option value="alt_tab">Alt+Tab</option>
+            <option value="ctrl_shift_esc">Ctrl+Shift+Esc</option>
+            <option value="win">Win</option>
+            <option value="win_r">Win+R</option>
+            <option value="win_d">Win+D</option>
+          </select>
+          <button class="btn btn-ghost js-act-btn" type="button" title="Быстрые действия с удалённым ПК">Действия</button>
           <button class="btn btn-ghost js-fs" type="button">Полный экран</button>
           <button class="btn btn-danger js-disconnect" type="button">Отключиться</button>
         </div>
       </div>
       <div class="vnc-stage js-stage" tabindex="0">
         <canvas class="rfb-canvas fit js-canvas" width="640" height="360" tabindex="0"></canvas>
+        <div class="vnc-toast hidden js-toast"></div>
         <div class="drop-overlay hidden js-drop">Отпустите файлы, чтобы поместить их в буфер удалённого ПК</div>
         <div class="vnc-overlay js-overlay">
           <div class="js-overlay-text" style="font-size:15px; font-weight:600;">Подготовка подключения…</div>
@@ -739,6 +847,37 @@
             <button class="btn btn-secondary hidden js-back" type="button">Закрыть вкладку</button>
           </div>
         </div>
+        <aside class="tool-popover hidden js-type-pop">
+          <div class="clip-head">
+            <div>
+              <div class="clip-title">Ввод текста</div>
+              <div class="clip-sub">Кириллица, пароли, экран входа и UAC</div>
+            </div>
+            <button class="btn btn-ghost js-type-close" type="button" style="height:26px; padding:0 8px;">✕</button>
+          </div>
+          <div class="clip-body">
+            <textarea class="tool-textarea js-type-input" maxlength="1024" placeholder="Введите или вставьте текст (до 1024 символов)…"></textarea>
+            <label class="check-row" style="color:#cbd5e1; margin:0;">
+              <input type="checkbox" class="js-type-enter" />
+              <span>Нажать Enter после ввода</span>
+            </label>
+            <button class="btn btn-primary btn-sm js-type-send" type="button" style="width:100%;">Ввести на удалённом ПК</button>
+          </div>
+        </aside>
+        <aside class="tool-popover hidden js-act-pop" style="width:270px;">
+          <div class="clip-head">
+            <div>
+              <div class="clip-title">Действия с ПК</div>
+              <div class="clip-sub">Команды выполняются хост-агентом</div>
+            </div>
+            <button class="btn btn-ghost js-act-close" type="button" style="height:26px; padding:0 8px;">✕</button>
+          </div>
+          <div class="clip-body">
+            <button class="btn btn-sm act-item js-act-lock" type="button">Заблокировать экран</button>
+            <button class="btn btn-sm act-item js-act-privacy" type="button">Заблокировать ввод пользователя</button>
+            <button class="btn btn-sm act-item danger hidden js-act-reboot" type="button">Перезагрузить ПК…</button>
+          </div>
+        </aside>
         <aside class="clip-popover hidden js-clip-pop">
           <div class="clip-head">
             <div>
@@ -771,13 +910,34 @@
     paneEl.querySelector('.vnc-host').textContent = hostTitle;
     paneEl.querySelector('.vnc-sub').textContent = subText;
 
+    const savedPeerQ = loadPeerPref('dp_q', peer.deviceId, DEFAULT_QUALITY);
+    const initialQuality = QUALITY_PRESETS[savedPeerQ] ? savedPeerQ : DEFAULT_QUALITY;
+    const savedPeerS = loadPeerPref('dp_s', peer.deviceId, localStorage.getItem('dp_scale_mode') || 'fit');
+    const initialScale = ['fit', 'height', 'actual'].includes(savedPeerS) ? savedPeerS : 'fit';
+
     const sess = {
       id: tabId, kind: 'vnc', peer, tabEl, tabDot, paneEl,
       statusEl: paneEl.querySelector('.js-status'),
+      statsEl: paneEl.querySelector('.js-stats'),
+      toastEl: paneEl.querySelector('.js-toast'),
       roBadgeEl: paneEl.querySelector('.js-ro-badge'),
       monitorEl: paneEl.querySelector('.js-monitor'),
       qualityEl: paneEl.querySelector('.js-quality'),
       modeBtn: paneEl.querySelector('.js-mode'),
+      typeBtn: paneEl.querySelector('.js-type-btn'),
+      typePopEl: paneEl.querySelector('.js-type-pop'),
+      typeCloseBtn: paneEl.querySelector('.js-type-close'),
+      typeInputEl: paneEl.querySelector('.js-type-input'),
+      typeEnterEl: paneEl.querySelector('.js-type-enter'),
+      typeSendBtn: paneEl.querySelector('.js-type-send'),
+      shotBtn: paneEl.querySelector('.js-shot'),
+      hotkeysEl: paneEl.querySelector('.js-hotkeys'),
+      actBtn: paneEl.querySelector('.js-act-btn'),
+      actPopEl: paneEl.querySelector('.js-act-pop'),
+      actCloseBtn: paneEl.querySelector('.js-act-close'),
+      actLockBtn: paneEl.querySelector('.js-act-lock'),
+      actPrivacyBtn: paneEl.querySelector('.js-act-privacy'),
+      actRebootBtn: paneEl.querySelector('.js-act-reboot'),
       clipBtn: paneEl.querySelector('.js-clip'),
       clipCntEl: paneEl.querySelector('.js-clip-cnt'),
       clipPopEl: paneEl.querySelector('.js-clip-pop'),
@@ -791,7 +951,6 @@
       clipProgBar: paneEl.querySelector('.js-clip-prog > div'),
       dropEl: paneEl.querySelector('.js-drop'),
       scaleBtn: paneEl.querySelector('.js-scale'),
-      cadBtn: paneEl.querySelector('.js-cad'),
       fsBtn: paneEl.querySelector('.js-fs'),
       disconnectBtn: paneEl.querySelector('.js-disconnect'),
       stageEl: paneEl.querySelector('.js-stage'),
@@ -801,9 +960,10 @@
       retryBtn: paneEl.querySelector('.js-retry'),
       backBtn: paneEl.querySelector('.js-back'),
       ws: null, fbW: 640, fbH: 360, mouseMask: 0,
-      scaleMode: (['fit', 'height', 'actual'].includes(localStorage.getItem('dp_scale_mode') || '') ? localStorage.getItem('dp_scale_mode') : 'fit'),
-      canControl: false, canClipFiles: false, viewOnly: false,
-      qualityPreset: DEFAULT_QUALITY, connected: false, closedByUser: false,
+      scaleMode: initialScale,
+      canControl: false, canRestart: false, canClipFiles: false, viewOnly: false,
+      privacyOn: false, rebootArmed: false, toastTimer: null,
+      qualityPreset: initialQuality, connected: false, closedByUser: false,
       everConnected: false, reconnectDeadline: 0, reconnectTimer: null, reconnectTick: null,
       drawChain: Promise.resolve(), remoteClipFiles: [],
       downloads: new Map(), uploads: new Map(),
@@ -813,14 +973,35 @@
       cleanup: () => {
         if (sess.reconnectTimer) { clearTimeout(sess.reconnectTimer); sess.reconnectTimer = null; }
         if (sess.reconnectTick) { clearInterval(sess.reconnectTick); sess.reconnectTick = null; }
+        if (sess.toastTimer) { clearTimeout(sess.toastTimer); sess.toastTimer = null; }
         sess.reconnectDeadline = 0;
         if (sess.ws) { const ws = sess.ws; sess.ws = null; try { ws.close(); } catch (_) {} }
         if (document.fullscreenElement === sess.stageEl) document.exitFullscreen().catch(() => {});
+        if (navigator.keyboard && navigator.keyboard.unlock) { try { navigator.keyboard.unlock(); } catch (_) {} }
       },
     };
     sess.qualityEl.value = sess.qualityPreset;
     app.tabs.set(tabId, sess);
     updateTabCount();
+
+    const showToast = (msg, kind = '') => {
+      if (!msg) return;
+      if (sess.toastTimer) clearTimeout(sess.toastTimer);
+      sess.toastEl.textContent = msg;
+      sess.toastEl.className = 'vnc-toast' + (kind ? ' ' + kind : '');
+      sess.toastTimer = setTimeout(() => sess.toastEl.classList.add('hidden'), 3800);
+    };
+    sess.showToast = showToast;
+
+    const closePopovers = (except = null) => {
+      if (except !== 'clip') { sess.clipPopEl.classList.add('hidden'); sess.clipBtn.classList.remove('active'); }
+      if (except !== 'type') { sess.typePopEl.classList.add('hidden'); sess.typeBtn.classList.remove('active'); }
+      if (except !== 'act') {
+        sess.actPopEl.classList.add('hidden'); sess.actBtn.classList.remove('active');
+        sess.rebootArmed = false;
+        sess.actRebootBtn.textContent = 'Перезагрузить ПК…';
+      }
+    };
 
     const syncModeUI = () => {
       const effectiveRO = !sess.canControl || sess.viewOnly;
@@ -830,7 +1011,15 @@
       sess.modeBtn.textContent = effectiveRO ? 'Режим: Просмотр' : 'Режим: Управление';
       sess.modeBtn.classList.toggle('btn-warn', effectiveRO && sess.canControl);
       sess.modeBtn.classList.toggle('btn-ghost', !(effectiveRO && sess.canControl));
-      sess.cadBtn.disabled = effectiveRO;
+      sess.hotkeysEl.disabled = effectiveRO;
+      sess.typeBtn.disabled = effectiveRO;
+      sess.actLockBtn.disabled = effectiveRO;
+      sess.actPrivacyBtn.disabled = effectiveRO;
+      sess.actPrivacyBtn.textContent = sess.privacyOn
+        ? 'Разблокировать ввод пользователя'
+        : 'Заблокировать ввод пользователя';
+      sess.actRebootBtn.classList.toggle('hidden', !sess.canRestart);
+      sess.actBtn.disabled = effectiveRO && !sess.canRestart;
     };
     sess.syncModeUI = syncModeUI;
     syncModeUI();
@@ -887,6 +1076,7 @@
     const applyScaleMode = (mode) => {
       sess.scaleMode = mode;
       localStorage.setItem('dp_scale_mode', mode);
+      savePeerPref('dp_s', peer.deviceId, mode);
       sess.scaleBtn.value = mode;
       sess.canvas.classList.remove('fit', 'height', 'actual');
       sess.canvas.classList.add(mode);
@@ -923,24 +1113,99 @@
     sess.qualityEl.onchange = () => {
       const val = sess.qualityEl.value;
       if (!QUALITY_PRESETS[val]) return;
-      sess.qualityPreset = val; localStorage.setItem('dp_quality_preset', val);
+      sess.qualityPreset = val;
+      localStorage.setItem('dp_quality_preset', val);
+      savePeerPref('dp_q', peer.deviceId, val);
       if (sess.sendQuality) sess.sendQuality(val);
     };
     sess.monitorEl.onchange = () => {
       const idx = parseInt(sess.monitorEl.value, 10);
       if (!Number.isNaN(idx) && sess.sendDP) sess.sendDP(DP_SUB_MONITOR_SELECT, { index: idx });
     };
-    sess.cadBtn.onclick = () => {
+    const sendCombo = (keys) => {
       if (!sess.sendKey || !sess.canControl || sess.viewOnly) return;
-      sess.sendKey(true, 0xFFE3); sess.sendKey(true, 0xFFE9); sess.sendKey(true, 0xFFFF);
-      sess.sendKey(false, 0xFFFF); sess.sendKey(false, 0xFFE9); sess.sendKey(false, 0xFFE3);
+      for (const k of keys) sess.sendKey(true, k);
+      for (let i = keys.length - 1; i >= 0; i--) sess.sendKey(false, keys[i]);
     };
-    sess.fsBtn.onclick = () => {
-      if (document.fullscreenElement === sess.stageEl) document.exitFullscreen().catch(() => {});
-      else sess.stageEl.requestFullscreen().catch(() => {});
+    sess.hotkeysEl.onchange = () => {
+      const v = sess.hotkeysEl.value;
+      sess.hotkeysEl.value = '';
+      if (v === 'cad') sendCombo([0xFFE3, 0xFFE9, 0xFFFF]);
+      else if (v === 'alt_tab') sendCombo([0xFFE9, 0xFF09]);
+      else if (v === 'ctrl_shift_esc') sendCombo([0xFFE3, 0xFFE1, 0xFF1B]);
+      else if (v === 'win') sendCombo([0xFFEB]);
+      else if (v === 'win_r') sendCombo([0xFFEB, 0x0072]);
+      else if (v === 'win_d') sendCombo([0xFFEB, 0x0064]);
+      sess.canvas.focus();
+    };
+    sess.shotBtn.onclick = () => {
+      if (!sess.connected) return;
+      sess.canvas.toBlob((blob) => {
+        if (!blob) return;
+        const ts = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+        const name = `${(peer.hostname || peer.deviceId || 'screen').replace(/[^a-zA-Z0-9._-]/g, '_')}_${ts}.png`;
+        triggerBlobDownload(blob, name);
+        showToast('Снимок экрана сохранён: ' + name, 'ok');
+      }, 'image/png');
+    };
+    sess.typeBtn.onclick = () => {
+      const open = sess.typePopEl.classList.contains('hidden');
+      closePopovers(open ? 'type' : null);
+      sess.typePopEl.classList.toggle('hidden', !open);
+      sess.typeBtn.classList.toggle('active', open);
+      if (open) sess.typeInputEl.focus();
+    };
+    sess.typeCloseBtn.onclick = () => { closePopovers(null); sess.canvas.focus(); };
+    sess.typeSendBtn.onclick = () => {
+      if (!sess.sendDP || !sess.canControl || sess.viewOnly) return;
+      const text = sess.typeInputEl.value || '';
+      if (!text) return;
+      sess.sendDP(DP_SUB_TYPE_TEXT, { text, pressEnter: !!sess.typeEnterEl.checked });
+      sess.typeInputEl.value = '';
+      closePopovers(null);
+      sess.canvas.focus();
+    };
+    sess.actBtn.onclick = () => {
+      const open = sess.actPopEl.classList.contains('hidden');
+      closePopovers(open ? 'act' : null);
+      sess.actPopEl.classList.toggle('hidden', !open);
+      sess.actBtn.classList.toggle('active', open);
+    };
+    sess.actCloseBtn.onclick = () => { closePopovers(null); sess.canvas.focus(); };
+    sess.actLockBtn.onclick = () => {
+      if (!sess.sendDP || !sess.canControl || sess.viewOnly) return;
+      sess.sendDP(DP_SUB_LOCK_SCREEN, {});
+      closePopovers(null);
+    };
+    sess.actPrivacyBtn.onclick = () => {
+      if (!sess.sendDP || !sess.canControl || sess.viewOnly) return;
+      sess.sendDP(DP_SUB_SET_PRIVACY, { enabled: !sess.privacyOn });
+      closePopovers(null);
+    };
+    sess.actRebootBtn.onclick = () => {
+      if (!sess.sendDP || !sess.canRestart) return;
+      if (!sess.rebootArmed) {
+        sess.rebootArmed = true;
+        sess.actRebootBtn.textContent = 'Нажмите ещё раз для перезагрузки';
+        return;
+      }
+      sess.sendDP(DP_SUB_REBOOT, {});
+      closePopovers(null);
+    };
+    sess.fsBtn.onclick = async () => {
+      if (document.fullscreenElement === sess.stageEl) {
+        await document.exitFullscreen().catch(() => {});
+        if (navigator.keyboard && navigator.keyboard.unlock) { try { navigator.keyboard.unlock(); } catch (_) {} }
+      } else {
+        await sess.stageEl.requestFullscreen().catch(() => {});
+        if (navigator.keyboard && navigator.keyboard.lock) {
+          try { await navigator.keyboard.lock(['AltLeft', 'Tab', 'MetaLeft', 'Escape']); } catch (_) {}
+        }
+      }
     };
     sess.clipBtn.onclick = () => {
       const open = sess.clipPopEl.classList.contains('hidden');
+      closePopovers(open ? 'clip' : null);
       sess.clipPopEl.classList.toggle('hidden', !open);
       sess.clipBtn.classList.toggle('active', open);
       if (open && sess.sendDP) sess.sendDP(DP_SUB_CLIP_CHECK, {});
@@ -1016,6 +1281,19 @@
         } else {
           sess.monitorEl.classList.add('hidden');
         }
+      } else if (subType === DP_SUB_STATS) {
+        const fps = Number(obj.fps || 0).toFixed(1);
+        const kbps = Number(obj.kbps || 0).toFixed(0);
+        const codec = obj.codec || 'rfb';
+        sess.statsEl.textContent = `${fps} FPS · ${kbps} КБ/с · ${codec}${obj.adaptive ? ' · авто' : ''}`;
+        sess.statsEl.classList.toggle('adapt', !!obj.adaptive);
+        sess.statsEl.classList.remove('hidden');
+      } else if (subType === DP_SUB_ACTION_RESULT) {
+        if (obj.action === 'privacy' && obj.ok) {
+          sess.privacyOn = String(obj.message || '').includes('заблокирован');
+          sess.syncModeUI();
+        }
+        showToast(obj.message || (obj.ok ? 'Выполнено' : 'Ошибка'), obj.ok ? 'ok' : 'err');
       } else if (subType === DP_SUB_CLIP_STATE) {
         if (obj.error) { setClipStatus(obj.error, 'err'); return; }
         renderRemoteClipFiles(obj.files || []);
@@ -1114,7 +1392,9 @@
     if (!app.tabs.has(sess.id) || sess.closedByUser) return;
 
     sess.canControl = !!(session.capabilities && session.capabilities.canControl);
+    sess.canRestart = !!(session.capabilities && session.capabilities.canRestart);
     sess.canClipFiles = !!(session.capabilities && session.capabilities.canClipboard && session.capabilities.canFileTransfer);
+    sess.privacyOn = false;
     sess.clipBtn.classList.toggle('hidden', !sess.canClipFiles);
     if (!sess.canClipFiles) { sess.clipPopEl.classList.add('hidden'); sess.clipBtn.classList.remove('active'); }
     sess.syncModeUI();
@@ -1244,7 +1524,7 @@
           sess.connected = true; sess.everConnected = true; sess.reconnectDeadline = 0; clearReconnectTimers(sess);
           sess.overlayEl.classList.add('hidden');
           sess.setStatus(`Подключено (${sess.fbW}×${sess.fbH})`, 'ok');
-          sendSetPixelFormatRGBA(); sendQuality(sess.qualityPreset); sendDP(DP_SUB_MONITOR_LIST, {}); if (sess.canClipFiles) sendDP(DP_SUB_CLIP_CHECK, {}); sendUpdateReq(false);
+          sendSetPixelFormatRGBA(); sendQuality(sess.qualityPreset); sendDP(DP_SUB_STATS_TOGGLE, { enabled: true }); sendDP(DP_SUB_MONITOR_LIST, {}); if (sess.canClipFiles) sendDP(DP_SUB_CLIP_CHECK, {}); sendUpdateReq(false);
           if (app.activeTabId === sess.id) canvas.focus(); renderPeers(); phase = 'running';
         }
         else if (phase === 'running') {
@@ -1346,6 +1626,12 @@
     await sess.pushClipboardFiles(files);
   });
   window.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && app.activeTabId === 'home') {
+      e.preventDefault();
+      $('searchInput').focus();
+      $('searchInput').select();
+      return;
+    }
     if (app.activeTabId === 'home' || isEditableTarget(e.target)) return;
     const sess = app.tabs.get(app.activeTabId);
     if (!sess || sess.kind !== 'vnc' || !sess.sendKey || !sess.canControl || sess.viewOnly) return;
@@ -1414,6 +1700,13 @@
       setNotice($('loginError'), err.message || 'Ошибка входа');
     } finally { $('loginBtn').disabled = false; $('loginBtn').textContent = 'ВХОД'; }
   };
+  document.querySelectorAll('[data-home-filter]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      app.homeFilter = btn.getAttribute('data-home-filter') || 'all';
+      document.querySelectorAll('[data-home-filter]').forEach((b) => b.classList.toggle('active', b === btn));
+      renderPeers();
+    });
+  });
   $('searchInput').addEventListener('input', () => renderPeers());
   $('searchInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') loadPeers($('searchInput').value); });
   $('searchBtn').onclick = () => loadPeers($('searchInput').value);

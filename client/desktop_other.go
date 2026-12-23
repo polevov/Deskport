@@ -24,6 +24,9 @@ type desktopBackend interface {
 	SelectMonitor(index int) (int, int, error)
 	SetClipboardFiles(paths []string) error
 	GetClipboardFiles() ([]string, error)
+	LockScreen() error
+	SetLocalInputBlocked(blocked bool) error
+	RebootSystem() error
 	Close()
 }
 
@@ -137,6 +140,32 @@ func (p *placeholderDesktop) GetClipboardFiles() ([]string, error) {
 	}
 	return paths, nil
 }
+func (p *placeholderDesktop) LockScreen() error {
+	if bin, err := exec.LookPath("loginctl"); err == nil {
+		if err := exec.Command(bin, "lock-session").Run(); err == nil {
+			return nil
+		}
+	}
+	if bin, err := exec.LookPath("xdg-screensaver"); err == nil {
+		return exec.Command(bin, "lock").Run()
+	}
+	return errors.New("не найдена команда блокировки экрана (loginctl/xdg-screensaver)")
+}
+
+func (p *placeholderDesktop) SetLocalInputBlocked(_blocked bool) error {
+	return errors.New("блокировка локального ввода поддерживается только на Windows")
+}
+
+func (p *placeholderDesktop) RebootSystem() error {
+	if bin, err := exec.LookPath("systemctl"); err == nil {
+		return exec.Command(bin, "reboot").Start()
+	}
+	if bin, err := exec.LookPath("shutdown"); err == nil {
+		return exec.Command(bin, "-r", "now").Start()
+	}
+	return errors.New("не найдена команда перезагрузки (systemctl/shutdown)")
+}
+
 func (p *placeholderDesktop) Close() {}
 
 func openDesktopBackend(_ctx context.Context) (desktopBackend, error) {

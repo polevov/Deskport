@@ -927,6 +927,63 @@ func appendTightCompactLen(dst []byte, n int) []byte {
 	return append(dst, b)
 }
 
+// uniformBGRX проверяет, залит ли прямоугольник одним цветом (для Tight Solid Fill — 4 байта вместо JPEG/Zlib).
+func uniformBGRX(srcBGRA []byte, stride int, r dirtyRect) (red, green, blue byte, ok bool) {
+	if r.w <= 0 || r.h <= 0 || r.w*r.h < 16 {
+		return 0, 0, 0, false
+	}
+	base := r.y*stride + r.x*4
+	b0, g0, r0 := srcBGRA[base+0], srcBGRA[base+1], srcBGRA[base+2]
+	rowBytes := r.w * 4
+	for row := 0; row < r.h; row++ {
+		off := (r.y+row)*stride + r.x*4
+		end := off + rowBytes
+		for p := off; p < end; p += 4 {
+			if srcBGRA[p] != b0 || srcBGRA[p+1] != g0 || srcBGRA[p+2] != r0 {
+				return 0, 0, 0, false
+			}
+		}
+	}
+	return r0, g0, b0, true
+}
+
+func typeUnicodeText(desk desktopBackend, text string, pressEnter bool) int {
+	typed := 0
+	for _, r := range text {
+		if typed >= 1024 {
+			break
+		}
+		var ks uint32
+		switch r {
+		case '\r':
+			continue
+		case '\n':
+			ks = 0xFF0D
+		case '\t':
+			ks = 0xFF09
+		default:
+			if r >= 0x20 && r <= 0x7E {
+				ks = uint32(r)
+			} else if r >= 0xA0 {
+				ks = 0x01000000 | uint32(r)
+			} else {
+				continue
+			}
+		}
+		desk.KeyEvent(true, ks)
+		time.Sleep(4 * time.Millisecond)
+		desk.KeyEvent(false, ks)
+		time.Sleep(6 * time.Millisecond)
+		typed++
+	}
+	if pressEnter {
+		desk.KeyEvent(true, 0xFF0D)
+		time.Sleep(6 * time.Millisecond)
+		desk.KeyEvent(false, 0xFF0D)
+	}
+	return typed
+}
+
 // handleVNCConnection обрабатывает входящее соединение:
 // 1. Читает строку "DESKPORT-TICKET <token>\n"
 // 2. Атомарно гасит билет в брокере /api/vnc/tickets/verify
@@ -1074,20 +1131,22 @@ func handleVNCConnection(
 		supportsZlib     bool
 		supportsDPZlib   bool
 		hasDPQuality     bool
+		statsEnabled     bool
 		rfbQualityLevel  = 6
 		rfbCompressLevel = 2
 		qualityMode      = "raw"
 		jpegQuality      = 75
 		minIntervalMs    = 40
-		pendingFull    bool
-		pendingInc     bool
-		cursorX        int
-		cursorY        int
-		hasCursor      bool
-		lastInputAt    time.Time
-		updateCh       = make(chan struct{}, 1)
-		senderWG       sync.WaitGroup
+		pendingFull      bool
+		pendingInc       bool
+		cursorX          int
+		cursorY          int
+		hasCursor        bool
+		lastInputAt      time.Time
+		updateCh         = make(chan struct{}, 1)
+		senderWG         sync.WaitGroup
 	)
+	defer func() { _ = desktop.SetLocalInputBlocked(false) }()
 
 	writeDPMessage := func(subType byte, v any) error {
 		payload, mErr := json.Marshal(v)
@@ -1150,29 +1209,59 @@ func handleVNCConnection(
 			cursorFastInterval = 16 * time.Millisecond
 			cursorActiveWindow = 500 * time.Millisecond
 			activeIdlePoll     = 20 * time.Millisecond
-			idlePoll           = 45 * time.Millisecond
+			idlePollShort      = 45 * time.Millisecond
+			idlePollMid        = 120 * time.Millisecond
+			idlePollLong       = 250 * time.Millisecond
 		)
 
 		var (
-			curFrame     []byte
-			prevFrame    []byte
-			encBuf       []byte
-			jpgImg       *image.RGBA
-			jpgBuf       bytes.Buffer
-			zStreamBuf   bytes.Buffer
-			zStream      *zlib.Writer
-			zRectBuf     bytes.Buffer
-			tightHdrBuf  [4]byte
-			curW         = fbW
-			curH         = fbH
-			prevW        int
-			prevH        int
-			lastFullSend time.Time
-			lastFastSend time.Time
-			lastCursorX  int
-			lastCursorY  int
-			hasLastCur   bool
+			curFrame      []byte
+			prevFrame     []byte
+			encBuf        []byte
+			jpgImg        *image.RGBA
+			jpgBuf        bytes.Buffer
+			zStreamBuf    bytes.Buffer
+			zStream       *zlib.Writer
+			zRectBuf      bytes.Buffer
+			zRectWriter   *zlib.Writer
+			tightHdrBuf   [4]byte
+			curW          = fbW
+			curH          = fbH
+			prevW         int
+			prevH         int
+			lastFullSend  time.Time
+			lastFastSend  time.Time
+			lastChangeAt  = time.Now()
+			lastCursorX   int
+			lastCursorY   int
+			hasLastCur    bool
+			smoothWriteMs float64
+			adaptPenalty  int
+			statStart     = time.Now()
+			statFrames    int
+			statBytes     int64
+			statRects     int
+			lastCodecName = "raw"
 		)
+
+		diffDesk, hasDiffDesk := desktop.(diffCaptureBackend)
+		waitTimer := time.NewTimer(time.Hour)
+		if !waitTimer.Stop() {
+			select {
+			case <-waitTimer.C:
+			default:
+			}
+		}
+		defer waitTimer.Stop()
+		resetWait := func(d time.Duration) {
+			if !waitTimer.Stop() {
+				select {
+				case <-waitTimer.C:
+				default:
+				}
+			}
+			waitTimer.Reset(d)
+		}
 
 		for {
 			select {
@@ -1199,6 +1288,7 @@ func handleVNCConnection(
 				wantZlib := !wantJPEG && activePF.bpp == 32 && (hasDPZlib || hasStdZlib)
 				activeJPEGQ := jpegQuality
 				activeIntervalMs := minIntervalMs
+				wantStats := statsEnabled
 				curX := cursorX
 				curY := cursorY
 				curHasCursor := hasCursor
@@ -1207,8 +1297,24 @@ func handleVNCConnection(
 				pendingInc = false
 				stateMu.Unlock()
 
+				// Адаптация качества и интервала под реальную скорость отправки
+				effJPEGQ := activeJPEGQ
+				effIntervalMs := activeIntervalMs
+				if adaptPenalty > 0 {
+					if wantJPEG {
+						effJPEGQ -= adaptPenalty * 5
+						if effJPEGQ < 25 {
+							effJPEGQ = 25
+						}
+					}
+					effIntervalMs += adaptPenalty * 25
+					if effIntervalMs > 400 {
+						effIntervalMs = 400
+					}
+				}
+
 				now := time.Now()
-				fullInterval := time.Duration(activeIntervalMs) * time.Millisecond
+				fullInterval := time.Duration(effIntervalMs) * time.Millisecond
 				inputActive := !inputAt.IsZero() && now.Sub(inputAt) < cursorActiveWindow
 				fastEligible := !wantFull && curHasCursor && inputActive && len(prevFrame) > 0
 				fullDue := wantFull || lastFullSend.IsZero() || fullInterval <= 0 || now.Sub(lastFullSend) >= fullInterval
@@ -1221,44 +1327,76 @@ func handleVNCConnection(
 							wait = waitFull
 						}
 						if wait > 0 {
-							timer := time.NewTimer(wait)
+							resetWait(wait)
 							select {
 							case <-sessCtx.Done():
-								timer.Stop()
 								return
-							case <-timer.C:
+							case <-waitTimer.C:
 							}
 						}
 					} else {
 						wait := time.Until(lastFullSend.Add(fullInterval))
 						if wait > 0 {
-							timer := time.NewTimer(wait)
+							resetWait(wait)
 							select {
 							case <-sessCtx.Done():
-								timer.Stop()
 								return
-							case <-timer.C:
+							case <-waitTimer.C:
 							case <-updateCh:
 								// Немедленное пробуждение при вводе пользователя или запросе полного кадра
-								timer.Stop()
 								continue
 							}
 						}
 					}
 				}
 
-				frame, w, h, capErr := desktop.CaptureBGRA(curFrame)
+				var (
+					frame     []byte
+					w, h      int
+					unchanged bool
+					capErr    error
+				)
+				if hasDiffDesk {
+					frame, w, h, unchanged, capErr = diffDesk.CaptureBGRADiff(curFrame)
+				} else {
+					frame, w, h, capErr = desktop.CaptureBGRA(curFrame)
+				}
 				if capErr != nil {
 					log.Printf("vnc[%s]: ошибка захвата экрана: %v", conn.RemoteAddr(), capErr)
+					resetWait(250 * time.Millisecond)
 					select {
 					case <-sessCtx.Done():
 						return
-					case <-time.After(250 * time.Millisecond):
+					case <-waitTimer.C:
 						if wantFull {
 							stateMu.Lock()
 							pendingFull = true
 							stateMu.Unlock()
 						}
+						continue
+					}
+				}
+				if unchanged && !wantFull && w == curW && h == curH && len(prevFrame) == w*h*4 {
+					nowIdle := time.Now()
+					pollWait := idlePollShort
+					sinceAct := nowIdle.Sub(lastChangeAt)
+					if !inputAt.IsZero() && nowIdle.Sub(inputAt) < sinceAct {
+						sinceAct = nowIdle.Sub(inputAt)
+					}
+					if sinceAct < time.Second {
+						pollWait = activeIdlePoll
+					} else if sinceAct >= 15*time.Second {
+						pollWait = idlePollLong
+					} else if sinceAct >= 5*time.Second {
+						pollWait = idlePollMid
+					}
+					resetWait(pollWait)
+					select {
+					case <-sessCtx.Done():
+						return
+					case <-waitTimer.C:
+						continue
+					case <-updateCh:
 						continue
 					}
 				}
@@ -1359,21 +1497,39 @@ func handleVNCConnection(
 				}
 
 				if len(rects) == 0 {
-					pollWait := idlePoll
+					pollWait := idlePollShort
 					if doFastOnly {
 						lastFastSend = nowAfterCap
 						pollWait = cursorFastInterval
-					} else if !inputAt.IsZero() && nowAfterCap.Sub(inputAt) < time.Second {
-						pollWait = activeIdlePoll
+					} else {
+						sinceAct := nowAfterCap.Sub(lastChangeAt)
+						if !inputAt.IsZero() && nowAfterCap.Sub(inputAt) < sinceAct {
+							sinceAct = nowAfterCap.Sub(inputAt)
+						}
+						if sinceAct < time.Second {
+							pollWait = activeIdlePoll
+						} else if sinceAct >= 15*time.Second {
+							pollWait = idlePollLong
+						} else if sinceAct >= 5*time.Second {
+							pollWait = idlePollMid
+						}
 					}
+					resetWait(pollWait)
 					select {
 					case <-sessCtx.Done():
 						return
-					case <-time.After(pollWait):
+					case <-waitTimer.C:
 						// Продолжаем ждать изменения экрана для текущего incremental-запроса
+						continue
+					case <-updateCh:
 						continue
 					}
 				}
+
+				lastChangeAt = nowAfterCap
+				writeStart := time.Now()
+				var sentFrameBytes int64
+				frameCodec := "raw"
 
 				var hdr [4]byte
 				hdr[0] = 0 // FramebufferUpdate
@@ -1382,6 +1538,7 @@ func handleVNCConnection(
 
 				writeMu.Lock()
 				_, wErr := conn.Write(hdr[:])
+				sentFrameBytes += int64(len(hdr))
 				if wErr == nil {
 					var rectHdr [12]byte
 					var lenHdr [4]byte
@@ -1390,10 +1547,27 @@ func handleVNCConnection(
 						binary.BigEndian.PutUint16(rectHdr[2:4], uint16(r.y))
 						binary.BigEndian.PutUint16(rectHdr[4:6], uint16(r.w))
 						binary.BigEndian.PutUint16(rectHdr[6:8], uint16(r.h))
+						if hasTight && !hasDPJPEG {
+							if rC, gC, bC, isSolid := uniformBGRX(curFrame, stride, r); isSolid {
+								// Tight Solid Fill (0x80): всего 4 байта вместо JPEG/Zlib
+								binary.BigEndian.PutUint32(rectHdr[8:12], uint32(rfbEncTight))
+								if _, wErr = conn.Write(rectHdr[:]); wErr != nil {
+									break
+								}
+								fillPkt := [4]byte{0x80, rC, gC, bC}
+								if _, wErr = conn.Write(fillPkt[:]); wErr != nil {
+									break
+								}
+								sentFrameBytes += int64(len(rectHdr) + len(fillPkt))
+								frameCodec = "tight-fill"
+								continue
+							}
+						}
+
 						if wantJPEG {
 							var jpgBytes []byte
 							var jErr error
-							jpgImg, jpgBytes, jErr = encodeRectJPEG(curFrame, w, r.x, r.y, r.w, r.h, activeJPEGQ, jpgImg, &jpgBuf)
+							jpgImg, jpgBytes, jErr = encodeRectJPEG(curFrame, w, r.x, r.y, r.w, r.h, effJPEGQ, jpgImg, &jpgBuf)
 							if jErr == nil && len(jpgBytes) > 0 {
 								if hasDPJPEG {
 									binary.BigEndian.PutUint32(rectHdr[8:12], uint32(dpEncJPEG))
@@ -1407,6 +1581,8 @@ func handleVNCConnection(
 									if _, wErr = conn.Write(jpgBytes); wErr != nil {
 										break
 									}
+									sentFrameBytes += int64(len(rectHdr) + len(lenHdr) + len(jpgBytes))
+									frameCodec = "jpeg"
 									continue
 								} else if hasTight && len(jpgBytes) <= 0x3FFFFF {
 									// Стандартный RFB Tight (код 7) с JPEG subencoding (0x90) и compact length (1–3 байта)
@@ -1421,6 +1597,8 @@ func handleVNCConnection(
 									if _, wErr = conn.Write(jpgBytes); wErr != nil {
 										break
 									}
+									sentFrameBytes += int64(len(rectHdr) + len(tHdr) + len(jpgBytes))
+									frameCodec = "tight-jpeg"
 									continue
 								}
 							}
@@ -1430,10 +1608,15 @@ func handleVNCConnection(
 						if activePF.bpp == 32 && (hasDPZlib || hasStdZlib) {
 							if hasDPZlib {
 								zRectBuf.Reset()
-								zw, zErr := zlib.NewWriterLevel(&zRectBuf, zlib.BestSpeed)
+								var zErr error
+								if zRectWriter == nil {
+									zRectWriter, zErr = zlib.NewWriterLevel(&zRectBuf, zlib.BestSpeed)
+								} else {
+									zRectWriter.Reset(&zRectBuf)
+								}
 								if zErr == nil {
-									_, zErr = zw.Write(encBuf)
-									if cErr := zw.Close(); zErr == nil {
+									_, zErr = zRectWriter.Write(encBuf)
+									if cErr := zRectWriter.Close(); zErr == nil {
 										zErr = cErr
 									}
 								}
@@ -1449,6 +1632,8 @@ func handleVNCConnection(
 									if _, wErr = conn.Write(zRectBuf.Bytes()); wErr != nil {
 										break
 									}
+									sentFrameBytes += int64(len(rectHdr) + len(lenHdr) + zRectBuf.Len())
+									frameCodec = "zlib"
 									continue
 								}
 							} else if hasStdZlib {
@@ -1476,6 +1661,8 @@ func handleVNCConnection(
 									if _, wErr = conn.Write(zStreamBuf.Bytes()); wErr != nil {
 										break
 									}
+									sentFrameBytes += int64(len(rectHdr) + len(lenHdr) + zStreamBuf.Len())
+									frameCodec = "zlib"
 									continue
 								}
 							}
@@ -1488,12 +1675,48 @@ func handleVNCConnection(
 						if _, wErr = conn.Write(encBuf); wErr != nil {
 							break
 						}
+						sentFrameBytes += int64(len(rectHdr) + len(encBuf))
 					}
 				}
 				writeMu.Unlock()
 				if wErr != nil {
 					_ = conn.Close()
 					return
+				}
+
+				writeDurMs := float64(time.Since(writeStart).Microseconds()) / 1000.0
+				if smoothWriteMs == 0 {
+					smoothWriteMs = writeDurMs
+				} else {
+					smoothWriteMs = smoothWriteMs*0.75 + writeDurMs*0.25
+				}
+				if smoothWriteMs > 45 && adaptPenalty < 6 {
+					adaptPenalty++
+				} else if smoothWriteMs < 20 && adaptPenalty > 0 {
+					adaptPenalty--
+				}
+
+				lastCodecName = frameCodec
+				statFrames++
+				statBytes += sentFrameBytes
+				statRects += len(rects)
+				if wantStats {
+					elapsed := time.Since(statStart).Seconds()
+					if elapsed >= 2.0 {
+						_ = writeDPMessage(dpSubStats, dpStatsMsg{
+							FPS:      float64(statFrames) / elapsed,
+							KBps:     (float64(statBytes) / 1024.0) / elapsed,
+							Codec:    lastCodecName,
+							Quality:  effJPEGQ,
+							Adaptive: adaptPenalty > 0,
+							WriteMs:  smoothWriteMs,
+							Rects:    statRects,
+						})
+						statStart = time.Now()
+						statFrames = 0
+						statBytes = 0
+						statRects = 0
+					}
 				}
 
 				if wantFull {
@@ -1740,6 +1963,58 @@ func handleVNCConnection(
 						_ = writeDPMessage(dpSubMonitorState, dpMonitorStateResp{Active: active, Monitors: mons})
 						log.Printf("vnc[%s]: выбран монитор index=%d (всего=%d)", conn.RemoteAddr(), active, len(mons))
 					}
+				}
+			} else if subType == dpSubStatsToggle {
+				var st dpStatsToggleMsg
+				if err := json.Unmarshal(body, &st); err == nil {
+					stateMu.Lock()
+					statsEnabled = st.Enabled
+					stateMu.Unlock()
+				}
+			} else if subType == dpSubLockScreen {
+				if !verified.Capabilities.CanControl {
+					_ = writeDPMessage(dpSubActionResult, dpActionResultMsg{Action: "lock", OK: false, Message: "Нет права управления."})
+				} else if err := desktop.LockScreen(); err != nil {
+					_ = writeDPMessage(dpSubActionResult, dpActionResultMsg{Action: "lock", OK: false, Message: err.Error()})
+				} else {
+					_ = writeDPMessage(dpSubActionResult, dpActionResultMsg{Action: "lock", OK: true, Message: "Экран заблокирован."})
+					log.Printf("vnc[%s]: экран заблокирован оператором", conn.RemoteAddr())
+				}
+			} else if subType == dpSubReboot {
+				if !verified.Capabilities.CanRestart {
+					_ = writeDPMessage(dpSubActionResult, dpActionResultMsg{Action: "reboot", OK: false, Message: "Нет права перезагрузки в матрице доступа."})
+				} else if err := desktop.RebootSystem(); err != nil {
+					_ = writeDPMessage(dpSubActionResult, dpActionResultMsg{Action: "reboot", OK: false, Message: err.Error()})
+				} else {
+					_ = writeDPMessage(dpSubActionResult, dpActionResultMsg{Action: "reboot", OK: true, Message: "Команда перезагрузки отправлена (через 5 сек)."})
+					log.Printf("vnc[%s]: перезагрузка инициирована оператором", conn.RemoteAddr())
+				}
+			} else if subType == dpSubSetPrivacy {
+				var pv dpPrivacyMsg
+				if !verified.Capabilities.CanControl {
+					_ = writeDPMessage(dpSubActionResult, dpActionResultMsg{Action: "privacy", OK: false, Message: "Нет права управления."})
+				} else if err := json.Unmarshal(body, &pv); err == nil {
+					if err := desktop.SetLocalInputBlocked(pv.Enabled); err != nil {
+						_ = writeDPMessage(dpSubActionResult, dpActionResultMsg{Action: "privacy", OK: false, Message: err.Error()})
+					} else {
+						msg := "Локальный ввод разблокирован."
+						if pv.Enabled {
+							msg = "Локальный ввод пользователя заблокирован."
+						}
+						_ = writeDPMessage(dpSubActionResult, dpActionResultMsg{Action: "privacy", OK: true, Message: msg})
+					}
+				}
+			} else if subType == dpSubTypeText {
+				var tt dpTypeTextMsg
+				if !verified.Capabilities.CanControl {
+					_ = writeDPMessage(dpSubActionResult, dpActionResultMsg{Action: "type_text", OK: false, Message: "Нет права управления."})
+				} else if err := json.Unmarshal(body, &tt); err == nil && len(tt.Text) > 0 {
+					n := typeUnicodeText(desktop, tt.Text, tt.PressEnter)
+					stateMu.Lock()
+					lastInputAt = time.Now()
+					stateMu.Unlock()
+					wakeSender()
+					_ = writeDPMessage(dpSubActionResult, dpActionResultMsg{Action: "type_text", OK: true, Message: fmt.Sprintf("Введено символов: %d", n)})
 				}
 			} else {
 				clipMgr.Handle(subType, body)

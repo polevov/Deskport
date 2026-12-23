@@ -1,16 +1,21 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Camera,
   Clipboard,
   ClipboardCopy,
   ClipboardPaste,
   Eye,
   Keyboard,
+  Lock,
   Maximize2,
   Minimize2,
   MousePointer2,
   PhoneOff,
   RefreshCw,
+  RotateCw,
+  ShieldAlert,
   ShieldCheck,
+  Type,
   X,
 } from 'lucide-react';
 import RFB from '@novnc/novnc';
@@ -57,7 +62,9 @@ export function VncViewerModal({
   const [ticketInfo, setTicketInfo] = useState<VncTicketResponse | null>(null);
   const [scaleMode, setScaleMode] = useState<'fit' | 'height' | 'actual'>(() => {
     try {
-      const saved = localStorage.getItem('dp_web_scale_mode');
+      const saved =
+        (device ? localStorage.getItem(`dp_web_s_${device.id}`) : null) ||
+        localStorage.getItem('dp_web_scale_mode');
       if (saved === 'fit' || saved === 'height' || saved === 'actual') return saved;
     } catch {
       // ignore storage errors
@@ -65,7 +72,30 @@ export function VncViewerModal({
     return 'fit';
   });
   const [manualViewOnly, setManualViewOnly] = useState(false);
-  const [qualityPreset, setQualityPreset] = useState<'high' | 'medium' | 'low'>('high');
+  const [qualityPreset, setQualityPreset] = useState<'high' | 'medium' | 'low'>(() => {
+    try {
+      const saved =
+        (device ? localStorage.getItem(`dp_web_q_${device.id}`) : null) ||
+        localStorage.getItem('dp_web_quality');
+      if (saved === 'high' || saved === 'medium' || saved === 'low') return saved;
+    } catch {
+      // ignore storage errors
+    }
+    return 'medium';
+  });
+  const [liveStats, setLiveStats] = useState<{
+    fps: number;
+    kbps: number;
+    codec: string;
+  } | null>(null);
+  const [typeOpen, setTypeOpen] = useState(false);
+  const [typeText, setTypeText] = useState('');
+  const [typePressEnter, setTypePressEnter] = useState(false);
+  const [actionsOpen, setActionsOpen] = useState(false);
+  const [privacyOn, setPrivacyOn] = useState(false);
+  const [rebootArmed, setRebootArmed] = useState(false);
+  const [actionBusy, setActionBusy] = useState(false);
+  const [actionNotice, setActionNotice] = useState<{ text: string; ok: boolean } | null>(null);
   const [monitorState, setMonitorState] = useState<{
     active: number;
     monitors: Array<{
@@ -108,14 +138,40 @@ export function VncViewerModal({
     }
   }, []);
 
-  // Track session elapsed time while connected
+  // Track session elapsed time & poll live telemetry while connected
   useEffect(() => {
-    if (state !== 'connected') return;
+    if (state !== 'connected') {
+      setLiveStats(null);
+      return;
+    }
     const timer = window.setInterval(() => {
       setElapsedSec((prev) => prev + 1);
     }, 1000);
-    return () => window.clearInterval(timer);
-  }, [state]);
+    const sessionId = ticketInfo?.sessionId;
+    const statsTimer = sessionId
+      ? window.setInterval(() => {
+          api
+            .getVncSessionStats(sessionId)
+            .then((st) => {
+              setLiveStats({ fps: st.fps, kbps: st.kbps, codec: st.codec });
+            })
+            .catch(() => {
+              // ignore transient telemetry poll errors
+            });
+        }, 2000)
+      : null;
+    return () => {
+      window.clearInterval(timer);
+      if (statsTimer !== null) window.clearInterval(statsTimer);
+    };
+  }, [state, ticketInfo?.sessionId]);
+
+  const showActionNotice = useCallback((text: string, ok: boolean) => {
+    setActionNotice({ text, ok });
+    window.setTimeout(() => {
+      setActionNotice((cur) => (cur?.text === text ? null : cur));
+    }, 3600);
+  }, []);
 
   // Listen to browser fullscreen changes
   useEffect(() => {
@@ -402,6 +458,7 @@ export function VncViewerModal({
   useEffect(() => {
     try {
       localStorage.setItem('dp_web_scale_mode', scaleMode);
+      if (device) localStorage.setItem(`dp_web_s_${device.id}`, scaleMode);
     } catch {
       // ignore storage errors
     }
@@ -412,7 +469,7 @@ export function VncViewerModal({
     const ro = new ResizeObserver(() => applyScaleMode(scaleMode));
     ro.observe(stage);
     return () => ro.disconnect();
-  }, [scaleMode, state, applyScaleMode]);
+  }, [scaleMode, state, applyScaleMode, device]);
 
   // Query remote monitors once connected (bridged via server WS proxy so noVNC never receives RFB 249)
   useEffect(() => {
@@ -481,8 +538,14 @@ export function VncViewerModal({
     }
   }, [manualViewOnly, ticketInfo]);
 
-  // Apply live quality preset for slow connections
+  // Apply live quality preset for slow connections & remember per device
   useEffect(() => {
+    try {
+      localStorage.setItem('dp_web_quality', qualityPreset);
+      if (device) localStorage.setItem(`dp_web_q_${device.id}`, qualityPreset);
+    } catch {
+      // ignore storage errors
+    }
     if (!rfbRef.current) return;
     const rfbAny = rfbRef.current as unknown as { qualityLevel?: number; compressionLevel?: number };
     if (qualityPreset === 'high') {
@@ -495,11 +558,12 @@ export function VncViewerModal({
       rfbAny.qualityLevel = 2;
       rfbAny.compressionLevel = 8;
     }
-  }, [qualityPreset]);
+  }, [qualityPreset, device]);
 
   if (!device) return null;
 
   const canControl = ticketInfo?.capabilities.canControl ?? false;
+  const canRestart = ticketInfo?.capabilities.canRestart ?? false;
   const effectiveControl = canControl && !manualViewOnly;
   const canClipboard = ticketInfo?.capabilities.canClipboard ?? false;
 
@@ -518,9 +582,78 @@ export function VncViewerModal({
     onClose();
   }
 
-  function handleSendCtrlAltDel() {
-    if (!rfbRef.current || !effectiveControl) return;
-    rfbRef.current.sendCtrlAltDel();
+  function handleSendCombo(value: string) {
+    const rfb = rfbRef.current;
+    if (!rfb || !effectiveControl || !value) return;
+    if (value === 'cad') {
+      rfb.sendCtrlAltDel();
+      return;
+    }
+    const send = (ks: number, code: string, down: boolean) => rfb.sendKey(ks, code, down);
+    if (value === 'alt_tab') {
+      send(0xffe9, 'AltLeft', true);
+      send(0xff09, 'Tab', true);
+      send(0xff09, 'Tab', false);
+      send(0xffe9, 'AltLeft', false);
+    } else if (value === 'ctrl_shift_esc') {
+      send(0xffe3, 'ControlLeft', true);
+      send(0xffe1, 'ShiftLeft', true);
+      send(0xff1b, 'Escape', true);
+      send(0xff1b, 'Escape', false);
+      send(0xffe1, 'ShiftLeft', false);
+      send(0xffe3, 'ControlLeft', false);
+    } else if (value === 'win') {
+      send(0xffeb, 'MetaLeft', true);
+      send(0xffeb, 'MetaLeft', false);
+    } else if (value === 'win_r') {
+      send(0xffeb, 'MetaLeft', true);
+      send(0x0072, 'KeyR', true);
+      send(0x0072, 'KeyR', false);
+      send(0xffeb, 'MetaLeft', false);
+    } else if (value === 'win_d') {
+      send(0xffeb, 'MetaLeft', true);
+      send(0x0064, 'KeyD', true);
+      send(0x0064, 'KeyD', false);
+      send(0xffeb, 'MetaLeft', false);
+    }
+  }
+
+  function handleScreenshot() {
+    const canvas = stageRef.current?.querySelector('canvas');
+    if (!canvas) return;
+    canvas.toBlob((blob) => {
+      if (!blob) return;
+      const ts = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+      const name = `${(device?.hostname || 'screen').replace(/[^a-zA-Z0-9._-]/g, '_')}_${ts}.png`;
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+      showActionNotice(`Снимок сохранён: ${name}`, true);
+    }, 'image/png');
+  }
+
+  async function handleRemoteAction(
+    action: 'lock' | 'reboot' | 'privacy' | 'type_text',
+    extra?: { enabled?: boolean; text?: string; pressEnter?: boolean }
+  ) {
+    if (!ticketInfo?.sessionId || actionBusy) return;
+    setActionBusy(true);
+    try {
+      const res = await api.sendVncSessionAction(ticketInfo.sessionId, { action, ...extra });
+      if (action === 'privacy' && res.ok) {
+        setPrivacyOn(Boolean(extra?.enabled));
+      }
+      showActionNotice(res.message || (res.ok ? 'Выполнено' : 'Отклонено'), res.ok);
+    } catch (err) {
+      showActionNotice(err instanceof Error ? err.message : 'Ошибка выполнения команды', false);
+    } finally {
+      setActionBusy(false);
+    }
   }
 
   async function handleToggleFullscreen() {
@@ -590,18 +723,18 @@ export function VncViewerModal({
       aria-label={`Удалённый рабочий стол ${device.hostname}`}
     >
       {/* Toolbar */}
-      <div className="flex h-12 shrink-0 items-center justify-between gap-4 border-b border-[#22324a] bg-[#101b2e] px-4">
-        <div className="flex min-w-0 items-center gap-3">
+      <div className="flex min-h-12 shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-b border-[#22324a] bg-[#101b2e] px-3 py-1.5 sm:px-4">
+        <div className="flex min-w-0 flex-1 items-center gap-2.5">
           <div className="min-w-0">
             <div className="flex items-center gap-2 text-sm font-semibold text-white">
               <span className="truncate">{device.hostname}</span>
-              <span className="hidden font-mono text-xs font-normal text-slate-400 tabular-nums sm:inline">
+              <span className="hidden font-mono text-xs font-normal text-slate-400 tabular-nums lg:inline">
                 {device.ipAddress}:{effectivePort}
               </span>
             </div>
           </div>
 
-          <span className="hidden text-xs text-slate-300 md:inline">
+          <span className="hidden text-xs text-slate-300 xl:inline whitespace-nowrap">
             <span className="text-slate-500">·</span>{' '}
             {effectiveControl ? 'Управление' : 'Только просмотр'}
             {ticketInfo?.capabilities.requireApproval
@@ -610,13 +743,22 @@ export function VncViewerModal({
           </span>
 
           {state === 'connected' && (
-            <span className="hidden font-mono text-xs text-emerald-400 tabular-nums lg:inline">
+            <span className="hidden font-mono text-xs text-emerald-400 tabular-nums xl:inline whitespace-nowrap">
               · {formatDuration(elapsedSec)}
+            </span>
+          )}
+
+          {state === 'connected' && liveStats && (
+            <span
+              className="hidden font-mono text-[11px] text-sky-300 tabular-nums 2xl:inline whitespace-nowrap"
+              title="Телеметрия потока (через веб-шлюз)"
+            >
+              · {liveStats.fps.toFixed(1)} FPS · {liveStats.kbps.toFixed(0)} КБ/с · {liveStats.codec}
             </span>
           )}
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex flex-wrap items-center justify-end gap-1.5">
           {state === 'connected' && (
             <>
               {monitorState && monitorState.monitors.length > 1 && (
@@ -627,7 +769,7 @@ export function VncViewerModal({
                     const idx = Number.parseInt(e.target.value, 10);
                     if (!Number.isNaN(idx)) void handleSelectMonitor(idx);
                   }}
-                  className="rounded-md border border-[#2a3f5f] bg-[#16253d] px-2 py-1.5 text-xs font-medium text-slate-100 outline-none hover:bg-[#1e3252] disabled:opacity-60"
+                  className="max-w-[175px] rounded-md border border-[#2a3f5f] bg-[#16253d] px-2 py-1.5 text-xs font-medium text-slate-100 outline-none hover:bg-[#1e3252] disabled:opacity-60"
                   aria-label="Выбор монитора"
                   title="Выбор монитора на удалённом ПК"
                 >
@@ -646,18 +788,18 @@ export function VncViewerModal({
                 onChange={(e) => setQualityPreset(e.target.value as 'high' | 'medium' | 'low')}
                 className="rounded-md border border-[#2a3f5f] bg-[#16253d] px-2 py-1.5 text-xs font-medium text-slate-100 outline-none hover:bg-[#1e3252]"
                 aria-label="Качество изображения"
-                title="Качество изображения для медленных соединений"
+                title="Качество изображения: Высокое (без потерь), Среднее (JPEG), Эконом (JPEG)"
               >
-                <option value="high">Качество: Высокое (без потерь)</option>
-                <option value="medium">Качество: Среднее (JPEG)</option>
-                <option value="low">Качество: Эконом (JPEG)</option>
+                <option value="high">Высокое</option>
+                <option value="medium">Среднее</option>
+                <option value="low">Эконом</option>
               </select>
 
               {canControl && (
                 <button
                   type="button"
                   onClick={() => setManualViewOnly((v) => !v)}
-                  className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                  className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
                     manualViewOnly
                       ? 'border-amber-500/60 bg-amber-500/20 text-amber-200 hover:bg-amber-500/30'
                       : 'border-[#2a3f5f] bg-[#16253d] text-slate-100 hover:bg-[#1e3252]'
@@ -669,7 +811,7 @@ export function VncViewerModal({
                   ) : (
                     <MousePointer2 className="h-3.5 w-3.5" />
                   )}
-                  <span className="hidden sm:inline">
+                  <span className="hidden xl:inline">
                     {manualViewOnly ? 'Просмотр' : 'Управление'}
                   </span>
                 </button>
@@ -682,20 +824,81 @@ export function VncViewerModal({
                 aria-label="Режим масштабирования"
                 title="Режим масштабирования (в режимах «По высоте» и «1:1» экран плавно двигается за курсором)"
               >
-                <option value="fit">Масштаб: По окну</option>
-                <option value="height">Масштаб: По высоте</option>
-                <option value="actual">Масштаб: 1:1</option>
+                <option value="fit">По окну</option>
+                <option value="height">По высоте</option>
+                <option value="actual">1:1</option>
               </select>
 
               {effectiveControl && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTypeOpen((v) => !v);
+                      setActionsOpen(false);
+                      setClipboardOpen(false);
+                    }}
+                    className={`inline-flex items-center gap-1 rounded-md border px-2 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                      typeOpen
+                        ? 'border-[#0077c8] bg-[#0052a5] text-white'
+                        : 'border-[#2a3f5f] bg-[#16253d] text-slate-100 hover:bg-[#1e3252]'
+                    }`}
+                    title="Ввести текст на удалённом ПК (работает на экране входа и UAC)"
+                  >
+                    <Type className="h-3.5 w-3.5" />
+                    <span className="hidden xl:inline">Текст</span>
+                  </button>
+
+                  <select
+                    defaultValue=""
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      e.target.value = '';
+                      handleSendCombo(val);
+                    }}
+                    className="rounded-md border border-[#2a3f5f] bg-[#16253d] px-2 py-1.5 text-xs font-medium text-slate-100 outline-none hover:bg-[#1e3252]"
+                    aria-label="Отправить комбинацию клавиш"
+                    title="Отправить системную комбинацию клавиш"
+                  >
+                    <option value="">Клавиши…</option>
+                    <option value="cad">Ctrl+Alt+Del</option>
+                    <option value="alt_tab">Alt+Tab</option>
+                    <option value="ctrl_shift_esc">Ctrl+Shift+Esc</option>
+                    <option value="win">Win</option>
+                    <option value="win_r">Win+R</option>
+                    <option value="win_d">Win+D</option>
+                  </select>
+                </>
+              )}
+
+              <button
+                type="button"
+                onClick={handleScreenshot}
+                className="inline-flex items-center gap-1 rounded-md border border-[#2a3f5f] bg-[#16253d] p-1.5 text-slate-100 transition-colors hover:bg-[#1e3252]"
+                title="Сохранить снимок экрана (PNG)"
+                aria-label="Снимок экрана"
+              >
+                <Camera className="h-3.5 w-3.5" />
+              </button>
+
+              {(effectiveControl || canRestart) && (
                 <button
                   type="button"
-                  onClick={handleSendCtrlAltDel}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-[#2a3f5f] bg-[#16253d] px-2.5 py-1.5 text-xs font-medium text-slate-100 transition-colors hover:bg-[#1e3252] whitespace-nowrap"
-                  title="Отправить Ctrl+Alt+Del"
+                  onClick={() => {
+                    setActionsOpen((v) => !v);
+                    setTypeOpen(false);
+                    setClipboardOpen(false);
+                    setRebootArmed(false);
+                  }}
+                  className={`inline-flex items-center gap-1 rounded-md border px-2 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                    actionsOpen
+                      ? 'border-[#0077c8] bg-[#0052a5] text-white'
+                      : 'border-[#2a3f5f] bg-[#16253d] text-slate-100 hover:bg-[#1e3252]'
+                  }`}
+                  title="Быстрые действия с удалённым ПК"
                 >
                   <Keyboard className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">Ctrl+Alt+Del</span>
+                  <span className="hidden xl:inline">Действия</span>
                 </button>
               )}
 
@@ -704,16 +907,19 @@ export function VncViewerModal({
                   type="button"
                   onClick={() => {
                     setClipboardOpen((v) => !v);
+                    setTypeOpen(false);
+                    setActionsOpen(false);
                     setRemoteClipUpdated(false);
                   }}
-                  className={`relative inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                  className={`relative inline-flex items-center gap-1.5 rounded-md border px-2 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
                     clipboardOpen
                       ? 'border-[#0077c8] bg-[#0052a5] text-white'
                       : 'border-[#2a3f5f] bg-[#16253d] text-slate-100 hover:bg-[#1e3252]'
                   }`}
+                  title="Буфер обмена"
                 >
                   <Clipboard className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">Буфер</span>
+                  <span className="hidden xl:inline">Буфер</span>
                   {remoteClipUpdated && !clipboardOpen && (
                     <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" aria-label="Новый текст в буфере" />
                   )}
@@ -750,6 +956,17 @@ export function VncViewerModal({
 
       {/* Main Viewport Stage */}
       <div className="relative flex-1 overflow-hidden bg-[#0b1220]">
+        {actionNotice && (
+          <div
+            className={`absolute left-1/2 top-3 z-20 -translate-x-1/2 rounded-md border px-3.5 py-1.5 text-xs font-medium shadow-lg ${
+              actionNotice.ok
+                ? 'border-emerald-500/60 bg-emerald-950/95 text-emerald-200'
+                : 'border-red-500/60 bg-red-950/95 text-red-200'
+            }`}
+          >
+            {actionNotice.text}
+          </div>
+        )}
         <div
           ref={stageRef}
           onMouseMoveCapture={handleStageMouseMove}
@@ -912,6 +1129,129 @@ export function VncViewerModal({
               >
                 Отправить на удалённый ПК
               </button>
+            </div>
+          </div>
+        )}
+
+        {/* Remote Text Typing Popover */}
+        {typeOpen && effectiveControl && (
+          <div className="absolute right-4 top-4 w-80 max-w-[calc(100%-2rem)] rounded-lg border border-[#2a3f5f] bg-[#101b2e] p-4 shadow-xl">
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-xs font-semibold text-white">Ввод текста</h3>
+                <p className="text-[10px] text-slate-400">Кириллица, пароли, экран входа и UAC</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setTypeOpen(false)}
+                className="text-slate-400 hover:text-white"
+                aria-label="Закрыть ввод текста"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <textarea
+              value={typeText}
+              onChange={(e) => setTypeText(e.target.value)}
+              maxLength={1024}
+              rows={4}
+              placeholder="Введите текст (до 1024 символов)..."
+              className="mt-2.5 w-full rounded-md border border-[#2a3f5f] bg-[#0b1220] px-2.5 py-2 font-mono text-xs text-slate-100 placeholder:text-slate-500 focus:border-[#0077c8] focus:outline-none"
+            />
+            <label className="mt-2 flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={typePressEnter}
+                onChange={(e) => setTypePressEnter(e.target.checked)}
+                className="h-3.5 w-3.5 rounded border-slate-500 bg-[#0b1220]"
+              />
+              <span>Нажать Enter после ввода</span>
+            </label>
+            <button
+              type="button"
+              disabled={actionBusy || !typeText}
+              onClick={() => {
+                const payload = typeText;
+                setTypeText('');
+                setTypeOpen(false);
+                void handleRemoteAction('type_text', { text: payload, pressEnter: typePressEnter });
+              }}
+              className="mt-3 w-full rounded-md bg-[#0052a5] px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-[#003d7d] disabled:opacity-50"
+            >
+              Ввести на удалённом ПК
+            </button>
+          </div>
+        )}
+
+        {/* Quick Actions Popover */}
+        {actionsOpen && (effectiveControl || canRestart) && (
+          <div className="absolute right-4 top-4 w-72 max-w-[calc(100%-2rem)] rounded-lg border border-[#2a3f5f] bg-[#101b2e] p-3.5 shadow-xl">
+            <div className="flex items-center justify-between mb-2.5">
+              <div>
+                <h3 className="text-xs font-semibold text-white">Действия с ПК</h3>
+                <p className="text-[10px] text-slate-400">Проверяются права матрицы</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActionsOpen(false)}
+                className="text-slate-400 hover:text-white"
+                aria-label="Закрыть меню действий"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="space-y-2">
+              {effectiveControl && (
+                <>
+                  <button
+                    type="button"
+                    disabled={actionBusy}
+                    onClick={() => {
+                      setActionsOpen(false);
+                      void handleRemoteAction('lock');
+                    }}
+                    className="flex w-full items-center gap-2 rounded-md border border-[#2a3f5f] bg-[#16253d] px-3 py-2 text-xs font-medium text-slate-100 hover:bg-[#1e3252] disabled:opacity-50"
+                  >
+                    <Lock className="h-3.5 w-3.5 text-sky-400" />
+                    Заблокировать экран
+                  </button>
+                  <button
+                    type="button"
+                    disabled={actionBusy}
+                    onClick={() => {
+                      setActionsOpen(false);
+                      void handleRemoteAction('privacy', { enabled: !privacyOn });
+                    }}
+                    className="flex w-full items-center gap-2 rounded-md border border-[#2a3f5f] bg-[#16253d] px-3 py-2 text-xs font-medium text-slate-100 hover:bg-[#1e3252] disabled:opacity-50"
+                  >
+                    <ShieldAlert className={`h-3.5 w-3.5 ${privacyOn ? 'text-emerald-400' : 'text-amber-400'}`} />
+                    {privacyOn ? 'Разблокировать ввод пользователя' : 'Заблокировать ввод пользователя'}
+                  </button>
+                </>
+              )}
+              {canRestart && (
+                <button
+                  type="button"
+                  disabled={actionBusy}
+                  onClick={() => {
+                    if (!rebootArmed) {
+                      setRebootArmed(true);
+                      return;
+                    }
+                    setRebootArmed(false);
+                    setActionsOpen(false);
+                    void handleRemoteAction('reboot');
+                  }}
+                  className={`flex w-full items-center gap-2 rounded-md border px-3 py-2 text-xs font-medium disabled:opacity-50 ${
+                    rebootArmed
+                      ? 'border-red-400 bg-red-600 text-white hover:bg-red-700'
+                      : 'border-red-500/40 bg-red-950/40 text-red-200 hover:bg-red-900/50'
+                  }`}
+                >
+                  <RotateCw className="h-3.5 w-3.5" />
+                  {rebootArmed ? 'Подтвердить перезагрузку ПК' : 'Перезагрузить ПК…'}
+                </button>
+              )}
             </div>
           </div>
         )}

@@ -1,13 +1,16 @@
 import React, { useMemo, useState } from 'react';
 import {
+  Activity,
   Check,
   Copy,
   KeyRound,
   MonitorPlay,
   Pencil,
   Plus,
+  Power,
   RefreshCw,
   Search,
+  Star,
   Trash2,
 } from 'lucide-react';
 import { api } from '../lib/api.ts';
@@ -139,7 +142,37 @@ export function DeviceGroupsSection({
     'all'
   );
   const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'all' | DeviceStatus>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'fav' | DeviceStatus>('all');
+  const [favoriteIds, setFavoriteIds] = useState<Set<number>>(() => {
+    try {
+      const raw = JSON.parse(localStorage.getItem('dp_console_favorites') || '[]');
+      return new Set(Array.isArray(raw) ? raw.filter((n) => typeof n === 'number') : []);
+    } catch {
+      return new Set();
+    }
+  });
+  const searchInputRef = React.useRef<HTMLInputElement | null>(null);
+  const [diagDevice, setDiagDevice] = useState<Device | null>(null);
+  const [diagLoading, setDiagLoading] = useState(false);
+  const [diagResult, setDiagResult] = useState<{
+    hostname: string;
+    ipAddress: string;
+    port: number;
+    reachable: boolean;
+    tcpLatencyMs: number;
+    tlsEnabled: boolean;
+    tlsOk: boolean;
+    tlsProtocol: string;
+    certFingerprint: string;
+    certStatus: 'matched' | 'mismatch' | 'unpinned' | 'skipped';
+    clientVersion: string;
+    error: string;
+    checkedAt: string;
+  } | null>(null);
+  const [wolDevice, setWolDevice] = useState<Device | null>(null);
+  const [wolMac, setWolMac] = useState('');
+  const [wolSaveMac, setWolSaveMac] = useState(true);
+  const [wolError, setWolError] = useState<string | null>(null);
   const [selectedDeviceIds, setSelectedDeviceIds] = useState<number[]>([]);
   const [bulkTargetGroupId, setBulkTargetGroupId] = useState('');
   const [copiedId, setCopiedId] = useState<number | null>(null);
@@ -160,6 +193,18 @@ export function DeviceGroupsSection({
     useState<DeviceFormState>(EMPTY_DEVICE_FORM);
   const [deviceFormError, setDeviceFormError] = useState<string | null>(null);
   const [deletingDevice, setDeletingDevice] = useState<Device | null>(null);
+
+  React.useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   React.useEffect(() => {
     if (externalCreateTrigger && externalCreateTrigger > 0) {
@@ -226,7 +271,11 @@ export function DeviceGroupsSection({
       ) {
         return false;
       }
-      if (statusFilter !== 'all' && d.status !== statusFilter) return false;
+      if (statusFilter === 'fav') {
+        if (!favoriteIds.has(d.id)) return false;
+      } else if (statusFilter !== 'all' && d.status !== statusFilter) {
+        return false;
+      }
       if (!q) return true;
       const assignedUser = d.assignedUserId ? userMap.get(d.assignedUserId) : undefined;
       return (
@@ -241,7 +290,77 @@ export function DeviceGroupsSection({
         d.tags.toLowerCase().includes(q)
       );
     });
-  }, [devices, selectedGroupId, selectedGroupObj, statusFilter, search, userMap]);
+  }, [devices, selectedGroupId, selectedGroupObj, statusFilter, favoriteIds, search, userMap]);
+
+  function toggleFavorite(id: number) {
+    setFavoriteIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      try {
+        localStorage.setItem('dp_console_favorites', JSON.stringify(Array.from(next)));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }
+
+  async function handleDiagnose(device: Device) {
+    setDiagDevice(device);
+    setDiagResult(null);
+    setDiagLoading(true);
+    try {
+      const res = await api.diagnoseDevice(device.id);
+      setDiagResult(res);
+    } catch (err) {
+      setDiagResult({
+        hostname: device.hostname,
+        ipAddress: device.ipAddress,
+        port: device.vncPortOverride ?? 5950,
+        reachable: false,
+        tcpLatencyMs: 0,
+        tlsEnabled: true,
+        tlsOk: false,
+        tlsProtocol: '',
+        certFingerprint: '',
+        certStatus: 'skipped',
+        clientVersion: device.clientVersion || '',
+        error: err instanceof Error ? err.message : 'Ошибка диагностики',
+        checkedAt: new Date().toISOString(),
+      });
+    } finally {
+      setDiagLoading(false);
+    }
+  }
+
+  async function handleWakeSubmit(e?: React.FormEvent, target?: Device) {
+    e?.preventDefault();
+    const dev = target ?? wolDevice;
+    if (!dev) return;
+    setBusy(true);
+    setWolError(null);
+    try {
+      const res = await api.wakeDevice(dev.id, {
+        ...(wolMac.trim() ? { macAddress: wolMac.trim(), saveMac: wolSaveMac } : {}),
+      });
+      onNotify(`Пакет Wake-on-LAN отправлен на ${dev.hostname} (${res.mac})`);
+      setWolDevice(null);
+      setWolMac('');
+      if (wolSaveMac && wolMac.trim()) await onRefresh();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Не удалось отправить Wake-on-LAN';
+      if (!target) {
+        setWolError(msg);
+      } else {
+        setWolDevice(dev);
+        setWolMac('');
+        setWolError(msg);
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
 
   function openCreateGroupModal() {
     setEditingGroup(null);
@@ -712,10 +831,11 @@ export function DeviceGroupsSection({
               <div className="relative">
                 <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
                 <input
+                  ref={searchInputRef}
                   type="text"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Поиск: ФИО, IP, хост, инв. №..."
+                  placeholder="Поиск (Ctrl+K): ФИО, IP, хост, инв. №..."
                   className="h-9 w-72 sm:w-80 rounded-lg border border-slate-200 bg-slate-50 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0052a5] focus:bg-white focus:outline-none"
                 />
               </div>
@@ -724,6 +844,7 @@ export function DeviceGroupsSection({
                 {(
                   [
                     ['all', 'Все'],
+                    ['fav', 'Избранные'],
                     ['online', 'В сети'],
                     ['busy', 'Заняты'],
                     ['offline', 'Не в сети'],
@@ -844,8 +965,24 @@ export function DeviceGroupsSection({
                         />
                       </td>
                       <td className="px-4 py-3">
-                        <div className="font-medium text-slate-900">
-                          {device.hostname}
+                        <div className="flex items-center gap-1.5 font-medium text-slate-900">
+                          <button
+                            type="button"
+                            onClick={() => toggleFavorite(device.id)}
+                            title={favoriteIds.has(device.id) ? 'Убрать из избранного' : 'В избранное'}
+                            aria-label={`Избранное ${device.hostname}`}
+                            className={`shrink-0 ${
+                              favoriteIds.has(device.id)
+                                ? 'text-amber-500'
+                                : 'text-slate-300 hover:text-amber-500'
+                            }`}
+                          >
+                            <Star
+                              className="h-3.5 w-3.5"
+                              fill={favoriteIds.has(device.id) ? 'currentColor' : 'none'}
+                            />
+                          </button>
+                          <span>{device.hostname}</span>
                         </div>
                         <div className="text-xs text-slate-500">
                           {device.inventoryNumber ? (
@@ -931,6 +1068,24 @@ export function DeviceGroupsSection({
                               VNC
                             </button>
                           )}
+                          <button
+                            type="button"
+                            onClick={() => void handleDiagnose(device)}
+                            title="Проверить связь (TCP/TLS)"
+                            aria-label={`Проверить связь ${device.hostname}`}
+                            className="flex h-8 w-8 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-sky-700"
+                          >
+                            <Activity className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleWakeSubmit(undefined, device)}
+                            title="Разбудить по сети (Wake-on-LAN)"
+                            aria-label={`Разбудить ${device.hostname}`}
+                            className="flex h-8 w-8 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-emerald-700"
+                          >
+                            <Power className="h-3.5 w-3.5" />
+                          </button>
                           <button
                             type="button"
                             onClick={() => openEditDeviceModal(device)}
@@ -1560,6 +1715,181 @@ export function DeviceGroupsSection({
         onCancel={() => setDeletingDevice(null)}
         onConfirm={handleDeleteDeviceConfirm}
       />
+
+      <Modal
+        open={Boolean(diagDevice)}
+        title={diagDevice ? `Проверка связи: ${diagDevice.hostname}` : 'Проверка связи'}
+        subtitle="Реальная проверка TCP-порта, задержки и отпечатка TLS-сертификата агента"
+        onClose={() => {
+          setDiagDevice(null);
+          setDiagResult(null);
+        }}
+      >
+        {diagLoading && (
+          <div className="flex items-center justify-center gap-2 py-8 text-sm text-slate-600">
+            <RefreshCw className="h-4 w-4 animate-spin text-[#0052a5]" />
+            Выполняется проверка TCP/TLS...
+          </div>
+        )}
+        {!diagLoading && diagResult && (
+          <div className="space-y-3 text-xs">
+            <div className="grid grid-cols-2 gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3.5">
+              <div>
+                <div className="text-slate-500">Адрес и порт</div>
+                <div className="mt-0.5 font-mono font-medium text-slate-900">
+                  {diagResult.ipAddress}:{diagResult.port}
+                </div>
+              </div>
+              <div>
+                <div className="text-slate-500">Доступность TCP</div>
+                <div
+                  className={`mt-0.5 font-semibold ${
+                    diagResult.reachable ? 'text-emerald-700' : 'text-red-700'
+                  }`}
+                >
+                  {diagResult.reachable
+                    ? `Доступен (${diagResult.tcpLatencyMs} мс)`
+                    : 'Недоступен'}
+                </div>
+              </div>
+              <div>
+                <div className="text-slate-500">TLS-соединение</div>
+                <div
+                  className={`mt-0.5 font-semibold ${
+                    !diagResult.tlsEnabled
+                      ? 'text-slate-500'
+                      : diagResult.tlsOk
+                        ? 'text-emerald-700'
+                        : 'text-red-700'
+                  }`}
+                >
+                  {!diagResult.tlsEnabled
+                    ? 'Отключено'
+                    : diagResult.tlsOk
+                      ? `OK (${diagResult.tlsProtocol || 'TLS'})`
+                      : 'Ошибка'}
+                </div>
+              </div>
+              <div>
+                <div className="text-slate-500">Сертификат</div>
+                <div
+                  className={`mt-0.5 font-semibold ${
+                    diagResult.certStatus === 'matched'
+                      ? 'text-emerald-700'
+                      : diagResult.certStatus === 'mismatch'
+                        ? 'text-red-700'
+                        : 'text-amber-700'
+                  }`}
+                >
+                  {diagResult.certStatus === 'matched'
+                    ? 'Совпадает'
+                    : diagResult.certStatus === 'mismatch'
+                      ? 'НЕ СОВПАДАЕТ'
+                      : diagResult.certStatus === 'unpinned'
+                        ? 'Не закреплён'
+                        : 'Пропущен'}
+                </div>
+              </div>
+            </div>
+
+            {diagResult.certFingerprint && (
+              <div className="rounded-lg border border-slate-200 bg-white px-3.5 py-2.5">
+                <div className="text-[11px] text-slate-500">SHA-256 отпечаток агента</div>
+                <div className="mt-1 break-all font-mono text-[11px] text-slate-800">
+                  {diagResult.certFingerprint}
+                </div>
+              </div>
+            )}
+
+            {diagResult.error && (
+              <div className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-red-700">
+                {diagResult.error}
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2 border-t border-slate-100 pt-3">
+              {diagDevice && (
+                <button
+                  type="button"
+                  onClick={() => void handleDiagnose(diagDevice)}
+                  className="rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                >
+                  Повторить
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setDiagDevice(null);
+                  setDiagResult(null);
+                }}
+                className="rounded-lg bg-[#0052a5] px-4 py-2 text-xs font-medium text-white hover:bg-[#003d7d]"
+              >
+                Закрыть
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      <Modal
+        open={Boolean(wolDevice)}
+        title={wolDevice ? `Wake-on-LAN: ${wolDevice.hostname}` : 'Wake-on-LAN'}
+        subtitle="Отправка UDP Magic Packet (порт 9) для удалённого включения ПК"
+        onClose={() => {
+          setWolDevice(null);
+          setWolError(null);
+        }}
+      >
+        <form onSubmit={(e) => void handleWakeSubmit(e)} className="space-y-4">
+          {wolError && (
+            <div className="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-800">
+              {wolError}
+            </div>
+          )}
+          <div>
+            <label className="block text-xs font-medium text-slate-700">
+              MAC-адрес сетевой карты
+            </label>
+            <input
+              type="text"
+              required
+              value={wolMac}
+              onChange={(e) => setWolMac(e.target.value)}
+              placeholder="AA:BB:CC:DD:EE:FF"
+              className="mt-1 h-9 w-full rounded-lg border border-slate-200 px-3 font-mono text-sm text-slate-900 focus:border-[#0052a5] focus:outline-none"
+            />
+          </div>
+          <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={wolSaveMac}
+              onChange={(e) => setWolSaveMac(e.target.checked)}
+              className="h-4 w-4 rounded border-slate-300 text-[#0052a5] focus:ring-[#0052a5]"
+            />
+            <span>Сохранить MAC-адрес в тегах компьютера (mac=...)</span>
+          </label>
+          <div className="flex items-center justify-end gap-2 border-t border-slate-100 pt-3">
+            <button
+              type="button"
+              onClick={() => {
+                setWolDevice(null);
+                setWolError(null);
+              }}
+              className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            >
+              Отмена
+            </button>
+            <button
+              type="submit"
+              disabled={busy || !wolMac.trim()}
+              className="rounded-lg bg-[#0052a5] px-4 py-2 text-xs font-medium text-white hover:bg-[#003d7d] disabled:opacity-50"
+            >
+              Отправить Magic Packet
+            </button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }

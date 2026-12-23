@@ -1,95 +1,45 @@
-# Дескпорт — Инструкция по сборке, развертыванию и администрированию
+# Дескпорт — Инструкция по развертыванию и администрированию
 
-**Дескпорт** — корпоративная консоль управления пользователями, группами доступа, группами компьютеров и матрицей прав удалённого доступа. Приложение полностью автономно и предназначено для работы в закрытом контуре компании (без внешних облачных провайдеров, OAuth и CDN).
+**Дескпорт** — автономная корпоративная консоль удалённого доступа VNC/RFB (ОАО «Уралтрубпром») с веб-клиентом (noVNC), прямым десктопным просмотрщиком (TLS 1.3), управлением пользователями, матрицей прав, диагностикой TCP/TLS и Wake-on-LAN.
 
 ---
 
 ## 1. Системные требования
 
-- **Сервер приложений:** Linux (Ubuntu 22.04/24.04, Debian 12, Astra Linux 1.8), 2 vCPU, 1+ ГБ RAM.
-- **Node.js:** версия 22 LTS или выше.
+- **Сервер приложений:** Linux x64 (Ubuntu 22.04/24.04, Debian 12, openSUSE Leap, Astra Linux 1.8) или Windows Server x64; от 2 vCPU и 1–2 ГБ RAM.
+- **Node.js:** 22 LTS или выше.
 - **СУБД:** PostgreSQL 14 или выше.
-- **Обратный прокси (рекомендуется):** Nginx / HAProxy с внутренним TLS-сертификатом компании.
-- **Сетевые порты:** `3000/TCP` (внутренний порт приложения), `443/TCP` (HTTPS на прокси), `5432/TCP` (PostgreSQL).
+- **Обратный прокси (рекомендуется):** Nginx / HAProxy с TLS-сертификатом компании и обязательной поддержкой WebSocket (`Upgrade`).
+
+### Сетевые порты
+
+| Направление | Порт | Назначение |
+| --- | --- | --- |
+| Клиенты / браузер → прокси | `443/TCP` | HTTPS-консоль, REST API и WebSocket `/ws/vnc` |
+| Прокси → Дескпорт сервер | `3000/TCP` | Внутренний HTTP/WS-порт приложения |
+| Дескпорт сервер → PostgreSQL | `5432/TCP` | База данных и журнал аудита |
+| Дескпорт сервер → хост-агенты | `5950/TCP` | TLS 1.3 VNC для веб-сессий и диагностики TCP/TLS |
+| Десктопный просмотрщик → хост-агенты | `5950/TCP` | Прямое подключение по TLS 1.3 (минуя видеопоток через сервер) |
+| Дескпорт сервер → подсети ПК | `9/UDP` | Broadcast Wake-on-LAN (Magic Packet) |
+
+> Для работы Wake-on-LAN между подсетями настройте направленный broadcast (IP helper) или разместите сервер в целевом L2-сегменте.
 
 ---
 
 ## 2. Сборка приложения
 
-### Вариант А: Сборка напрямую (Node.js)
-
-На сборочном узле (или внутри контура при наличии внутреннего npm-реестра Verdaccio / Nexus):
-
+### Напрямую (Node.js)
 ```bash
-# 1. Установка зависимостей
 npm install
-
-# 2. Проверка типов TypeScript
 npm run lint
-
-# 3. Сборка фронтенда в каталог dist/
 npm run build
 ```
 
-Для переноса в полностью изолированный (air-gapped) контур без доступа к npm упакуйте проект вместе с `node_modules/` и `dist/`:
-
-```bash
-tar -czf deskport-release.tar.gz \
-  dist \
-  node_modules \
-  src \
-  server.ts \
-  package.json \
-  tsconfig.json \
-  vite.config.ts \
-  .env.example
-```
+Для готовых пакетов `.deb`/`.rpm`/`.exe` и OCI-образа используйте [`SERVER_BUILD.md`](./SERVER_BUILD.md), для хост-агента и десктопного просмотрщика — [`CLIENTS_BUILD.md`](./CLIENTS_BUILD.md).
 
 ---
 
-### Вариант Б: Сборка Docker-образа (для изолированного контура)
-
-Пример `Dockerfile`:
-
-```dockerfile
-FROM node:22-alpine AS builder
-WORKDIR /app
-COPY package.json ./
-RUN npm install --legacy-peer-deps
-COPY . .
-RUN npm run build
-
-FROM node:22-alpine AS runner
-WORKDIR /app
-ENV NODE_ENV=production
-ENV PORT=3000
-COPY --from=builder /app/package.json ./
-COPY --from=builder /app/node_modules ./node_modules
-COPY --from=builder /app/dist ./dist
-COPY --from=builder /app/src ./src
-COPY --from=builder /app/server.ts ./server.ts
-EXPOSE 3000
-CMD ["npx", "tsx", "server.ts"]
-```
-
-Сборка и экспорт образа для переноса в закрытый контур:
-
-```bash
-docker build -t deskport:1.0.0 .
-docker save deskport:1.0.0 | gzip > deskport-1.0.0.tar.gz
-```
-
-Импорт образа на сервере внутри контура:
-
-```bash
-gunzip -c deskport-1.0.0.tar.gz | docker load
-```
-
----
-
-## 3. Подготовка базы данных PostgreSQL
-
-Создайте базу данных и разделите права между администратором миграций (`deskport_admin`) и сервисным пользователем приложения (`deskport_app`):
+## 3. Подготовка PostgreSQL
 
 ```sql
 CREATE DATABASE deskport;
@@ -101,7 +51,7 @@ CREATE USER deskport_app WITH PASSWORD 'STRONG_APP_DB_PASSWORD';
 GRANT CONNECT ON DATABASE deskport TO deskport_app;
 ```
 
-После применения схемы (см. раздел 4) выдайте приложению права на работу с данными:
+После применения схемы выдайте сервисному пользователю права только на данные (без изменения структуры и удаления журнала аудита):
 
 ```sql
 \c deskport
@@ -116,23 +66,35 @@ ALTER DEFAULT PRIVILEGES FOR ROLE deskport_admin IN SCHEMA public
 
 ---
 
-## 4. Конфигурация и применение миграций
+## 4. Конфигурация `.env` и схема БД
 
-Создайте файл `/opt/deskport/.env` (права доступа `chmod 600 /opt/deskport/.env`):
+Создайте `/opt/deskport/.env` (`chmod 600 /opt/deskport/.env`):
 
 ```env
 NODE_ENV=production
 PORT=3000
 
-# Параметры подключения приложения к PostgreSQL
+# Подключение к PostgreSQL
 SQL_HOST=127.0.0.1
 SQL_DB_NAME=deskport
 SQL_USER=deskport_app
 SQL_PASSWORD=STRONG_APP_DB_PASSWORD
 
-# Администратор схемы (используется только командой drizzle-kit push)
+# Администратор схемы (только для drizzle-kit push)
 SQL_ADMIN_USER=deskport_admin
 SQL_ADMIN_PASSWORD=STRONG_ADMIN_DB_PASSWORD
+
+# Токен приёма хост-агентов (openssl rand -hex 32)
+AGENT_ENROLLMENT_TOKEN=CHANGE_ME_HEX_64
+
+# Постоянные ключи подписи VNC-тикетов и шифрования хранилища (openssl rand -hex 32)
+DESKPORT_TICKET_SECRET=CHANGE_ME_HEX_64
+DESKPORT_VAULT_KEY=CHANGE_ME_HEX_64
+
+# Параметры WebSocket-шлюза и подключения к агентам
+VNC_WS_PROXY_ENABLED=true
+VNC_AGENT_TLS=true
+VNC_AGENT_PRELUDE=ticket
 
 # Необязательно: фиксированный администратор из окружения.
 # Оставьте пустыми, чтобы настроить первого администратора через веб-интерфейс.
@@ -140,29 +102,22 @@ ADMIN_USERNAME=
 ADMIN_PASSWORD=
 ```
 
-Применение схемы БД (выполняется один раз при установке и после обновлений схемы):
-
+Применение схемы БД (после установки и после обновлений):
 ```bash
 cd /opt/deskport
 npx drizzle-kit push --config=src/db/drizzle.config.ts
 ```
 
+> При старте сервера также автоматически проверяются и создаются недостающие колонки VNC и триггер `audit_events_append_only`, защищающий журнал аудита от изменения и удаления.
+
 ---
 
-## 5. Развертывание сервиса
+## 5. Запуск сервиса
 
-### Запуск через systemd
-
-Создайте системного пользователя и юнит `/etc/systemd/system/deskport.service`:
-
-```bash
-sudo useradd --system --home /opt/deskport --shell /usr/sbin/nologin deskport
-sudo chown -R deskport:deskport /opt/deskport
-```
-
+### systemd
 ```ini
 [Unit]
-Description=Deskport — Access & Device Management Console
+Description=Deskport — Remote Access & Management Console
 After=network.target postgresql.service
 
 [Service]
@@ -182,34 +137,43 @@ ReadWritePaths=/opt/deskport
 WantedBy=multi-user.target
 ```
 
-Активация и проверка статуса:
-
 ```bash
 sudo systemctl daemon-reload
 sudo systemctl enable --now deskport
-sudo systemctl status deskport
+sudo systemctl status deskport --no-pager
 ```
 
-### Запуск через Docker
+### Nginx (HTTPS + WebSocket `/ws/vnc`)
 
-```bash
-docker run -d \
-  --name deskport \
-  --restart unless-stopped \
-  --env-file /opt/deskport/.env \
-  -p 127.0.0.1:3000:3000 \
-  deskport:1.0.0
-```
-
-### Настройка Nginx (HTTPS во внутреннем контуре)
+> Секция `location /ws/vnc` с заголовками `Upgrade` и `Connection "upgrade"` **обязательна** для работы веб-клиента noVNC.
 
 ```nginx
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+
 server {
     listen 443 ssl http2;
     server_name deskport.corp.local;
 
     ssl_certificate     /etc/nginx/certs/deskport.crt;
     ssl_certificate_key /etc/nginx/certs/deskport.key;
+
+    # WebSocket-прокси для веб-сессий VNC/RFB
+    location /ws/vnc {
+        proxy_pass http://127.0.0.1:3000;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+        proxy_buffering off;
+    }
 
     location / {
         proxy_pass http://127.0.0.1:3000;
@@ -222,28 +186,36 @@ server {
 }
 ```
 
-> Передача `X-Forwarded-For` обязательна для корректной работы ограничения частоты неудачных попыток входа по IP-адресу.
+---
+
+## 6. Первичный запуск и эксплуатация
+
+1. Откройте `https://deskport.corp.local` и создайте главного администратора (если `ADMIN_PASSWORD` не задан). После инициализации форма блокируется.
+2. Настройте группы доступа, группы компьютеров (порт VNC, тихий режим / запрос подтверждения, требование 2FA) и матрицу правил. При необходимости задайте права для встроенной группы **«Все компьютеры»** (`ALL-DEVICES`).
+3. Разверните агенты на рабочих станциях с тем же `AGENT_ENROLLMENT_TOKEN` — они автоматически зарегистрируются через `/api/client/heartbeat` и закрепят SHA-256 отпечаток своего TLS-сертификата.
+4. Для проверки связи с хостом используйте кнопку диагностики в карточке/строке ПК (`POST /api/devices/:id/diagnose`): проверяется TCP-порт, рукопожатие TLS 1.3 и совпадение отпечатка сертификата.
+5. Для удалённого включения (Wake-on-LAN) убедитесь, что в тегах ПК присутствует `mac=AA:BB:CC:DD:EE:FF` (или укажите MAC при запуске WoL).
+6. Пользователям для быстрого доступа в консоли доступны избранное (`★`), список недавних подключений и поиск по `Ctrl+K`.
 
 ---
 
-## 6. Первичный запуск и администрирование
+## 7. Проверка безопасности и типовые проблемы
 
-1. Откройте `https://deskport.corp.local`.
-2. На экране **«Первичная настройка администратора»** задайте логин (3–48 символов), имя, корпоративный email и пароль (минимум 8 символов). После создания форма настройки автоматически блокируется.
-3. При первом входе рабочее пространство заполняется примером корпоративной инфраструктуры (4 группы доступа, 4 группы компьютеров, пользователи, хосты и матрица политик), который можно сразу адаптировать под вашу сеть.
-4. **Доступ для других администраторов и менеджеров:** в разделе **«Пользователи»** выберите роль `Администратор` или `Менеджер` и задайте локальный пароль (минимум 8 символов) — сотрудник сможет входить в Дескпорт под своим логином.
-5. **Экспорт политик:** в разделе **«Группы доступа»** кнопка **«Экспорт JSON»** формирует структуру прав группы и доступных групп компьютеров для синхронизации со шлюзами удалённого доступа.
+- **Веб-сессия сразу закрывается (`ws=4403`):** проверьте, что отпечаток TLS-сертификата хост-агента совпадает с сохранённым в карточке ПК (после переустановки агента обновите heartbeat или проверьте через диагностику).
+- **Нет изображения в браузере через Nginx:** убедитесь, что в Nginx добавлена секция `location /ws/vnc` с `Upgrade`, `Connection "upgrade"`, `proxy_buffering off` и длинным `proxy_read_timeout`.
+- **Ошибка «Приём агентов отключён» (`503`):** не задана переменная `AGENT_ENROLLMENT_TOKEN` в `.env` сервера.
+- **Тикеты перестают работать после перезапуска:** задайте постоянный `DESKPORT_TICKET_SECRET` в `.env`.
 
 ---
 
-## 7. Обновление и резервное копирование
+## 8. Резервное копирование и восстановление
 
-- **Ежедневный бэкап PostgreSQL:**
-  ```bash
-  pg_dump -h 127.0.0.1 -U deskport_admin -Fc deskport > /backup/deskport_$(date +%F).dump
-  ```
-- **Восстановление из бэкапа:**
-  ```bash
-  pg_restore -h 127.0.0.1 -U deskport_admin -d deskport --clean --if-exists /backup/deskport_YYYY-MM-DD.dump
-  ```
-- **Аварийный сброс доступа администратора:** временно задайте `ADMIN_USERNAME` и `ADMIN_PASSWORD` в `.env`, перезапустите сервис (`systemctl restart deskport`), войдите и обновите пароли в консоли, затем очистите переменные в `.env` и снова перезапустите сервис.
+```bash
+# Бэкап
+pg_dump -h 127.0.0.1 -U deskport_admin -Fc deskport > /backup/deskport_$(date +%F).dump
+
+# Восстановление
+pg_restore -h 127.0.0.1 -U deskport_admin -d deskport --clean --if-exists /backup/deskport_YYYY-MM-DD.dump
+```
+
+- **Аварийный сброс доступа администратора:** временно задайте `ADMIN_USERNAME` и `ADMIN_PASSWORD` в `.env`, перезапустите сервис, войдите и обновите пароли в консоли, затем удалите переменные из `.env` и снова перезапустите сервис.

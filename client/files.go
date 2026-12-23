@@ -30,6 +30,7 @@ const (
 
 	// Подтипы сообщений клиент -> агент.
 	dpSubQuality           byte = 1
+	dpSubStatsToggle       byte = 2
 	dpSubMonitorList       byte = 8
 	dpSubMonitorSelect     byte = 9
 	dpSubClipFilePushBegin byte = 20
@@ -37,14 +38,20 @@ const (
 	dpSubClipFilePushEnd   byte = 22
 	dpSubClipFileCheck     byte = 23
 	dpSubClipFilePullReq   byte = 24
+	dpSubLockScreen        byte = 30
+	dpSubReboot            byte = 31
+	dpSubSetPrivacy        byte = 32
+	dpSubTypeText          byte = 33
 
 	// Подтипы сообщений агент -> клиент.
 	dpSubMonitorState      byte = 14
+	dpSubStats             byte = 15
 	dpSubClipFileState     byte = 25
 	dpSubClipFilePullStart byte = 26
 	dpSubClipFilePullChunk byte = 27
 	dpSubClipFilePullEnd   byte = 28
 	dpSubClipFileOpResult  byte = 29
+	dpSubActionResult      byte = 34
 
 	dpMaxMsgSize    = 256 * 1024
 	dpFileChunkSize = 64 * 1024
@@ -78,6 +85,35 @@ type dpQualityMsg struct {
 	Mode          string `json:"mode"` // "raw" | "jpeg"
 	JPEGQuality   int    `json:"jpegQuality"`
 	MinIntervalMs int    `json:"minIntervalMs"`
+}
+
+type dpStatsToggleMsg struct {
+	Enabled bool `json:"enabled"`
+}
+
+type dpStatsMsg struct {
+	FPS      float64 `json:"fps"`
+	KBps     float64 `json:"kbps"`
+	Codec    string  `json:"codec"`
+	Quality  int     `json:"quality"`
+	Adaptive bool    `json:"adaptive"`
+	WriteMs  float64 `json:"writeMs"`
+	Rects    int     `json:"rects"`
+}
+
+type dpPrivacyMsg struct {
+	Enabled bool `json:"enabled"`
+}
+
+type dpTypeTextMsg struct {
+	Text       string `json:"text"`
+	PressEnter bool   `json:"pressEnter"`
+}
+
+type dpActionResultMsg struct {
+	Action  string `json:"action"`
+	OK      bool   `json:"ok"`
+	Message string `json:"message"`
 }
 
 type dpClipFileInfo struct {

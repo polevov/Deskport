@@ -85,12 +85,41 @@ export interface VncMonitorState {
   error?: string;
 }
 
+export interface VncSessionStats {
+  active: boolean;
+  s2cBytes: number;
+  c2sBytes: number;
+  kbps: number;
+  fps: number;
+  codec: string;
+  durationSec: number;
+  dropped249: number;
+}
+
+export interface VncActionResult {
+  action: string;
+  ok: boolean;
+  message: string;
+}
+
+export type VncRemoteAction = 'lock' | 'reboot' | 'privacy' | 'type_text';
+
 interface ActiveWebProxySession {
   ownerUid: string;
+  operatorUsername: string;
+  canControl: boolean;
+  canRestart: boolean;
   sendDP: (subType: number, payload: unknown) => boolean;
+  getStats: () => VncSessionStats;
   lastMonitorState: VncMonitorState | null;
   waiters: Array<{
     resolve: (state: VncMonitorState) => void;
+    reject: (err: Error) => void;
+    timer: NodeJS.Timeout;
+  }>;
+  actionWaiters: Array<{
+    action: string;
+    resolve: (result: VncActionResult) => void;
     reject: (err: Error) => void;
     timer: NodeJS.Timeout;
   }>;
@@ -102,15 +131,103 @@ const DP_MSG_TYPE = 249;
 const DP_SUB_MONITOR_LIST = 8;
 const DP_SUB_MONITOR_SELECT = 9;
 const DP_SUB_MONITOR_STATE = 14;
+const DP_SUB_LOCK_SCREEN = 30;
+const DP_SUB_REBOOT = 31;
+const DP_SUB_SET_PRIVACY = 32;
+const DP_SUB_TYPE_TEXT = 33;
+const DP_SUB_ACTION_RESULT = 34;
+
+function rfbEncodingLabel(enc: number | null): string {
+  if (enc === 7) return 'Tight';
+  if (enc === 6 || enc === -1001) return 'Zlib';
+  if (enc === -1000) return 'JPEG';
+  if (enc === 0) return 'Raw';
+  return 'RFB';
+}
+
+export function getWebSessionStats(
+  sessionId: string,
+  ownerUid: string,
+  operatorUsername?: string,
+  isAdmin = true
+): VncSessionStats | null {
+  const entry = activeWebProxySessions.get(sessionId);
+  if (!entry || entry.ownerUid !== ownerUid) return null;
+  if (!isAdmin && operatorUsername && entry.operatorUsername !== operatorUsername) {
+    return null;
+  }
+  return entry.getStats();
+}
+
+export function sendWebSessionAction(
+  sessionId: string,
+  ownerUid: string,
+  action: VncRemoteAction,
+  payload: { enabled?: boolean; text?: string; pressEnter?: boolean },
+  operatorUsername?: string,
+  isAdmin = true
+): Promise<VncActionResult> {
+  const entry = activeWebProxySessions.get(sessionId);
+  if (!entry || entry.ownerUid !== ownerUid) {
+    return Promise.reject(new Error('Активный веб-сеанс не найден.'));
+  }
+  if (!isAdmin && operatorUsername && entry.operatorUsername !== operatorUsername) {
+    return Promise.reject(new Error('Недостаточно прав для этой сессии.'));
+  }
+
+  let subType = 0;
+  let body: Record<string, unknown> = {};
+  if (action === 'lock') {
+    if (!entry.canControl) return Promise.reject(new Error('Нет права управления в матрице доступа.'));
+    subType = DP_SUB_LOCK_SCREEN;
+  } else if (action === 'reboot') {
+    if (!entry.canRestart) return Promise.reject(new Error('Нет права перезагрузки в матрице доступа.'));
+    subType = DP_SUB_REBOOT;
+  } else if (action === 'privacy') {
+    if (!entry.canControl) return Promise.reject(new Error('Нет права управления в матрице доступа.'));
+    subType = DP_SUB_SET_PRIVACY;
+    body = { enabled: Boolean(payload.enabled) };
+  } else if (action === 'type_text') {
+    if (!entry.canControl) return Promise.reject(new Error('Нет права управления в матрице доступа.'));
+    const text = typeof payload.text === 'string' ? payload.text.slice(0, 1024) : '';
+    if (!text) return Promise.reject(new Error('Текст для ввода пуст.'));
+    subType = DP_SUB_TYPE_TEXT;
+    body = { text, pressEnter: Boolean(payload.pressEnter) };
+  } else {
+    return Promise.reject(new Error('Неподдерживаемое действие.'));
+  }
+
+  return new Promise<VncActionResult>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      const idx = entry.actionWaiters.findIndex((w) => w.timer === timer);
+      if (idx >= 0) entry.actionWaiters.splice(idx, 1);
+      reject(new Error('Хост-агент не ответил на команду вовремя.'));
+    }, 5000);
+
+    entry.actionWaiters.push({ action, resolve, reject, timer });
+
+    if (!entry.sendDP(subType, body)) {
+      clearTimeout(timer);
+      const idx = entry.actionWaiters.findIndex((w) => w.timer === timer);
+      if (idx >= 0) entry.actionWaiters.splice(idx, 1);
+      reject(new Error('Соединение с хост-агентом ещё не готово.'));
+    }
+  });
+}
 
 export function requestWebSessionMonitors(
   sessionId: string,
   ownerUid: string,
-  selectIndex?: number
+  selectIndex?: number,
+  operatorUsername?: string,
+  isAdmin = true
 ): Promise<VncMonitorState> {
   const entry = activeWebProxySessions.get(sessionId);
   if (!entry || entry.ownerUid !== ownerUid) {
     return Promise.reject(new Error('Активный веб-сеанс не найден.'));
+  }
+  if (!isAdmin && operatorUsername && entry.operatorUsername !== operatorUsername) {
+    return Promise.reject(new Error('Недостаточно прав для этой сессии.'));
   }
 
   return new Promise<VncMonitorState>((resolve, reject) => {
@@ -174,6 +291,7 @@ function createDeskportWebRfbFilter(
   let dpChunks: Buffer[] = [];
   let bytesPerPixel = 4;
   let dropped249 = 0;
+  let frameCount = 0;
   let lastMsgType: number | null = null;
   let lastEnc: number | null = null;
   let sawServerInit = false;
@@ -270,6 +388,7 @@ function createDeskportWebRfbFilter(
           off += 1;
           phase = 'dp_hdr';
         } else if (msgType === 0) {
+          frameCount += 1;
           emitSlice(off, off + 1);
           off += 1;
           phase = 'fbu_hdr';
@@ -295,7 +414,10 @@ function createDeskportWebRfbFilter(
         remaining = len;
         dpChunks = [];
         if (len === 0) {
-          if (onDPMessage && dpSubType === DP_SUB_MONITOR_STATE) {
+          if (
+            onDPMessage &&
+            (dpSubType === DP_SUB_MONITOR_STATE || dpSubType === DP_SUB_ACTION_RESULT)
+          ) {
             onDPMessage(dpSubType, Buffer.alloc(0));
           }
           phase = 'running';
@@ -304,13 +426,19 @@ function createDeskportWebRfbFilter(
         }
       } else if (phase === 'dp_body') {
         const take = Math.min(avail, remaining);
-        if (onDPMessage && dpSubType === DP_SUB_MONITOR_STATE) {
+        if (
+          onDPMessage &&
+          (dpSubType === DP_SUB_MONITOR_STATE || dpSubType === DP_SUB_ACTION_RESULT)
+        ) {
           dpChunks.push(Buffer.from(buf.subarray(off, off + take)));
         }
         off += take;
         remaining -= take;
         if (remaining === 0) {
-          if (onDPMessage && dpSubType === DP_SUB_MONITOR_STATE) {
+          if (
+            onDPMessage &&
+            (dpSubType === DP_SUB_MONITOR_STATE || dpSubType === DP_SUB_ACTION_RESULT)
+          ) {
             const payload = dpChunks.length === 1 ? dpChunks[0] : Buffer.concat(dpChunks);
             dpChunks = [];
             onDPMessage(dpSubType, payload);
@@ -328,7 +456,9 @@ function createDeskportWebRfbFilter(
         const w = buf.readUInt16BE(off + 4);
         const h = buf.readUInt16BE(off + 6);
         const enc = buf.readInt32BE(off + 8);
-        lastEnc = enc;
+        if (enc !== -223) {
+          lastEnc = enc;
+        }
         emitSlice(off, off + 12);
         off += 12;
         if (enc === -223) {
@@ -430,6 +560,7 @@ function createDeskportWebRfbFilter(
     getStats: () => ({
       phase,
       dropped249,
+      frameCount,
       lastMsgType,
       lastEnc,
       sawServerInit,
@@ -658,11 +789,45 @@ export function attachVncWsProxy(server: http.Server) {
       let s2cBytes = 0;
       let c2sBytes = 0;
       let sentToWsBytes = 0;
+      const startedAtMs = Date.now();
+      let lastSampleAt = startedAtMs;
+      let lastSampleBytes = 0;
+      let lastSampleFrames = 0;
+      let cachedKbps = 0;
+      let cachedFps = 0;
+      let rfbFilter: ReturnType<typeof createDeskportWebRfbFilter> | null = null;
 
       const proxyEntry: ActiveWebProxySession = {
         ownerUid: consumed.ownerUid,
+        operatorUsername: consumed.operatorUsername,
+        canControl: consumed.canControl,
+        canRestart: consumed.canRestart,
         lastMonitorState: null,
         waiters: [],
+        actionWaiters: [],
+        getStats: () => {
+          const st = rfbFilter?.getStats();
+          const curFrames = st?.frameCount ?? 0;
+          const nowMs = Date.now();
+          const dtSec = (nowMs - lastSampleAt) / 1000;
+          if (dtSec >= 0.4) {
+            cachedKbps = Math.max(0, (s2cBytes - lastSampleBytes) / 1024 / dtSec);
+            cachedFps = Math.max(0, (curFrames - lastSampleFrames) / dtSec);
+            lastSampleAt = nowMs;
+            lastSampleBytes = s2cBytes;
+            lastSampleFrames = curFrames;
+          }
+          return {
+            active: !finalized,
+            s2cBytes,
+            c2sBytes,
+            kbps: Number(cachedKbps.toFixed(1)),
+            fps: Number(cachedFps.toFixed(1)),
+            codec: rfbEncodingLabel(st?.lastEnc ?? null),
+            durationSec: Math.max(0, Math.floor((nowMs - startedAtMs) / 1000)),
+            dropped249: st?.dropped249 ?? 0,
+          };
+        },
         sendDP: (subType, payload) => {
           if (!remoteSocket || remoteSocket.destroyed || !handshakePassed) {
             return false;
@@ -690,9 +855,14 @@ export function attachVncWsProxy(server: http.Server) {
           clearTimeout(w.timer);
           w.reject(new Error('Сессия завершена.'));
         }
+        while (proxyEntry.actionWaiters.length > 0) {
+          const w = proxyEntry.actionWaiters.shift()!;
+          clearTimeout(w.timer);
+          w.reject(new Error('Сессия завершена.'));
+        }
       };
 
-      const rfbFilter =
+      rfbFilter =
         preludeMode === 'ticket'
           ? createDeskportWebRfbFilter(
               (out) => {
@@ -702,17 +872,33 @@ export function attachVncWsProxy(server: http.Server) {
                 }
               },
               (subType, body) => {
-                if (subType !== DP_SUB_MONITOR_STATE || body.length === 0) return;
-                try {
-                  const parsed = JSON.parse(body.toString('utf8')) as VncMonitorState;
-                  proxyEntry.lastMonitorState = parsed;
-                  while (proxyEntry.waiters.length > 0) {
-                    const w = proxyEntry.waiters.shift()!;
-                    clearTimeout(w.timer);
-                    w.resolve(parsed);
+                if (body.length === 0) return;
+                if (subType === DP_SUB_MONITOR_STATE) {
+                  try {
+                    const parsed = JSON.parse(body.toString('utf8')) as VncMonitorState;
+                    proxyEntry.lastMonitorState = parsed;
+                    while (proxyEntry.waiters.length > 0) {
+                      const w = proxyEntry.waiters.shift()!;
+                      clearTimeout(w.timer);
+                      w.resolve(parsed);
+                    }
+                  } catch {
+                    // ignore malformed monitor state JSON
                   }
-                } catch {
-                  // ignore malformed monitor state JSON
+                } else if (subType === DP_SUB_ACTION_RESULT) {
+                  try {
+                    const parsed = JSON.parse(body.toString('utf8')) as VncActionResult;
+                    const idx = proxyEntry.actionWaiters.findIndex(
+                      (w) => w.action === parsed.action
+                    );
+                    if (idx >= 0) {
+                      const [w] = proxyEntry.actionWaiters.splice(idx, 1);
+                      clearTimeout(w.timer);
+                      w.resolve(parsed);
+                    }
+                  } catch {
+                    // ignore malformed action result JSON
+                  }
                 }
               }
             )

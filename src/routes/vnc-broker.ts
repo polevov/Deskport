@@ -21,7 +21,12 @@ import {
   isAllDevicesGroup,
 } from '../lib/policy-engine.ts';
 import { ensureAllDevicesGroup } from '../db/repository.ts';
-import { requestWebSessionMonitors } from '../lib/vnc-ws-proxy.ts';
+import {
+  getWebSessionStats,
+  requestWebSessionMonitors,
+  sendWebSessionAction,
+  type VncRemoteAction,
+} from '../lib/vnc-ws-proxy.ts';
 
 const TICKET_TTL_MS = 60 * 1000; // 60 seconds single-use ticket
 const EPHEMERAL_TICKET_SECRET = crypto.randomBytes(32).toString('hex');
@@ -550,7 +555,13 @@ export function createVncBrokerRouter(): Router {
           res.status(400).json({ error: 'Некорректный идентификатор сессии.' });
           return;
         }
-        const state = await requestWebSessionMonitors(sessionId, s.ownerUid);
+        const state = await requestWebSessionMonitors(
+          sessionId,
+          s.ownerUid,
+          undefined,
+          s.username,
+          isAdminSession(s)
+        );
         res.json(state);
       } catch (error) {
         res.status(409).json({
@@ -578,7 +589,9 @@ export function createVncBrokerRouter(): Router {
         const state = await requestWebSessionMonitors(
           sessionId,
           s.ownerUid,
-          index
+          index,
+          s.username,
+          isAdminSession(s)
         );
         res.json(state);
       } catch (error) {
@@ -587,6 +600,86 @@ export function createVncBrokerRouter(): Router {
             error instanceof Error
               ? error.message
               : 'Не удалось переключить монитор.',
+        });
+      }
+    }
+  );
+
+  // 3c. Live telemetry for active web VNC session
+  router.get(
+    '/sessions/:sessionId/stats',
+    requireAuth,
+    (req: AuthRequest, res: Response) => {
+      const s = req.session!;
+      const sessionId = cleanStr(req.params.sessionId, 64);
+      if (!sessionId) {
+        res.status(400).json({ error: 'Некорректный идентификатор сессии.' });
+        return;
+      }
+      const stats = getWebSessionStats(
+        sessionId,
+        s.ownerUid,
+        s.username,
+        isAdminSession(s)
+      );
+      if (!stats) {
+        res.status(404).json({ error: 'Активный веб-сеанс не найден.' });
+        return;
+      }
+      res.json(stats);
+    }
+  );
+
+  // 3d. Remote quick actions (lock, reboot, privacy, type_text) for active web VNC session
+  router.post(
+    '/sessions/:sessionId/action',
+    requireAuth,
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const s = req.session!;
+        const sessionId = cleanStr(req.params.sessionId, 64);
+        const rawAction = cleanStr(req.body?.action, 32);
+        const allowed = new Set(['lock', 'reboot', 'privacy', 'type_text']);
+        if (!sessionId || !allowed.has(rawAction)) {
+          res.status(400).json({ error: 'Некорректные параметры команды.' });
+          return;
+        }
+        const action = rawAction as VncRemoteAction;
+        const result = await sendWebSessionAction(
+          sessionId,
+          s.ownerUid,
+          action,
+          {
+            enabled: Boolean(req.body?.enabled),
+            text: typeof req.body?.text === 'string' ? req.body.text : undefined,
+            pressEnter: Boolean(req.body?.pressEnter),
+          },
+          s.username,
+          isAdminSession(s)
+        );
+        if (action !== 'type_text') {
+          const labels: Record<string, string> = {
+            lock: 'блокировка экрана',
+            reboot: 'перезагрузка ПК',
+            privacy: req.body?.enabled
+              ? 'блокировка локального ввода'
+              : 'разблокировка локального ввода',
+          };
+          await db.insert(auditEvents).values({
+            ownerUid: s.ownerUid,
+            actorEmail: s.username,
+            entityType: 'session',
+            action: result.ok ? 'update' : 'deny',
+            summary: `Команда VNC (${sessionId}): ${labels[action] || action} — ${result.message}`,
+          });
+        }
+        res.status(result.ok ? 200 : 403).json(result);
+      } catch (error) {
+        const msg =
+          error instanceof Error ? error.message : 'Не удалось выполнить команду.';
+        res.status(msg.includes('Нет права') ? 403 : 409).json({
+          ok: false,
+          error: msg,
         });
       }
     }

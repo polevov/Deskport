@@ -206,6 +206,35 @@ export const api = {
       body: JSON.stringify({ index }),
     }),
 
+  getVncSessionStats: (sessionId: string) =>
+    apiRequest<{
+      active: boolean;
+      s2cBytes: number;
+      c2sBytes: number;
+      kbps: number;
+      fps: number;
+      codec: string;
+      durationSec: number;
+      dropped249: number;
+    }>(`/api/vnc/sessions/${encodeURIComponent(sessionId)}/stats`),
+
+  sendVncSessionAction: (
+    sessionId: string,
+    payload: {
+      action: 'lock' | 'reboot' | 'privacy' | 'type_text';
+      enabled?: boolean;
+      text?: string;
+      pressEnter?: boolean;
+    }
+  ) =>
+    apiRequest<{ action: string; ok: boolean; message: string }>(
+      `/api/vnc/sessions/${encodeURIComponent(sessionId)}/action`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
+
   // Users
   createUser: (payload: {
     username: string;
@@ -387,6 +416,34 @@ export const api = {
     apiRequest<{ count: number }>('/api/devices/bulk-move', {
       method: 'POST',
       body: JSON.stringify({ deviceIds, deviceGroupId }),
+    }),
+
+  wakeDevice: (id: number, payload?: { macAddress?: string; saveMac?: boolean }) =>
+    apiRequest<{ ok: boolean; mac: string; targets: string[]; port: number }>(
+      `/api/devices/${id}/wol`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload ?? {}),
+      }
+    ),
+
+  diagnoseDevice: (id: number) =>
+    apiRequest<{
+      hostname: string;
+      ipAddress: string;
+      port: number;
+      reachable: boolean;
+      tcpLatencyMs: number;
+      tlsEnabled: boolean;
+      tlsOk: boolean;
+      tlsProtocol: string;
+      certFingerprint: string;
+      certStatus: 'matched' | 'mismatch' | 'unpinned' | 'skipped';
+      clientVersion: string;
+      error: string;
+      checkedAt: string;
+    }>(`/api/devices/${id}/diagnose`, {
+      method: 'POST',
     }),
 
   // Access Policies

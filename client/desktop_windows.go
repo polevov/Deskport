@@ -4,6 +4,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/binary"
@@ -15,6 +16,7 @@ import (
 	"log"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -76,6 +78,9 @@ const (
 	helperCmdSetMonitor   byte = 7
 	helperCmdSetClipFiles byte = 8
 	helperCmdGetClipFiles byte = 9
+	helperCmdCaptureDiff  byte = 10
+	helperCmdLock         byte = 11
+	helperCmdBlockInput   byte = 12
 
 	cfHDrop        = 15
 	gmemMoveable   = 0x0002
@@ -178,6 +183,8 @@ var (
 	procSendInput           = modUser32.NewProc("SendInput")
 	procEnumDisplayMonitors = modUser32.NewProc("EnumDisplayMonitors")
 	procGetMonitorInfoW     = modUser32.NewProc("GetMonitorInfoW")
+	procLockWorkStation     = modUser32.NewProc("LockWorkStation")
+	procBlockInput          = modUser32.NewProc("BlockInput")
 
 	procCreateCompatibleDC = modGdi32.NewProc("CreateCompatibleDC")
 	procDeleteDC           = modGdi32.NewProc("DeleteDC")
@@ -281,7 +288,14 @@ type desktopBackend interface {
 	SelectMonitor(index int) (int, int, error)
 	SetClipboardFiles(paths []string) error
 	GetClipboardFiles() ([]string, error)
+	LockScreen() error
+	SetLocalInputBlocked(blocked bool) error
+	RebootSystem() error
 	Close()
+}
+
+type diffCaptureBackend interface {
+	CaptureBGRADiff(dst []byte) (frame []byte, w, h int, unchanged bool, err error)
 }
 
 func currentSessionID() uint32 {
@@ -829,9 +843,35 @@ func (d *gdiDesktop) KeyEvent(down bool, keysym uint32) {
 	}
 }
 
+func (d *gdiDesktop) LockScreen() error {
+	r1, _, err := procLockWorkStation.Call()
+	if r1 == 0 {
+		return fmt.Errorf("LockWorkStation: %v", err)
+	}
+	return nil
+}
+
+func (d *gdiDesktop) SetLocalInputBlocked(blocked bool) error {
+	var flag uintptr
+	if blocked {
+		flag = 1
+	}
+	r1, _, err := procBlockInput.Call(flag)
+	if r1 == 0 && blocked {
+		return fmt.Errorf("BlockInput (нужны права администратора/SYSTEM): %v", err)
+	}
+	return nil
+}
+
+func (d *gdiDesktop) RebootSystem() error {
+	cmd := exec.Command("shutdown", "/r", "/t", "5", "/c", "Перезагрузка по команде администратора Дескпорт")
+	return cmd.Start()
+}
+
 func (d *gdiDesktop) Close() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	_, _, _ = procBlockInput.Call(0)
 	d.releaseSurface()
 }
 
@@ -1267,6 +1307,114 @@ func (c *helperDesktopClient) GetClipboardFiles() ([]string, error) {
 	return paths, nil
 }
 
+func (c *helperDesktopClient) CaptureBGRADiff(dst []byte) ([]byte, int, int, bool, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return nil, 0, 0, false, io.EOF
+	}
+	_ = c.conn.SetDeadline(time.Now().Add(5 * time.Second))
+	if _, err := c.conn.Write([]byte{helperCmdCaptureDiff}); err != nil {
+		return nil, 0, 0, false, err
+	}
+	var hdr [20]byte
+	if _, err := io.ReadFull(c.conn, hdr[:]); err != nil {
+		return nil, 0, 0, false, err
+	}
+	w := int(binary.BigEndian.Uint32(hdr[0:4]))
+	h := int(binary.BigEndian.Uint32(hdr[4:8]))
+	y0 := int(binary.BigEndian.Uint32(hdr[8:12]))
+	rows := int(binary.BigEndian.Uint32(hdr[12:16]))
+	n := int(binary.BigEndian.Uint32(hdr[16:20]))
+	if w <= 0 || h <= 0 {
+		return nil, 0, 0, false, errors.New("ошибка захвата экрана в интерактивной сессии")
+	}
+	total := w * h * 4
+	if rows == 0 && n == 0 {
+		_ = c.conn.SetDeadline(time.Time{})
+		c.width = w
+		c.height = h
+		return dst, w, h, true, nil
+	}
+	if y0 < 0 || rows <= 0 || y0+rows > h || n != rows*w*4 {
+		return nil, 0, 0, false, errors.New("некорректный фрагмент кадра от помощника")
+	}
+	if cap(dst) < total {
+		dst = make([]byte, total)
+	} else {
+		dst = dst[:total]
+	}
+	off := y0 * w * 4
+	if _, err := io.ReadFull(c.conn, dst[off:off+n]); err != nil {
+		return nil, 0, 0, false, err
+	}
+	_ = c.conn.SetDeadline(time.Time{})
+	c.width = w
+	c.height = h
+	return dst, w, h, false, nil
+}
+
+func (c *helperDesktopClient) LockScreen() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return io.EOF
+	}
+	_ = c.conn.SetDeadline(time.Now().Add(5 * time.Second))
+	defer c.conn.SetDeadline(time.Time{})
+	if _, err := c.conn.Write([]byte{helperCmdLock}); err != nil {
+		return err
+	}
+	var errLenBuf [4]byte
+	if _, err := io.ReadFull(c.conn, errLenBuf[:]); err != nil {
+		return err
+	}
+	errLen := binary.BigEndian.Uint32(errLenBuf[:])
+	if errLen > 0 && errLen < 65536 {
+		msg := make([]byte, errLen)
+		if _, err := io.ReadFull(c.conn, msg); err != nil {
+			return err
+		}
+		return errors.New(string(msg))
+	}
+	return nil
+}
+
+func (c *helperDesktopClient) SetLocalInputBlocked(blocked bool) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return nil
+	}
+	_ = c.conn.SetDeadline(time.Now().Add(5 * time.Second))
+	defer c.conn.SetDeadline(time.Time{})
+	var b byte
+	if blocked {
+		b = 1
+	}
+	if _, err := c.conn.Write([]byte{helperCmdBlockInput, b}); err != nil {
+		return err
+	}
+	var errLenBuf [4]byte
+	if _, err := io.ReadFull(c.conn, errLenBuf[:]); err != nil {
+		return err
+	}
+	errLen := binary.BigEndian.Uint32(errLenBuf[:])
+	if errLen > 0 && errLen < 65536 {
+		msg := make([]byte, errLen)
+		if _, err := io.ReadFull(c.conn, msg); err != nil {
+			return err
+		}
+		return errors.New(string(msg))
+	}
+	return nil
+}
+
+func (c *helperDesktopClient) RebootSystem() error {
+	cmd := exec.Command("shutdown", "/r", "/t", "5", "/c", "Перезагрузка по команде администратора Дескпорт")
+	return cmd.Start()
+}
+
 func (c *helperDesktopClient) Close() {
 	c.mu.Lock()
 	if c.closed {
@@ -1307,6 +1455,8 @@ func runDesktopHelper(addr, token string) error {
 	}
 
 	var frameBuf []byte
+	var prevFrame []byte
+	var prevW, prevH int
 	var cmd [1]byte
 	for {
 		if _, err := io.ReadFull(conn, cmd[:]); err != nil {
@@ -1335,6 +1485,69 @@ func runDesktopHelper(addr, token string) error {
 			binary.BigEndian.PutUint32(hdr[0:4], uint32(w))
 			binary.BigEndian.PutUint32(hdr[4:8], uint32(h))
 			binary.BigEndian.PutUint32(hdr[8:12], uint32(len(pixels)))
+			if _, err := conn.Write(hdr[:]); err != nil {
+				return nil
+			}
+			if _, err := conn.Write(pixels); err != nil {
+				return nil
+			}
+		case helperCmdCaptureDiff:
+			pixels, w, h, capErr := desk.CaptureBGRA(frameBuf)
+			var hdr [20]byte
+			if capErr != nil {
+				log.Printf("desktop-helper: capture-diff error: %v", capErr)
+				if _, err := conn.Write(hdr[:]); err != nil {
+					return nil
+				}
+				continue
+			}
+			frameBuf = pixels
+			binary.BigEndian.PutUint32(hdr[0:4], uint32(w))
+			binary.BigEndian.PutUint32(hdr[4:8], uint32(h))
+			if prevW == w && prevH == h && len(prevFrame) == len(pixels) {
+				stride := w * 4
+				minY, maxY := -1, -1
+				for y := 0; y < h; y++ {
+					off := y * stride
+					if !bytes.Equal(pixels[off:off+stride], prevFrame[off:off+stride]) {
+						if minY < 0 {
+							minY = y
+						}
+						maxY = y
+					}
+				}
+				if minY < 0 {
+					// Экран не изменился — отправляем только 20 байт заголовка
+					if _, err := conn.Write(hdr[:]); err != nil {
+						return nil
+					}
+					continue
+				}
+				rows := maxY - minY + 1
+				off := minY * stride
+				n := rows * stride
+				copy(prevFrame[off:off+n], pixels[off:off+n])
+				binary.BigEndian.PutUint32(hdr[8:12], uint32(minY))
+				binary.BigEndian.PutUint32(hdr[12:16], uint32(rows))
+				binary.BigEndian.PutUint32(hdr[16:20], uint32(n))
+				if _, err := conn.Write(hdr[:]); err != nil {
+					return nil
+				}
+				if _, err := conn.Write(pixels[off : off+n]); err != nil {
+					return nil
+				}
+				continue
+			}
+			if cap(prevFrame) < len(pixels) {
+				prevFrame = make([]byte, len(pixels))
+			} else {
+				prevFrame = prevFrame[:len(pixels)]
+			}
+			copy(prevFrame, pixels)
+			prevW, prevH = w, h
+			binary.BigEndian.PutUint32(hdr[8:12], 0)
+			binary.BigEndian.PutUint32(hdr[12:16], uint32(h))
+			binary.BigEndian.PutUint32(hdr[16:20], uint32(len(pixels)))
 			if _, err := conn.Write(hdr[:]); err != nil {
 				return nil
 			}
@@ -1371,6 +1584,8 @@ func runDesktopHelper(addr, token string) error {
 			}
 			idx := int(int32(binary.BigEndian.Uint32(p[:])))
 			w, h, _ := desk.SelectMonitor(idx)
+			// Сбрасываем кэш diff при смене монитора (даже если разрешение совпадает!)
+			prevW, prevH = 0, 0
 			var sz [8]byte
 			binary.BigEndian.PutUint32(sz[0:4], uint32(w))
 			binary.BigEndian.PutUint32(sz[4:8], uint32(h))
@@ -1417,9 +1632,45 @@ func runDesktopHelper(addr, token string) error {
 			if _, err := conn.Write(raw); err != nil {
 				return nil
 			}
+		case helperCmdLock:
+			var errStr string
+			if lErr := desk.LockScreen(); lErr != nil {
+				errStr = lErr.Error()
+			}
+			var outLen [4]byte
+			binary.BigEndian.PutUint32(outLen[:], uint32(len(errStr)))
+			if _, err := conn.Write(outLen[:]); err != nil {
+				return nil
+			}
+			if len(errStr) > 0 {
+				if _, err := conn.Write([]byte(errStr)); err != nil {
+					return nil
+				}
+			}
+		case helperCmdBlockInput:
+			var flag [1]byte
+			if _, err := io.ReadFull(conn, flag[:]); err != nil {
+				return nil
+			}
+			var errStr string
+			if bErr := desk.SetLocalInputBlocked(flag[0] != 0); bErr != nil {
+				errStr = bErr.Error()
+			}
+			var outLen [4]byte
+			binary.BigEndian.PutUint32(outLen[:], uint32(len(errStr)))
+			if _, err := conn.Write(outLen[:]); err != nil {
+				return nil
+			}
+			if len(errStr) > 0 {
+				if _, err := conn.Write([]byte(errStr)); err != nil {
+					return nil
+				}
+			}
 		case helperCmdQuit:
+			_ = desk.SetLocalInputBlocked(false)
 			return nil
 		default:
+			_ = desk.SetLocalInputBlocked(false)
 			return nil
 		}
 	}
