@@ -1,4 +1,4 @@
-; Установщик серверной части «Дескпорт» для Windows x64 (API + Консоль + hbbs/hbbr)
+; Установщик серверной части «Дескпорт» для Windows x64 (API + Консоль + VNC/WS-прокси)
 ; Собирается внутри Docker через makensis
 ; Поддерживает тихую установку: deskport-server-...-windows-x64-setup.exe /S
 
@@ -60,8 +60,6 @@ Section "Uninstall"
   RMDir /r "$INSTDIR\bin"
   Delete "$INSTDIR\server.cjs"
   Delete "$INSTDIR\start-server.cmd"
-  Delete "$INSTDIR\start-hbbs.cmd"
-  Delete "$INSTDIR\start-hbbr.cmd"
   Delete "$INSTDIR\server.env.example"
   Delete "$INSTDIR\BUILD_INFO.txt"
   Delete "$INSTDIR\install-service.ps1"

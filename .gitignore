@@ -8,4 +8,3 @@ coverage/
 !.env.example
 dist-clients/
 dist-server/
-dist-hbbs-x64/

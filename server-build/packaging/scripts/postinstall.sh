@@ -8,8 +8,8 @@ if ! id -u deskport >/dev/null 2>&1; then
   fi
 fi
 
-mkdir -p /etc/deskport /var/lib/deskport /var/lib/deskport/relay
-chmod 750 /etc/deskport /var/lib/deskport /var/lib/deskport/relay
+mkdir -p /etc/deskport /var/lib/deskport
+chmod 750 /etc/deskport /var/lib/deskport
 
 if [ ! -f /etc/deskport/server.env ] && [ -f /etc/deskport/server.env.example ]; then
   cp /etc/deskport/server.env.example /etc/deskport/server.env
@@ -27,12 +27,5 @@ fi
 
 if command -v systemctl >/dev/null 2>&1; then
   systemctl daemon-reload >/dev/null 2>&1 || true
-  systemctl enable deskport-hbbs.service deskport-hbbr.service deskport-server.service >/dev/null 2>&1 || true
-  systemctl restart deskport-hbbs.service deskport-hbbr.service >/dev/null 2>&1 || true
-fi
-
-if [ -f /var/lib/deskport/relay/id_ed25519.pub ]; then
-  echo "Deskport Relay Key (/var/lib/deskport/relay/id_ed25519.pub):"
-  cat /var/lib/deskport/relay/id_ed25519.pub
-  echo ""
+  systemctl enable deskport-server.service >/dev/null 2>&1 || true
 fi

@@ -33,14 +33,9 @@ New-Item -ItemType Directory -Force -Path $RelayDir | Out-Null
 if ((Resolve-Path $SourceDir).Path -ne (Resolve-Path $InstallDir).Path) {
     Copy-Item -Force (Join-Path $SourceDir "server.cjs") (Join-Path $InstallDir "server.cjs")
     Copy-Item -Force (Join-Path $SourceDir "start-server.cmd") (Join-Path $InstallDir "start-server.cmd")
-    Copy-Item -Force (Join-Path $SourceDir "start-hbbs.cmd") (Join-Path $InstallDir "start-hbbs.cmd")
-    Copy-Item -Force (Join-Path $SourceDir "start-hbbr.cmd") (Join-Path $InstallDir "start-hbbr.cmd")
     Copy-Item -Force (Join-Path $SourceDir "server.env.example") (Join-Path $InstallDir "server.env.example")
     Copy-Item -Force -Recurse (Join-Path $SourceDir "dist") (Join-Path $InstallDir "dist")
     Copy-Item -Force -Recurse (Join-Path $SourceDir "db") (Join-Path $InstallDir "db")
-    if (Test-Path (Join-Path $SourceDir "bin")) {
-        Copy-Item -Force -Recurse (Join-Path $SourceDir "bin") (Join-Path $InstallDir "bin")
-    }
 }
 
 $EnvPath = Join-Path $DataDir "server.env"
@@ -94,16 +89,7 @@ function Register-DeskportTask {
 
 Register-DeskportTask -Name "DeskportServer" -ScriptFile "start-server.cmd"
 
-if (Test-Path (Join-Path $InstallDir "bin\hbbs.exe")) {
-    Register-DeskportTask -Name "DeskportHbbs" -ScriptFile "start-hbbs.cmd"
-    Register-DeskportTask -Name "DeskportHbbr" -ScriptFile "start-hbbr.cmd"
-    Start-ScheduledTask -TaskName "DeskportHbbs" -ErrorAction SilentlyContinue
-    Start-Sleep -Seconds 1
-    Start-ScheduledTask -TaskName "DeskportHbbr" -ErrorAction SilentlyContinue
-}
-
-Write-Host "Серверная часть Дескпорт (x64 + hbbs/hbbr) установлена в: $InstallDir"
+Write-Host "Серверная часть Дескпорт (x64) установлена в: $InstallDir"
 Write-Host "Конфигурация окружения: $EnvPath"
 Write-Host "SQL-схема PostgreSQL:   $InstallDir\db\schema.sql"
-Write-Host "Публичный ключ Relay:   $RelayDir\id_ed25519.pub"
 Write-Host "После настройки PostgreSQL и server.env выполните: Start-ScheduledTask -TaskName DeskportServer"

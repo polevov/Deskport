@@ -5,8 +5,7 @@
 Внутри Docker-контейнера (`server-build/Dockerfile.builder`) выполняются:
 1. Сборка фронтенда (`npm run build` → `dist/`).
 2. Компиляция и упаковка бэкенда `server.ts` со всеми зависимостями (`express`, `pg`, `drizzle-orm`, `dotenv`) в единый автономный файл `server.cjs` через `esbuild` — целевым серверам **не нужны `node_modules` и доступ к npm**.
-3. Встраивание официальных 64-битных служб сигналинга и ретрансляции **`hbbs` + `hbbr`** (порты `21115–21119`) прямо в дистрибутивы для Linux и Windows (версия задаётся через `RUSTDESK_SERVER_VERSION`, по умолчанию `1.1.14`).
-4. Упаковка готового дистрибутива (`server.cjs` + `dist/` + `db/schema.sql` + `bin/hbbs` + `bin/hbbr` + службы автозапуска) в нативные пакеты под **Windows x64**, **Linux Ubuntu x64** и **Linux openSUSE x64**, плюс генерация `SHA256SUMS.txt`.
+3. Упаковка готового дистрибутива (`server.cjs` + `dist/` + `db/schema.sql` + служба автозапуска `deskport-server`) в нативные пакеты под **Windows x64**, **Linux Ubuntu x64** и **Linux openSUSE x64**, плюс генерация `SHA256SUMS.txt`.
 
 ---
 
@@ -115,16 +114,12 @@ sudo apt-get update && sudo apt-get install -y nodejs ./deskport-server_1.4.0_am
 # 2. Инициализация схемы БД PostgreSQL
 psql -h 127.0.0.1 -U deskport_admin -d deskport -f /opt/deskport/db/schema.sql
 
-# 3. Заполнение /etc/deskport/server.env (SQL_*, RELAY_PUBLIC_HOST=192.168.10.50:21117, AGENT_ENROLLMENT_TOKEN)
+# 3. Заполнение /etc/deskport/server.env (SQL_*, AGENT_ENROLLMENT_TOKEN)
 sudo nano /etc/deskport/server.env
 
-# 4. Перезапуск всех 3 встроенных служб (API/консоль + hbbs + hbbr)
-sudo systemctl enable --now deskport-hbbs.service deskport-hbbr.service deskport-server.service
-sudo systemctl restart deskport-hbbs.service deskport-hbbr.service deskport-server.service
-sudo systemctl status deskport-server deskport-hbbs deskport-hbbr --no-pager
-
-# 5. Получить публичный ключ для поля Key в клиентах RustDesk
-sudo cat /var/lib/deskport/relay/id_ed25519.pub
+# 4. Запуск службы сервера
+sudo systemctl enable --now deskport-server.service
+sudo systemctl status deskport-server --no-pager
 ```
 
 ### 4.2. Linux openSUSE x64 (`x86_64`)
@@ -133,20 +128,19 @@ sudo cat /var/lib/deskport/relay/id_ed25519.pub
 # 1. Установка RPM-пакета
 sudo zypper --no-gpg-checks install -y nodejs22 ./deskport-server-1.4.0-1.opensuse.x86_64.rpm
 
-# 2. Применение SQL-схемы и настройка /etc/deskport/server.env (укажите RELAY_PUBLIC_HOST)
+# 2. Применение SQL-схемы и настройка /etc/deskport/server.env
 psql -h 127.0.0.1 -U deskport_admin -d deskport -f /opt/deskport/db/schema.sql
 sudo nano /etc/deskport/server.env
 
-# 3. Запуск всех 3 служб и вывод публичного ключа
-sudo systemctl enable --now deskport-hbbs.service deskport-hbbr.service deskport-server.service
-sudo systemctl status deskport-server deskport-hbbs deskport-hbbr --no-pager
-sudo cat /var/lib/deskport/relay/id_ed25519.pub
+# 3. Запуск службы сервера
+sudo systemctl enable --now deskport-server.service
+sudo systemctl status deskport-server --no-pager
 ```
 
 ### 4.3. Windows Server / Windows 10/11 (x64)
 
 1. Установите **Node.js 22 LTS (x64)** и убедитесь, что `node.exe` доступен в системном `PATH`.
-2. Запустите установщик от имени администратора (поддерживается тихий режим `/S` — задачи `DeskportHbbs` и `DeskportHbbr` регистрируются и запускаются автоматически):
+2. Запустите установщик от имени администратора (поддерживается тихий режим `/S` — задача `DeskportServer` регистрируется автоматически):
    ```powershell
    .\deskport-server-1.4.0-windows-x64-setup.exe /S
    ```
@@ -154,10 +148,9 @@ sudo cat /var/lib/deskport/relay/id_ed25519.pub
    ```powershell
    psql -h 127.0.0.1 -U deskport_admin -d deskport -f "$env:ProgramFiles\Deskport Server\db\schema.sql"
    ```
-4. Отредактируйте `C:\ProgramData\DeskportServer\server.env` (укажите `SQL_*` и `RELAY_PUBLIC_HOST`), запустите `DeskportServer` и получите ключ:
+4. Отредактируйте `C:\ProgramData\DeskportServer\server.env` (укажите `SQL_*` и `AGENT_ENROLLMENT_TOKEN`) и запустите `DeskportServer`:
    ```powershell
    Start-ScheduledTask -TaskName "DeskportServer"
-   Get-Content "$env:ProgramData\DeskportServer\relay\id_ed25519.pub"
    ```
 
 ---

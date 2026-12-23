@@ -1,7 +1,7 @@
 [Unit]
 Description=Deskport Management Console Server (x64)
 After=network-online.target postgresql.service
-Wants=network-online.target deskport-hbbs.service deskport-hbbr.service
+Wants=network-online.target
 
 [Service]
 Type=simple
