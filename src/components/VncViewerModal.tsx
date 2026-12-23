@@ -45,9 +45,15 @@ export function VncViewerModal({
   const rfbRef = useRef<RFB | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const ticketRef = useRef<VncTicketResponse | null>(null);
+  const reconnectDeadlineRef = useRef<number>(0);
+  const reconnectTimerRef = useRef<number | null>(null);
+  const reconnectTickRef = useRef<number | null>(null);
+  const everConnectedRef = useRef<boolean>(false);
+  const isAutoRetryRef = useRef<boolean>(false);
 
   const [state, setState] = useState<ConnectionState>('authorizing');
   const [statusMessage, setStatusMessage] = useState('Проверка прав в матрице доступа...');
+  const [reconnectLeftSec, setReconnectLeftSec] = useState<number>(0);
   const [ticketInfo, setTicketInfo] = useState<VncTicketResponse | null>(null);
   const [scaleViewport, setScaleViewport] = useState(true);
   const [manualViewOnly, setManualViewOnly] = useState(false);
@@ -59,6 +65,17 @@ export function VncViewerModal({
   const [clipboardNotice, setClipboardNotice] = useState<string | null>(null);
   const [remoteClipUpdated, setRemoteClipUpdated] = useState(false);
   const [attempt, setAttempt] = useState(0);
+
+  const clearReconnectTimers = useCallback(() => {
+    if (reconnectTimerRef.current !== null) {
+      window.clearTimeout(reconnectTimerRef.current);
+      reconnectTimerRef.current = null;
+    }
+    if (reconnectTickRef.current !== null) {
+      window.clearInterval(reconnectTickRef.current);
+      reconnectTickRef.current = null;
+    }
+  }, []);
 
   const cleanupRfb = useCallback(() => {
     const instance = rfbRef.current;
@@ -94,10 +111,58 @@ export function VncViewerModal({
   useEffect(() => {
     if (!device) return;
     let cancelled = false;
+    const isAutoRetry = isAutoRetryRef.current;
+    isAutoRetryRef.current = false;
 
+    const scheduleReconnect = (finalErrorMsg: string) => {
+      clearReconnectTimers();
+      if (cancelled) return;
+      if (reconnectDeadlineRef.current === 0) {
+        reconnectDeadlineRef.current = Date.now() + 60_000;
+      }
+      const leftMs = reconnectDeadlineRef.current - Date.now();
+      if (leftMs <= 0) {
+        reconnectDeadlineRef.current = 0;
+        setReconnectLeftSec(0);
+        setState('error');
+        setStatusMessage(finalErrorMsg);
+        return;
+      }
+      const updateLeft = () => {
+        const sec = Math.max(0, Math.ceil((reconnectDeadlineRef.current - Date.now()) / 1000));
+        setReconnectLeftSec(sec);
+        setStatusMessage(`Связь потеряна. Повторное подключение… (осталось ${sec} с)`);
+      };
+      setState('connecting');
+      updateLeft();
+      reconnectTickRef.current = window.setInterval(() => {
+        if (cancelled || reconnectDeadlineRef.current === 0) {
+          clearReconnectTimers();
+          return;
+        }
+        updateLeft();
+      }, 500);
+      reconnectTimerRef.current = window.setTimeout(() => {
+        clearReconnectTimers();
+        if (cancelled) return;
+        isAutoRetryRef.current = true;
+        setAttempt((a) => a + 1);
+      }, Math.min(3_000, leftMs));
+    };
+
+    clearReconnectTimers();
     cleanupRfb();
-    setState('authorizing');
-    setStatusMessage('Проверка прав в матрице доступа и выпуск одноразового тикета...');
+    if (!isAutoRetry) {
+      reconnectDeadlineRef.current = 0;
+      setReconnectLeftSec(0);
+      setState('authorizing');
+      setStatusMessage('Проверка прав в матрице доступа и выпуск одноразового тикета...');
+    } else {
+      const sec = Math.max(0, Math.ceil((reconnectDeadlineRef.current - Date.now()) / 1000));
+      setReconnectLeftSec(sec);
+      setState('connecting');
+      setStatusMessage(`Повторное подключение… (осталось ${sec} с)`);
+    }
     setTicketInfo(null);
     ticketRef.current = null;
     setElapsedSec(0);
@@ -163,6 +228,10 @@ export function VncViewerModal({
 
         rfb.addEventListener('connect', () => {
           if (cancelled) return;
+          everConnectedRef.current = true;
+          reconnectDeadlineRef.current = 0;
+          setReconnectLeftSec(0);
+          clearReconnectTimers();
           setState('connected');
           setStatusMessage('');
           onSessionChanged?.();
@@ -173,12 +242,19 @@ export function VncViewerModal({
           const custom = evt as CustomEvent<{ clean?: boolean }>;
           rfbRef.current = null;
           if (custom.detail?.clean) {
+            reconnectDeadlineRef.current = 0;
+            setReconnectLeftSec(0);
             setState('disconnected');
             setStatusMessage('Сеанс завершён.');
           } else {
             const fallbackMsg = lastRfbFailReason
               ? `Ошибка RFB: ${lastRfbFailReason} (${ticketRes.target.hostname}, ${ticketRes.target.ipAddress}:${ticketRes.target.vncPort})`
               : `Не удалось установить RFB-сеанс с ${ticketRes.target.hostname} (${ticketRes.target.ipAddress}:${ticketRes.target.vncPort}). Убедитесь, что сервер Дескпорт находится в одной локальной сети с ПК и хост-агент запущен.`;
+            if (everConnectedRef.current || isAutoRetry) {
+              scheduleReconnect(fallbackMsg);
+              onSessionChanged?.();
+              return;
+            }
             setState('error');
             setStatusMessage(fallbackMsg);
             // Fetch exact proxy error recorded for this session (e.g., TLS fingerprint mismatch, refused, timeout)
@@ -214,6 +290,10 @@ export function VncViewerModal({
         rfb.addEventListener('securityfailure', (evt: Event) => {
           if (cancelled) return;
           const custom = evt as CustomEvent<{ reason?: string }>;
+          everConnectedRef.current = false;
+          reconnectDeadlineRef.current = 0;
+          setReconnectLeftSec(0);
+          clearReconnectTimers();
           setState('error');
           setStatusMessage(
             custom.detail?.reason ||
@@ -235,20 +315,27 @@ export function VncViewerModal({
         rfbRef.current = rfb;
       } catch (err) {
         if (cancelled) return;
-        setState('error');
-        setStatusMessage(
+        const errMsg =
           err instanceof Error
             ? err.message
-            : 'Не удалось авторизовать VNC-подключение.'
-        );
+            : 'Не удалось авторизовать VNC-подключение.';
+        if (isAutoRetry && reconnectDeadlineRef.current > Date.now()) {
+          scheduleReconnect(errMsg);
+          return;
+        }
+        reconnectDeadlineRef.current = 0;
+        setReconnectLeftSec(0);
+        setState('error');
+        setStatusMessage(errMsg);
       }
     })();
 
     return () => {
       cancelled = true;
+      clearReconnectTimers();
       cleanupRfb();
     };
-  }, [device, attempt, cleanupRfb, onSessionChanged]);
+  }, [device, attempt, cleanupRfb, clearReconnectTimers, onSessionChanged]);
 
   // Apply live scaling changes
   useEffect(() => {
@@ -409,9 +496,9 @@ export function VncViewerModal({
                 aria-label="Качество изображения"
                 title="Качество изображения для медленных соединений"
               >
-                <option value="high">Качество: Высокое</option>
-                <option value="medium">Качество: Среднее</option>
-                <option value="low">Качество: Эконом</option>
+                <option value="high">Качество: Высокое (без потерь)</option>
+                <option value="medium">Качество: Среднее (JPEG)</option>
+                <option value="low">Качество: Эконом (JPEG)</option>
               </select>
 
               {canControl && (
@@ -532,6 +619,31 @@ export function VncViewerModal({
                       <span>Одноразовый тикет выдан</span>
                       <span>·</span>
                       <span>{ticketInfo.target.ipAddress}:{ticketInfo.target.vncPort}</span>
+                    </div>
+                  )}
+                  {reconnectLeftSec > 0 && (
+                    <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          clearReconnectTimers();
+                          isAutoRetryRef.current = false;
+                          reconnectDeadlineRef.current = 0;
+                          setReconnectLeftSec(0);
+                          setAttempt((a) => a + 1);
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-md bg-[#0052a5] px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-[#003d7d]"
+                      >
+                        <RefreshCw className="h-3.5 w-3.5" />
+                        Повторить сейчас
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleClose}
+                        className="rounded-md border border-[#2a3f5f] bg-transparent px-4 py-2 text-xs font-medium text-slate-200 transition-colors hover:bg-[#16253d]"
+                      >
+                        Отменить
+                      </button>
                     </div>
                   )}
                 </>

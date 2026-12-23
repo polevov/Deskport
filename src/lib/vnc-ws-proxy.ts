@@ -87,6 +87,8 @@ function createDeskportWebRfbFilter(onOutput: (chunk: Buffer) => void) {
     | 'rect_raw'
     | 'rect_jpeg_len'
     | 'rect_jpeg_body'
+    | 'rect_tight_ctl'
+    | 'rect_tight_len'
     | 'cut_hdr'
     | 'cut_body'
     | 'passthrough';
@@ -95,6 +97,8 @@ function createDeskportWebRfbFilter(onOutput: (chunk: Buffer) => void) {
   let pending: Buffer = Buffer.alloc(0);
   let remaining = 0;
   let rectsLeft = 0;
+  let tightLen = 0;
+  let tightShift = 0;
   let bytesPerPixel = 4;
   let dropped249 = 0;
   let lastMsgType: number | null = null;
@@ -244,8 +248,10 @@ function createDeskportWebRfbFilter(onOutput: (chunk: Buffer) => void) {
           } else {
             advanceRect();
           }
-        } else if (enc === -1000) {
+        } else if (enc === -1000 || enc === 6) {
           phase = 'rect_jpeg_len';
+        } else if (enc === 7) {
+          phase = 'rect_tight_ctl';
         } else {
           phase = 'passthrough';
         }
@@ -272,6 +278,39 @@ function createDeskportWebRfbFilter(onOutput: (chunk: Buffer) => void) {
         off += take;
         remaining -= take;
         if (remaining === 0) advanceRect();
+      } else if (phase === 'rect_tight_ctl') {
+        const ctl = buf[off];
+        emitSlice(off, off + 1);
+        off += 1;
+        const mode = ctl >> 4;
+        if (mode === 0x09) {
+          tightLen = 0;
+          tightShift = 0;
+          phase = 'rect_tight_len';
+        } else if (mode === 0x08) {
+          remaining = 3;
+          phase = 'rect_raw';
+        } else {
+          phase = 'passthrough';
+        }
+      } else if (phase === 'rect_tight_len') {
+        const b = buf[off];
+        emitSlice(off, off + 1);
+        off += 1;
+        if (tightShift < 14) {
+          tightLen |= (b & 0x7f) << tightShift;
+          tightShift += 7;
+          if ((b & 0x80) === 0) {
+            remaining = tightLen;
+            if (remaining > 0) phase = 'rect_jpeg_body';
+            else advanceRect();
+          }
+        } else {
+          tightLen |= b << 14;
+          remaining = tightLen;
+          if (remaining > 0) phase = 'rect_jpeg_body';
+          else advanceRect();
+        }
       } else if (phase === 'cut_hdr') {
         if (avail < 7) break;
         const len = buf.readInt32BE(off + 3);

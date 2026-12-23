@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"compress/zlib"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -906,6 +907,26 @@ func encodeRectJPEG(srcBGRA []byte, srcW, x0, y0, rectW, rectH, quality int, img
 	return img, buf.Bytes(), nil
 }
 
+// appendTightCompactLen кодирует длину полезной нагрузки по спецификации RFB Tight (1–3 байта).
+func appendTightCompactLen(dst []byte, n int) []byte {
+	b := byte(n & 0x7F)
+	n >>= 7
+	if n > 0 {
+		b |= 0x80
+		dst = append(dst, b)
+		b = byte(n & 0x7F)
+		n >>= 7
+		if n > 0 {
+			b |= 0x80
+			dst = append(dst, b)
+			dst = append(dst, byte(n&0xFF))
+			return dst
+		}
+		return append(dst, b)
+	}
+	return append(dst, b)
+}
+
 // handleVNCConnection обрабатывает входящее соединение:
 // 1. Читает строку "DESKPORT-TICKET <token>\n"
 // 2. Атомарно гасит билет в брокере /api/vnc/tickets/verify
@@ -1047,11 +1068,17 @@ func handleVNCConnection(
 		writeMu        sync.Mutex
 		stateMu        sync.Mutex
 		curPF          = pf
-		supportsResize bool
-		supportsJPEG   bool
-		qualityMode    = "raw"
-		jpegQuality    = 75
-		minIntervalMs  = 40
+		supportsResize   bool
+		supportsJPEG     bool
+		supportsTight    bool
+		supportsZlib     bool
+		supportsDPZlib   bool
+		hasDPQuality     bool
+		rfbQualityLevel  = 6
+		rfbCompressLevel = 2
+		qualityMode      = "raw"
+		jpegQuality      = 75
+		minIntervalMs    = 40
 		pendingFull    bool
 		pendingInc     bool
 		cursorX        int
@@ -1132,6 +1159,10 @@ func handleVNCConnection(
 			encBuf       []byte
 			jpgImg       *image.RGBA
 			jpgBuf       bytes.Buffer
+			zStreamBuf   bytes.Buffer
+			zStream      *zlib.Writer
+			zRectBuf     bytes.Buffer
+			tightHdrBuf  [4]byte
 			curW         = fbW
 			curH         = fbH
 			prevW        int
@@ -1159,7 +1190,13 @@ func handleVNCConnection(
 				wantFull := pendingFull
 				activePF := curPF
 				canResize := supportsResize
-				wantJPEG := qualityMode == "jpeg" && supportsJPEG
+				hasDPJPEG := supportsJPEG
+				hasTight := supportsTight
+				hasStdZlib := supportsZlib
+				hasDPZlib := supportsDPZlib
+				wantMode := qualityMode
+				wantJPEG := wantMode == "jpeg" && (hasDPJPEG || hasTight)
+				wantZlib := !wantJPEG && activePF.bpp == 32 && (hasDPZlib || hasStdZlib)
 				activeJPEGQ := jpegQuality
 				activeIntervalMs := minIntervalMs
 				curX := cursorX
@@ -1299,7 +1336,7 @@ func handleVNCConnection(
 					lastCursorX, lastCursorY, hasLastCur = curX, curY, true
 				} else {
 					bandHeight := 64
-					if wantJPEG {
+					if wantJPEG || wantZlib {
 						bandHeight = 128
 					}
 					rects = make([]dirtyRect, 0, (sendH+bandHeight-1)/bandHeight)
@@ -1358,26 +1395,96 @@ func handleVNCConnection(
 							var jErr error
 							jpgImg, jpgBytes, jErr = encodeRectJPEG(curFrame, w, r.x, r.y, r.w, r.h, activeJPEGQ, jpgImg, &jpgBuf)
 							if jErr == nil && len(jpgBytes) > 0 {
-								encCode := dpEncJPEG
-								binary.BigEndian.PutUint32(rectHdr[8:12], uint32(encCode))
-								if _, wErr = conn.Write(rectHdr[:]); wErr != nil {
-									break
+								if hasDPJPEG {
+									binary.BigEndian.PutUint32(rectHdr[8:12], uint32(dpEncJPEG))
+									if _, wErr = conn.Write(rectHdr[:]); wErr != nil {
+										break
+									}
+									binary.BigEndian.PutUint32(lenHdr[:], uint32(len(jpgBytes)))
+									if _, wErr = conn.Write(lenHdr[:]); wErr != nil {
+										break
+									}
+									if _, wErr = conn.Write(jpgBytes); wErr != nil {
+										break
+									}
+									continue
+								} else if hasTight && len(jpgBytes) <= 0x3FFFFF {
+									// Стандартный RFB Tight (код 7) с JPEG subencoding (0x90) и compact length (1–3 байта)
+									binary.BigEndian.PutUint32(rectHdr[8:12], uint32(rfbEncTight))
+									if _, wErr = conn.Write(rectHdr[:]); wErr != nil {
+										break
+									}
+									tHdr := appendTightCompactLen(append(tightHdrBuf[:0], 0x90), len(jpgBytes))
+									if _, wErr = conn.Write(tHdr); wErr != nil {
+										break
+									}
+									if _, wErr = conn.Write(jpgBytes); wErr != nil {
+										break
+									}
+									continue
 								}
-								binary.BigEndian.PutUint32(lenHdr[:], uint32(len(jpgBytes)))
-								if _, wErr = conn.Write(lenHdr[:]); wErr != nil {
-									break
-								}
-								if _, wErr = conn.Write(jpgBytes); wErr != nil {
-									break
-								}
-								continue
 							}
 						}
+
+						encBuf = encodeRectPixels(curFrame, w, r.x, r.y, r.w, r.h, activePF, encBuf)
+						if activePF.bpp == 32 && (hasDPZlib || hasStdZlib) {
+							if hasDPZlib {
+								zRectBuf.Reset()
+								zw, zErr := zlib.NewWriterLevel(&zRectBuf, zlib.BestSpeed)
+								if zErr == nil {
+									_, zErr = zw.Write(encBuf)
+									if cErr := zw.Close(); zErr == nil {
+										zErr = cErr
+									}
+								}
+								if zErr == nil && zRectBuf.Len() > 0 && zRectBuf.Len() < len(encBuf) {
+									binary.BigEndian.PutUint32(rectHdr[8:12], uint32(dpEncZlib))
+									if _, wErr = conn.Write(rectHdr[:]); wErr != nil {
+										break
+									}
+									binary.BigEndian.PutUint32(lenHdr[:], uint32(zRectBuf.Len()))
+									if _, wErr = conn.Write(lenHdr[:]); wErr != nil {
+										break
+									}
+									if _, wErr = conn.Write(zRectBuf.Bytes()); wErr != nil {
+										break
+									}
+									continue
+								}
+							} else if hasStdZlib {
+								if zStream == nil {
+									zStream, _ = zlib.NewWriterLevel(&zStreamBuf, zlib.BestSpeed)
+								}
+								if zStream != nil {
+									zStreamBuf.Reset()
+									if _, zErr := zStream.Write(encBuf); zErr != nil {
+										wErr = zErr
+										break
+									}
+									if zErr := zStream.Flush(); zErr != nil {
+										wErr = zErr
+										break
+									}
+									binary.BigEndian.PutUint32(rectHdr[8:12], uint32(rfbEncZlib))
+									if _, wErr = conn.Write(rectHdr[:]); wErr != nil {
+										break
+									}
+									binary.BigEndian.PutUint32(lenHdr[:], uint32(zStreamBuf.Len()))
+									if _, wErr = conn.Write(lenHdr[:]); wErr != nil {
+										break
+									}
+									if _, wErr = conn.Write(zStreamBuf.Bytes()); wErr != nil {
+										break
+									}
+									continue
+								}
+							}
+						}
+
 						binary.BigEndian.PutUint32(rectHdr[8:12], 0) // Raw encoding
 						if _, wErr = conn.Write(rectHdr[:]); wErr != nil {
 							break
 						}
-						encBuf = encodeRectPixels(curFrame, w, r.x, r.y, r.w, r.h, activePF, encBuf)
 						if _, wErr = conn.Write(encBuf); wErr != nil {
 							break
 						}
@@ -1457,18 +1564,70 @@ func handleVNCConnection(
 				}
 				hasResize := false
 				hasJPEG := false
+				hasDPZlib := false
+				hasTight := false
+				hasZlib := false
+				stateMu.Lock()
+				qLvl := rfbQualityLevel
+				cLvl := rfbCompressLevel
+				stateMu.Unlock()
 				for i := 0; i < count; i++ {
 					code := int32(binary.BigEndian.Uint32(encBytes[i*4 : i*4+4]))
-					if code == -223 {
+					switch {
+					case code == -223:
 						hasResize = true
-					} else if code == dpEncJPEG {
+					case code == dpEncJPEG:
 						hasJPEG = true
+					case code == dpEncZlib:
+						hasDPZlib = true
+					case code == rfbEncTight:
+						hasTight = true
+					case code == rfbEncZlib:
+						hasZlib = true
+					case code >= -32 && code <= -23:
+						qLvl = int(code + 32)
+					case code >= -256 && code <= -247:
+						cLvl = int(code + 256)
 					}
 				}
 				stateMu.Lock()
 				supportsResize = hasResize
 				supportsJPEG = hasJPEG
+				supportsDPZlib = hasDPZlib
+				supportsTight = hasTight
+				supportsZlib = hasZlib
+				rfbQualityLevel = qLvl
+				rfbCompressLevel = cLvl
+				if !hasDPQuality {
+					// Стандартный RFB-клиент (например, noVNC): автоматически включаем Zlib или Tight JPEG
+					jq := 20 + qLvl*8
+					if jq > 92 {
+						jq = 92
+					}
+					iv := 40
+					if cLvl >= 6 {
+						iv = 120
+					} else if cLvl >= 3 {
+						iv = 60
+					}
+					mode := "raw"
+					if qLvl >= 9 && cLvl == 0 && hasZlib {
+						mode = "zlib"
+					} else if hasTight {
+						mode = "jpeg"
+					} else if hasZlib {
+						mode = "zlib"
+					}
+					qualityMode = mode
+					jpegQuality = jq
+					minIntervalMs = iv
+				}
+				activeMode := qualityMode
+				activeJQ := jpegQuality
+				activeIV := minIntervalMs
 				stateMu.Unlock()
+				log.Printf("vnc[%s]: SetEncodings mode=%s tight=%v zlib=%v dpJPEG=%v dpZlib=%v qLvl=%d cLvl=%d jpegQ=%d interval=%dms",
+					conn.RemoteAddr(), activeMode, hasTight, hasZlib, hasJPEG, hasDPZlib, qLvl, cLvl, activeJQ, activeIV)
 			}
 		case 3: // FramebufferUpdateRequest (9 байт)
 			req := make([]byte, 9)
@@ -1542,6 +1701,8 @@ func handleVNCConnection(
 					mode := "raw"
 					if strings.EqualFold(q.Mode, "jpeg") {
 						mode = "jpeg"
+					} else if strings.EqualFold(q.Mode, "zlib") {
+						mode = "zlib"
 					}
 					jq := q.JPEGQuality
 					if jq < 20 {
@@ -1556,6 +1717,7 @@ func handleVNCConnection(
 						iv = 400
 					}
 					stateMu.Lock()
+					hasDPQuality = true
 					qualityMode = mode
 					jpegQuality = jq
 					minIntervalMs = iv

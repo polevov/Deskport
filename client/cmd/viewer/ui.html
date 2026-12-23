@@ -419,6 +419,10 @@
   if (TOKEN) sessionStorage.setItem('dp_token', TOKEN);
 
   const DP_ENC_JPEG = -1000;
+  const DP_ENC_ZLIB = -1001;
+  const HAS_DEFLATE = typeof DecompressionStream !== 'undefined';
+  const RECONNECT_WINDOW_MS = 60 * 1000;
+  const RECONNECT_INTERVAL_MS = 3 * 1000;
   const DP_MSG_TYPE = 249;
   const DP_SUB_QUALITY = 1;
   const DP_SUB_MONITOR_LIST = 8;
@@ -438,14 +442,14 @@
 
   const FILE_CHUNK_SIZE = 64 * 1024;
   const QUALITY_PRESETS = {
-    raw:      { mode: 'raw',  jpegQuality: 90, minIntervalMs: 40 },
+    raw:      { mode: 'zlib', jpegQuality: 90, minIntervalMs: 40 },
     balanced: { mode: 'jpeg', jpegQuality: 75, minIntervalMs: 70 },
     low:      { mode: 'jpeg', jpegQuality: 45, minIntervalMs: 140 },
     ultra:    { mode: 'jpeg', jpegQuality: 22, minIntervalMs: 260 },
   };
   const DEFAULT_QUALITY = (() => {
-    const saved = localStorage.getItem('dp_quality_preset') || 'raw';
-    return QUALITY_PRESETS[saved] ? saved : 'raw';
+    const saved = localStorage.getItem('dp_quality_preset') || 'balanced';
+    return QUALITY_PRESETS[saved] ? saved : 'balanced';
   })();
 
   const $ = (id) => document.getElementById(id);
@@ -706,7 +710,7 @@
         <div class="vnc-controls">
           <select class="vnc-select hidden js-monitor" title="Выбор монитора на удалённом ПК"></select>
           <select class="vnc-select js-quality" title="Качество изображения для медленных соединений">
-            <option value="raw">Качество: Высокое (Raw)</option>
+            <option value="raw">Качество: Высокое (без потерь)</option>
             <option value="balanced">Качество: Среднее (JPEG 75)</option>
             <option value="low">Качество: Эконом (JPEG 45)</option>
             <option value="ultra">Качество: Мин. трафик (JPEG 22)</option>
@@ -793,12 +797,16 @@
       ws: null, fbW: 640, fbH: 360, mouseMask: 0, scaleFit: true,
       canControl: false, canClipFiles: false, viewOnly: false,
       qualityPreset: DEFAULT_QUALITY, connected: false, closedByUser: false,
+      everConnected: false, reconnectDeadline: 0, reconnectTimer: null, reconnectTick: null,
       drawChain: Promise.resolve(), remoteClipFiles: [],
       downloads: new Map(), uploads: new Map(),
       sendKey: null, sendPointer: null, sendDP: null, sendQuality: null,
       pushClipboardFiles: null, pullClipboardFiles: null,
       onFocus: () => { if (sess.connected) sess.canvas.focus(); },
       cleanup: () => {
+        if (sess.reconnectTimer) { clearTimeout(sess.reconnectTimer); sess.reconnectTimer = null; }
+        if (sess.reconnectTick) { clearInterval(sess.reconnectTick); sess.reconnectTick = null; }
+        sess.reconnectDeadline = 0;
         if (sess.ws) { const ws = sess.ws; sess.ws = null; try { ws.close(); } catch (_) {} }
         if (document.fullscreenElement === sess.stageEl) document.exitFullscreen().catch(() => {});
       },
@@ -863,7 +871,12 @@
 
     sess.disconnectBtn.onclick = () => closeTab(tabId);
     sess.backBtn.onclick = () => closeTab(tabId);
-    sess.retryBtn.onclick = () => startVncSession(sess);
+    sess.retryBtn.onclick = () => {
+      if (sess.reconnectTimer) { clearTimeout(sess.reconnectTimer); sess.reconnectTimer = null; }
+      if (sess.reconnectTick) { clearInterval(sess.reconnectTick); sess.reconnectTick = null; }
+      sess.reconnectDeadline = 0;
+      startVncSession(sess, false);
+    };
     sess.scaleBtn.onclick = () => {
       sess.scaleFit = !sess.scaleFit;
       sess.canvas.classList.toggle('fit', sess.scaleFit);
@@ -1000,19 +1013,71 @@
     startVncSession(sess);
   }
 
-  async function startVncSession(sess) {
+  function clearReconnectTimers(sess) {
+    if (sess.reconnectTimer) { clearTimeout(sess.reconnectTimer); sess.reconnectTimer = null; }
+    if (sess.reconnectTick) { clearInterval(sess.reconnectTick); sess.reconnectTick = null; }
+  }
+
+  function scheduleVncReconnect(sess, reasonText) {
+    clearReconnectTimers(sess);
+    if (!app.tabs.has(sess.id) || sess.closedByUser) return;
+    if (!sess.reconnectDeadline) {
+      sess.reconnectDeadline = Date.now() + RECONNECT_WINDOW_MS;
+    }
+    const leftMs = sess.reconnectDeadline - Date.now();
+    if (leftMs <= 0) {
+      sess.reconnectDeadline = 0;
+      sess.setStatus('Отключено', 'err');
+      sess.showOverlay(reasonText || 'Не удалось восстановить связь за 1 минуту.', true);
+      renderPeers();
+      return;
+    }
+    const updateCountdown = () => {
+      const sec = Math.max(0, Math.ceil((sess.reconnectDeadline - Date.now()) / 1000));
+      sess.setStatus(`Повтор (${sec} с)…`, '');
+      sess.showOverlay(`Связь потеряна. Повторное подключение… (осталось ${sec} с)`, true);
+    };
+    updateCountdown();
+    sess.reconnectTick = setInterval(() => {
+      if (!app.tabs.has(sess.id) || sess.closedByUser || !sess.reconnectDeadline) {
+        clearReconnectTimers(sess);
+        return;
+      }
+      updateCountdown();
+    }, 500);
+    sess.reconnectTimer = setTimeout(() => {
+      clearReconnectTimers(sess);
+      startVncSession(sess, true);
+    }, Math.min(RECONNECT_INTERVAL_MS, leftMs));
+    renderPeers();
+  }
+
+  async function startVncSession(sess, isAutoRetry = false) {
+    clearReconnectTimers(sess);
+    if (!isAutoRetry) sess.reconnectDeadline = 0;
     if (sess.ws) { const old = sess.ws; sess.ws = null; try { old.close(); } catch (_) {} }
     sess.connected = false; sess.closedByUser = false; sess.mouseMask = 0; sess.drawChain = Promise.resolve();
     sess.downloads.clear();
     for (const w of sess.uploads.values()) w.reject(new Error('Соединение сброшено'));
     sess.uploads.clear();
-    sess.setStatus('Запрос билета…', '');
-    sess.showOverlay('Запрос одноразового билета доступа…', false);
+    if (isAutoRetry && sess.reconnectDeadline) {
+      const sec = Math.max(0, Math.ceil((sess.reconnectDeadline - Date.now()) / 1000));
+      sess.setStatus(`Повтор (${sec} с)…`, '');
+      sess.showOverlay(`Переподключение… (осталось ${sec} с)`, true);
+    } else {
+      sess.setStatus('Запрос билета…', '');
+      sess.showOverlay('Запрос одноразового билета доступа…', false);
+    }
 
     let session;
     try {
       session = await api('/api/sessions', { method: 'POST', body: JSON.stringify({ deviceId: sess.peer.deviceId }) });
     } catch (err) {
+      if (isAutoRetry && sess.reconnectDeadline && Date.now() < sess.reconnectDeadline) {
+        scheduleVncReconnect(sess, 'Подключение не выполнено: ' + err.message);
+        return;
+      }
+      sess.reconnectDeadline = 0;
       sess.setStatus('Ошибка', 'err'); sess.showOverlay('Подключение не выполнено: ' + err.message, true); return;
     }
     if (!app.tabs.has(sess.id) || sess.closedByUser) return;
@@ -1046,6 +1111,7 @@
     };
     const sendSetEncodings = () => {
       const encs = [0, -223, DP_ENC_JPEG];
+      if (HAS_DEFLATE) encs.push(DP_ENC_ZLIB);
       const b = new Uint8Array(4 + encs.length * 4); const dv = new DataView(b.buffer);
       b[0] = 2; dv.setUint16(2, encs.length, false);
       encs.forEach((code, idx) => dv.setInt32(4 + idx * 4, code, false));
@@ -1058,7 +1124,7 @@
       sendBytes(b);
     };
     const sendQuality = (key) => {
-      const p = QUALITY_PRESETS[key] || QUALITY_PRESETS.raw;
+      const p = QUALITY_PRESETS[key] || QUALITY_PRESETS.balanced;
       sendSetEncodings();
       sendDP(DP_SUB_QUALITY, { mode: p.mode, jpegQuality: p.jpegQuality, minIntervalMs: p.minIntervalMs });
     };
@@ -1144,7 +1210,8 @@
         else if (phase === 'server_init') { if (q.len < 24) return; sess.fbW = q.u16(); sess.fbH = q.u16(); q.skip(16); nameLen = q.u32(); canvas.width = sess.fbW; canvas.height = sess.fbH; phase = 'desktop_name'; }
         else if (phase === 'desktop_name') {
           if (q.len < nameLen) return; q.skip(nameLen);
-          sess.connected = true; sess.overlayEl.classList.add('hidden');
+          sess.connected = true; sess.everConnected = true; sess.reconnectDeadline = 0; clearReconnectTimers(sess);
+          sess.overlayEl.classList.add('hidden');
           sess.setStatus(`Подключено (${sess.fbW}×${sess.fbH})`, 'ok');
           sendSetPixelFormatRGBA(); sendQuality(sess.qualityPreset); sendDP(DP_SUB_MONITOR_LIST, {}); if (sess.canClipFiles) sendDP(DP_SUB_CLIP_CHECK, {}); sendUpdateReq(false);
           if (app.activeTabId === sess.id) canvas.focus(); renderPeers(); phase = 'running';
@@ -1166,6 +1233,7 @@
             rectsLeft--; if (rectsLeft === 0) { sess.drawChain = sess.drawChain.then(() => { if (sess.ws === ws && ws.readyState === WebSocket.OPEN) sendUpdateReq(false); }); phase = 'running'; }
           } else if (curRect.enc === 0) phase = 'rect_raw';
           else if (curRect.enc === DP_ENC_JPEG) phase = 'rect_jpeg_len';
+          else if (curRect.enc === DP_ENC_ZLIB) phase = 'rect_zlib_len';
           else return fail('Неподдерживаемое кодирование RFB: ' + curRect.enc);
         }
         else if (phase === 'rect_raw') {
@@ -1183,6 +1251,23 @@
           });
           rectsLeft--; if (rectsLeft === 0) { finishUpdate(); phase = 'running'; } else phase = 'rect_hdr';
         }
+        else if (phase === 'rect_zlib_len') { if (q.len < 4) return; curRect.zlibLen = q.u32(); phase = 'rect_zlib'; }
+        else if (phase === 'rect_zlib') {
+          if (q.len < curRect.zlibLen) return;
+          const zBytes = q.read(curRect.zlibLen).slice(); const r = curRect;
+          sess.drawChain = sess.drawChain.then(async () => {
+            try {
+              const rawBuf = await new Response(new Blob([zBytes]).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer();
+              const need = r.w * r.h * 4;
+              if (rawBuf.byteLength >= need) {
+                const copy = new Uint8ClampedArray(rawBuf, 0, need);
+                for (let i = 3; i < need; i += 4) copy[i] = 255;
+                ctx.putImageData(new ImageData(copy, r.w, r.h), r.x, r.y);
+              }
+            } catch (_) {}
+          });
+          rectsLeft--; if (rectsLeft === 0) { finishUpdate(); phase = 'running'; } else phase = 'rect_hdr';
+        }
         else if (phase === 'cmap_hdr') { if (q.len < 5) return; q.skip(3); skipBytes = q.u16() * 6; phase = 'skip'; }
         else if (phase === 'cut_hdr') { if (q.len < 7) return; q.skip(3); skipBytes = q.u32(); phase = 'skip'; }
         else return;
@@ -1196,13 +1281,18 @@
       }
       q.push(new Uint8Array(evt.data)); processQueue();
     };
-    ws.onerror = () => { if (sess.ws === ws && !lastError) fail('Ошибка соединения с удалённым хостом.'); };
+    ws.onerror = () => { if (sess.ws === ws && !lastError && !sess.everConnected && !isAutoRetry) fail('Ошибка соединения с удалённым хостом.'); };
     ws.onclose = () => {
       if (sess.ws !== ws) return; sess.ws = null; sess.connected = false;
       for (const w of sess.uploads.values()) w.reject(new Error('Соединение закрыто')); sess.uploads.clear();
-      if (sess.closedByUser) return;
+      if (sess.closedByUser || !app.tabs.has(sess.id)) return;
+      const errText = lastError || (phase === 'running' ? 'Соединение завершено.' : `Не удалось подключиться к ${session.target.hostname} (${session.target.ipAddress}:${session.target.vncPort}).`);
+      if (sess.everConnected || isAutoRetry) {
+        scheduleVncReconnect(sess, errText);
+        return;
+      }
       sess.setStatus(lastError ? 'Ошибка' : 'Отключено', 'err');
-      sess.showOverlay(lastError || (phase === 'running' ? 'Соединение завершено.' : `Не удалось подключиться к ${session.target.hostname} (${session.target.ipAddress}:${session.target.vncPort}).`), true);
+      sess.showOverlay(errText, true);
       renderPeers();
     };
   }
