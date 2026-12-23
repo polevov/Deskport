@@ -15,6 +15,7 @@ import (
 	"log"
 	"net"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -71,8 +72,14 @@ const (
 	helperCmdPointer    byte = 3
 	helperCmdKey        byte = 4
 	helperCmdQuit       byte = 5
-	helperCmdMonitors   byte = 6
-	helperCmdSetMonitor byte = 7
+	helperCmdMonitors     byte = 6
+	helperCmdSetMonitor   byte = 7
+	helperCmdSetClipFiles byte = 8
+	helperCmdGetClipFiles byte = 9
+
+	cfHDrop        = 15
+	gmemMoveable   = 0x0002
+	gmemZeroInit   = 0x0040
 )
 
 type winPoint struct {
@@ -156,6 +163,7 @@ var (
 	modGdi32    = syscall.NewLazyDLL("gdi32.dll")
 	modKernel32 = syscall.NewLazyDLL("kernel32.dll")
 	modWtsapi32 = syscall.NewLazyDLL("wtsapi32.dll")
+	modShell32  = syscall.NewLazyDLL("shell32.dll")
 
 	procSetProcessDPIAware = modUser32.NewProc("SetProcessDPIAware")
 	procGetSystemMetrics   = modUser32.NewProc("GetSystemMetrics")
@@ -188,6 +196,17 @@ var (
 	procDuplicateTokenEx    = modAdvapi32.NewProc("DuplicateTokenEx")
 	procSetTokenInformation = modAdvapi32.NewProc("SetTokenInformation")
 	procCreateProcessAsUser = modAdvapi32.NewProc("CreateProcessAsUserW")
+
+	procOpenClipboard    = modUser32.NewProc("OpenClipboard")
+	procCloseClipboard   = modUser32.NewProc("CloseClipboard")
+	procEmptyClipboard   = modUser32.NewProc("EmptyClipboard")
+	procGetClipboardData = modUser32.NewProc("GetClipboardData")
+	procSetClipboardData = modUser32.NewProc("SetClipboardData")
+	procGlobalAlloc      = modKernel32.NewProc("GlobalAlloc")
+	procGlobalLock       = modKernel32.NewProc("GlobalLock")
+	procGlobalUnlock     = modKernel32.NewProc("GlobalUnlock")
+	procGlobalFree       = modKernel32.NewProc("GlobalFree")
+	procDragQueryFileW   = modShell32.NewProc("DragQueryFileW")
 
 	enumMonMu     sync.Mutex
 	enumMonOnce   sync.Once
@@ -260,6 +279,8 @@ type desktopBackend interface {
 	KeyEvent(down bool, keysym uint32)
 	ListMonitors() ([]dpMonitorInfo, int)
 	SelectMonitor(index int) (int, int, error)
+	SetClipboardFiles(paths []string) error
+	GetClipboardFiles() ([]string, error)
 	Close()
 }
 
@@ -450,6 +471,128 @@ func (d *gdiDesktop) SelectMonitor(index int) (int, int, error) {
 	cx, cy, w, h, _ := d.resolveCaptureBoundsLocked()
 	d.capX, d.capY, d.width, d.height = cx, cy, w, h
 	return w, h, nil
+}
+
+func openWinClipboardRetry() bool {
+	for i := 0; i < 6; i++ {
+		r, _, _ := procOpenClipboard.Call(0)
+		if r != 0 {
+			return true
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	return false
+}
+
+func winSetClipboardFiles(paths []string) error {
+	if len(paths) == 0 {
+		return errors.New("список файлов пуст")
+	}
+	// Структура DROPFILES (20 байт): pFiles=20, pt={0,0}, fNC=0, fWide=1 (UTF-16LE)
+	// + UTF-16LE пути с \0 + завершающий \0.
+	var payload []byte
+	hdr := make([]byte, 20)
+	binary.LittleEndian.PutUint32(hdr[0:4], 20)
+	binary.LittleEndian.PutUint32(hdr[16:20], 1)
+	payload = append(payload, hdr...)
+
+	added := 0
+	for _, p := range paths {
+		abs, err := filepath.Abs(strings.TrimSpace(p))
+		if err != nil {
+			continue
+		}
+		u16, err := syscall.UTF16FromString(abs)
+		if err != nil {
+			continue
+		}
+		buf := make([]byte, len(u16)*2)
+		for i, c := range u16 {
+			binary.LittleEndian.PutUint16(buf[i*2:i*2+2], c)
+		}
+		payload = append(payload, buf...)
+		added++
+	}
+	if added == 0 {
+		return errors.New("не найдены корректные пути файлов")
+	}
+	// Двойной завершающий ноль
+	payload = append(payload, 0, 0)
+
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+
+	if !openWinClipboardRetry() {
+		return errors.New("буфер обмена занят другим приложением")
+	}
+	defer procCloseClipboard.Call()
+
+	hMem, _, _ := procGlobalAlloc.Call(gmemMoveable|gmemZeroInit, uintptr(len(payload)))
+	if hMem == 0 {
+		return errors.New("не удалось выделить память для буфера обмена")
+	}
+	ptr, _, _ := procGlobalLock.Call(hMem)
+	if ptr == 0 {
+		_, _, _ = procGlobalFree.Call(hMem)
+		return errors.New("не удалось заблокировать память буфера обмена")
+	}
+	dst := unsafe.Slice((*byte)(unsafe.Pointer(ptr)), len(payload))
+	copy(dst, payload)
+	_, _, _ = procGlobalUnlock.Call(hMem)
+
+	_, _, _ = procEmptyClipboard.Call()
+	r, _, _ := procSetClipboardData.Call(cfHDrop, hMem)
+	if r == 0 {
+		_, _, _ = procGlobalFree.Call(hMem)
+		return errors.New("Windows отклонила запись файлов в буфер обмена")
+	}
+	// Владение hMem перешло системе — GlobalFree не вызываем.
+	return nil
+}
+
+func winGetClipboardFiles() ([]string, error) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+
+	if !openWinClipboardRetry() {
+		return nil, errors.New("буфер обмена занят")
+	}
+	defer procCloseClipboard.Call()
+
+	hDrop, _, _ := procGetClipboardData.Call(cfHDrop)
+	if hDrop == 0 {
+		return nil, nil
+	}
+	cntPtr, _, _ := procDragQueryFileW.Call(hDrop, 0xFFFFFFFF, 0, 0)
+	count := int(cntPtr)
+	if count <= 0 {
+		return nil, nil
+	}
+	if count > dpMaxClipFiles {
+		count = dpMaxClipFiles
+	}
+	out := make([]string, 0, count)
+	for i := 0; i < count; i++ {
+		nPtr, _, _ := procDragQueryFileW.Call(hDrop, uintptr(i), 0, 0)
+		n := int(nPtr)
+		if n <= 0 || n > 32768 {
+			continue
+		}
+		buf := make([]uint16, n+1)
+		got, _, _ := procDragQueryFileW.Call(hDrop, uintptr(i), uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
+		if got > 0 {
+			out = append(out, syscall.UTF16ToString(buf[:got]))
+		}
+	}
+	return out, nil
+}
+
+func (d *gdiDesktop) SetClipboardFiles(paths []string) error {
+	return winSetClipboardFiles(paths)
+}
+
+func (d *gdiDesktop) GetClipboardFiles() ([]string, error) {
+	return winGetClipboardFiles()
 }
 
 func (d *gdiDesktop) CaptureBGRA(dst []byte) ([]byte, int, int, error) {
@@ -1047,6 +1190,72 @@ func (c *helperDesktopClient) SelectMonitor(index int) (int, int, error) {
 	return w, h, nil
 }
 
+func (c *helperDesktopClient) SetClipboardFiles(paths []string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return io.EOF
+	}
+	raw, err := json.Marshal(paths)
+	if err != nil {
+		return err
+	}
+	_ = c.conn.SetDeadline(time.Now().Add(5 * time.Second))
+	defer c.conn.SetDeadline(time.Time{})
+	var hdr [5]byte
+	hdr[0] = helperCmdSetClipFiles
+	binary.BigEndian.PutUint32(hdr[1:5], uint32(len(raw)))
+	if _, err := c.conn.Write(hdr[:]); err != nil {
+		return err
+	}
+	if _, err := c.conn.Write(raw); err != nil {
+		return err
+	}
+	var errLenBuf [4]byte
+	if _, err := io.ReadFull(c.conn, errLenBuf[:]); err != nil {
+		return err
+	}
+	errLen := binary.BigEndian.Uint32(errLenBuf[:])
+	if errLen > 0 && errLen < 65536 {
+		msg := make([]byte, errLen)
+		if _, err := io.ReadFull(c.conn, msg); err != nil {
+			return err
+		}
+		return errors.New(string(msg))
+	}
+	return nil
+}
+
+func (c *helperDesktopClient) GetClipboardFiles() ([]string, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return nil, io.EOF
+	}
+	_ = c.conn.SetDeadline(time.Now().Add(5 * time.Second))
+	defer c.conn.SetDeadline(time.Time{})
+	if _, err := c.conn.Write([]byte{helperCmdGetClipFiles}); err != nil {
+		return nil, err
+	}
+	var lenHdr [4]byte
+	if _, err := io.ReadFull(c.conn, lenHdr[:]); err != nil {
+		return nil, err
+	}
+	n := binary.BigEndian.Uint32(lenHdr[:])
+	if n == 0 || n > 1024*1024 {
+		return nil, nil
+	}
+	raw := make([]byte, n)
+	if _, err := io.ReadFull(c.conn, raw); err != nil {
+		return nil, err
+	}
+	var paths []string
+	if err := json.Unmarshal(raw, &paths); err != nil {
+		return nil, err
+	}
+	return paths, nil
+}
+
 func (c *helperDesktopClient) Close() {
 	c.mu.Lock()
 	if c.closed {
@@ -1155,6 +1364,46 @@ func runDesktopHelper(addr, token string) error {
 			binary.BigEndian.PutUint32(sz[0:4], uint32(w))
 			binary.BigEndian.PutUint32(sz[4:8], uint32(h))
 			if _, err := conn.Write(sz[:]); err != nil {
+				return nil
+			}
+		case helperCmdSetClipFiles:
+			var lenHdr [4]byte
+			if _, err := io.ReadFull(conn, lenHdr[:]); err != nil {
+				return nil
+			}
+			n := binary.BigEndian.Uint32(lenHdr[:])
+			var errStr string
+			if n > 0 && n <= 1024*1024 {
+				raw := make([]byte, n)
+				if _, err := io.ReadFull(conn, raw); err != nil {
+					return nil
+				}
+				var paths []string
+				if jErr := json.Unmarshal(raw, &paths); jErr != nil {
+					errStr = jErr.Error()
+				} else if cErr := desk.SetClipboardFiles(paths); cErr != nil {
+					errStr = cErr.Error()
+				}
+			}
+			var outLen [4]byte
+			binary.BigEndian.PutUint32(outLen[:], uint32(len(errStr)))
+			if _, err := conn.Write(outLen[:]); err != nil {
+				return nil
+			}
+			if len(errStr) > 0 {
+				if _, err := conn.Write([]byte(errStr)); err != nil {
+					return nil
+				}
+			}
+		case helperCmdGetClipFiles:
+			paths, _ := desk.GetClipboardFiles()
+			raw, _ := json.Marshal(paths)
+			var lenHdr [4]byte
+			binary.BigEndian.PutUint32(lenHdr[:], uint32(len(raw)))
+			if _, err := conn.Write(lenHdr[:]); err != nil {
+				return nil
+			}
+			if _, err := conn.Write(raw); err != nil {
 				return nil
 			}
 		case helperCmdQuit:

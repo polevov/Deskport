@@ -954,8 +954,10 @@ func handleVNCConnection(
 		return wErr
 	}
 
-	fileMgr := newDPFileManager(sessCtx, verified.Capabilities.CanFileTransfer, writeDPMessage)
-	defer fileMgr.Close()
+	canClipFiles := verified.Capabilities.CanClipboard && verified.Capabilities.CanFileTransfer
+	clipMgr := newDPClipFileManager(sessCtx, canClipFiles, desktop, writeDPMessage)
+	clipMgr.StartWatcher()
+	defer clipMgr.Close()
 
 	notifyUpdate := func(full bool) {
 		stateMu.Lock()
@@ -1280,7 +1282,7 @@ func handleVNCConnection(
 					return
 				}
 			}
-		case dpMsgType: // Пользовательские сообщения Дескпорт (качество и обмен файлами без SFTP)
+		case dpMsgType: // Пользовательские сообщения Дескпорт (качество, мониторы и файлы через буфер обмена)
 			var hdr [5]byte
 			if _, err := io.ReadFull(reader, hdr[:]); err != nil {
 				return
@@ -1341,7 +1343,7 @@ func handleVNCConnection(
 					}
 				}
 			} else {
-				fileMgr.Handle(subType, body)
+				clipMgr.Handle(subType, body)
 			}
 		default:
 			// Неизвестное сообщение — завершаем чтение корректно

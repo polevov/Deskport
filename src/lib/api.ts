@@ -10,10 +10,8 @@ import type {
   PocDiagnosticsResponse,
   PocGate,
   PocGateStatus,
-  RemoteFileEntry,
   RemoteSession,
   SessionUser,
-  SftpSessionInfo,
   VncTicketResponse,
   WorkspaceData,
   WorkspaceSettings,
@@ -177,93 +175,6 @@ export const api = {
         method: 'POST',
         body: JSON.stringify(payload),
       }
-    ),
-
-  // SFTP File Transfer
-  openSftpSession: (payload: {
-    deviceId: number;
-    username: string;
-    port?: number;
-    password?: string;
-    privateKey?: string;
-    passphrase?: string;
-  }) =>
-    apiRequest<SftpSessionInfo>('/api/files/sessions', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
-
-  listRemoteFiles: (sessionId: string, path: string) =>
-    apiRequest<{ path: string; entries: RemoteFileEntry[] }>(
-      `/api/files/sessions/${encodeURIComponent(sessionId)}/list`,
-      {
-        method: 'POST',
-        body: JSON.stringify({ path }),
-      }
-    ),
-
-  mkdirRemote: (sessionId: string, dir: string, name: string) =>
-    apiRequest<{ ok: boolean; path: string }>(
-      `/api/files/sessions/${encodeURIComponent(sessionId)}/mkdir`,
-      {
-        method: 'POST',
-        body: JSON.stringify({ dir, name }),
-      }
-    ),
-
-  deleteRemoteFile: (sessionId: string, path: string, isDir: boolean) =>
-    apiRequest<{ ok: boolean }>(
-      `/api/files/sessions/${encodeURIComponent(sessionId)}/delete`,
-      {
-        method: 'POST',
-        body: JSON.stringify({ path, isDir }),
-      }
-    ),
-
-  uploadRemoteFile: async (
-    sessionId: string,
-    dir: string,
-    file: File
-  ): Promise<{ ok: boolean; path: string; size: number }> => {
-    const headers = new Headers({
-      'X-Requested-With': 'XMLHttpRequest',
-      'X-Remote-Dir': encodeURIComponent(dir),
-      'X-File-Name': encodeURIComponent(file.name),
-      'Content-Type': 'application/octet-stream',
-    });
-    if (memorySessionToken) {
-      headers.set('Authorization', `Bearer ${memorySessionToken}`);
-    }
-    const response = await fetch(
-      `/api/files/sessions/${encodeURIComponent(sessionId)}/upload`,
-      {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers,
-        body: file,
-      }
-    );
-    if (!response.ok) {
-      let message = `Ошибка загрузки (${response.status})`;
-      try {
-        const body = await response.json();
-        if (body?.error) message = body.error;
-      } catch {
-        // ignore
-      }
-      throw new Error(message);
-    }
-    return response.json() as Promise<{ ok: boolean; path: string; size: number }>;
-  },
-
-  getRemoteFileDownloadUrl: (sessionId: string, remotePath: string) =>
-    `/api/files/sessions/${encodeURIComponent(sessionId)}/download?path=${encodeURIComponent(remotePath)}`,
-
-  closeSftpSession: (sessionId: string) =>
-    apiRequest<{ ok: boolean }>(
-      `/api/files/sessions/${encodeURIComponent(sessionId)}`,
-      { method: 'DELETE' },
-      { requireAuth: true, suppressUnauthorizedHandler: true }
     ),
 
   // Users

@@ -2,14 +2,12 @@ import React, { useMemo, useState } from 'react';
 import {
   Check,
   Copy,
-  FolderOpen,
   KeyRound,
   MonitorPlay,
   Pencil,
   Plus,
   RefreshCw,
   Search,
-  Terminal,
   Trash2,
 } from 'lucide-react';
 import { api } from '../lib/api.ts';
@@ -33,8 +31,6 @@ interface DeviceGroupsSectionProps {
   onRefresh: () => Promise<void>;
   onNotify: (msg: string) => void;
   onConnectDevice?: (device: Device) => void;
-  onOpenSsh?: (device: Device) => void;
-  onOpenFiles?: (device: Device) => void;
   externalCreateTrigger?: number;
 }
 
@@ -137,8 +133,6 @@ export function DeviceGroupsSection({
   onRefresh,
   onNotify,
   onConnectDevice,
-  onOpenSsh,
-  onOpenFiles,
   externalCreateTrigger,
 }: DeviceGroupsSectionProps) {
   const [selectedGroupId, setSelectedGroupId] = useState<'all' | 'none' | number>(
@@ -935,28 +929,6 @@ export function DeviceGroupsSection({
                             >
                               <MonitorPlay className="h-3.5 w-3.5" />
                               VNC
-                            </button>
-                          )}
-                          {onOpenSsh && (
-                            <button
-                              type="button"
-                              onClick={() => onOpenSsh(device)}
-                              title={`Открыть SSH-консоль ${device.hostname}`}
-                              aria-label={`SSH ${device.hostname}`}
-                              className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 hover:text-[#0052a5]"
-                            >
-                              <Terminal className="h-3.5 w-3.5" />
-                            </button>
-                          )}
-                          {onOpenFiles && (
-                            <button
-                              type="button"
-                              onClick={() => onOpenFiles(device)}
-                              title={`Передача файлов (SFTP) ${device.hostname}`}
-                              aria-label={`Файлы ${device.hostname}`}
-                              className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 hover:text-[#0052a5]"
-                            >
-                              <FolderOpen className="h-3.5 w-3.5" />
                             </button>
                           )}
                           <button

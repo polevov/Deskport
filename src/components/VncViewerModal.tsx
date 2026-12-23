@@ -4,7 +4,6 @@ import {
   ClipboardCopy,
   ClipboardPaste,
   Eye,
-  FolderOpen,
   Keyboard,
   Maximize2,
   Minimize2,
@@ -12,7 +11,6 @@ import {
   PhoneOff,
   RefreshCw,
   ShieldCheck,
-  Terminal,
   X,
 } from 'lucide-react';
 import RFB from '@novnc/novnc';
@@ -23,8 +21,6 @@ interface VncViewerModalProps {
   device: Device | null;
   onClose: () => void;
   onSessionChanged?: () => void;
-  onOpenSsh?: (device: Device) => void;
-  onOpenFiles?: (device: Device) => void;
 }
 
 type ConnectionState =
@@ -44,8 +40,6 @@ export function VncViewerModal({
   device,
   onClose,
   onSessionChanged,
-  onOpenSsh,
-  onOpenFiles,
 }: VncViewerModalProps) {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const rfbRef = useRef<RFB | null>(null);
@@ -304,8 +298,6 @@ export function VncViewerModal({
     }
   }
 
-  const canFileTransfer = ticketInfo?.capabilities.canFileTransfer ?? false;
-
   async function handleSendClipboard() {
     if (!rfbRef.current || !canClipboard) return;
     rfbRef.current.clipboardPasteFrom(clipboardText);
@@ -464,30 +456,6 @@ export function VncViewerModal({
                 </button>
               )}
 
-              {onOpenFiles && canFileTransfer && (
-                <button
-                  type="button"
-                  onClick={() => onOpenFiles(device)}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-[#2a3f5f] bg-[#16253d] px-2.5 py-1.5 text-xs font-medium text-slate-100 transition-colors hover:bg-[#1e3252] whitespace-nowrap"
-                  title="Передача файлов (SFTP)"
-                >
-                  <FolderOpen className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">Файлы</span>
-                </button>
-              )}
-
-              {onOpenSsh && canControl && (
-                <button
-                  type="button"
-                  onClick={() => onOpenSsh(device)}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-[#2a3f5f] bg-[#16253d] px-2.5 py-1.5 text-xs font-medium text-slate-100 transition-colors hover:bg-[#1e3252] whitespace-nowrap"
-                  title="Открыть SSH-консоль"
-                >
-                  <Terminal className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">SSH</span>
-                </button>
-              )}
-
               <button
                 type="button"
                 onClick={handleToggleFullscreen}
@@ -572,26 +540,6 @@ export function VncViewerModal({
                       <RefreshCw className="h-3.5 w-3.5" />
                       Повторить
                     </button>
-                    {onOpenSsh && (
-                      <button
-                        type="button"
-                        onClick={() => onOpenSsh(device)}
-                        className="inline-flex items-center gap-1.5 rounded-md border border-[#2a3f5f] bg-[#16253d] px-3.5 py-2 text-xs font-medium text-slate-100 hover:bg-[#1e3252]"
-                      >
-                        <Terminal className="h-3.5 w-3.5" />
-                        SSH-консоль
-                      </button>
-                    )}
-                    {onOpenFiles && (
-                      <button
-                        type="button"
-                        onClick={() => onOpenFiles(device)}
-                        className="inline-flex items-center gap-1.5 rounded-md border border-[#2a3f5f] bg-[#16253d] px-3.5 py-2 text-xs font-medium text-slate-100 hover:bg-[#1e3252]"
-                      >
-                        <FolderOpen className="h-3.5 w-3.5" />
-                        Файлы
-                      </button>
-                    )}
                     <button
                       type="button"
                       onClick={handleClose}

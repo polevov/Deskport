@@ -46,9 +46,7 @@ import {
 } from './src/db/repository.ts';
 import { timingSafeStringEqual } from './src/lib/crypto.ts';
 import { createVncBrokerRouter } from './src/routes/vnc-broker.ts';
-import { createFileTransferRouter } from './src/routes/file-transfer.ts';
 import { attachVncWsProxy } from './src/lib/vnc-ws-proxy.ts';
-import { attachSshWsProxy } from './src/lib/ssh-ws-proxy.ts';
 
 const appRootDir =
   typeof import.meta !== 'undefined' && typeof import.meta.url === 'string'
@@ -1093,9 +1091,6 @@ app.post('/api/client/heartbeat', async (req: Request, res: Response) => {
 // --- Deskport VNC/RFB Ticket Broker API (/api/vnc/*) ---
 app.use('/api/vnc', createVncBrokerRouter());
 
-// --- Deskport SFTP File Transfer API (/api/files/*) ---
-app.use('/api/files', createFileTransferRouter());
-
 async function startServer() {
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
@@ -1124,10 +1119,9 @@ async function startServer() {
 
   const httpServer = http.createServer(app);
   attachVncWsProxy(httpServer);
-  attachSshWsProxy(httpServer);
 
   httpServer.listen(PORT, '0.0.0.0', () => {
-    console.log(`Deskport VNC/SSH/SFTP server listening on http://0.0.0.0:${PORT}`);
+    console.log(`Deskport VNC server listening on http://0.0.0.0:${PORT}`);
   });
 }
 

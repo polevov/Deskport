@@ -3,11 +3,15 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -18,6 +22,8 @@ type desktopBackend interface {
 	KeyEvent(down bool, keysym uint32)
 	ListMonitors() ([]dpMonitorInfo, int)
 	SelectMonitor(index int) (int, int, error)
+	SetClipboardFiles(paths []string) error
+	GetClipboardFiles() ([]string, error)
 	Close()
 }
 
@@ -56,6 +62,80 @@ func (p *placeholderDesktop) ListMonitors() ([]dpMonitorInfo, int) {
 }
 func (p *placeholderDesktop) SelectMonitor(_index int) (int, int, error) {
 	return p.w, p.h, nil
+}
+func (p *placeholderDesktop) SetClipboardFiles(paths []string) error {
+	if len(paths) == 0 {
+		return errors.New("список файлов пуст")
+	}
+	var b strings.Builder
+	for _, path := range paths {
+		abs, err := filepath.Abs(strings.TrimSpace(path))
+		if err != nil {
+			continue
+		}
+		u := url.URL{Scheme: "file", Path: abs}
+		b.WriteString(u.String())
+		b.WriteString("\r\n")
+	}
+	uriList := b.String()
+	if uriList == "" {
+		return errors.New("некорректные пути файлов")
+	}
+	if os.Getenv("WAYLAND_DISPLAY") != "" {
+		if bin, err := exec.LookPath("wl-copy"); err == nil {
+			cmd := exec.Command(bin, "--type", "text/uri-list")
+			cmd.Stdin = strings.NewReader(uriList)
+			return cmd.Run()
+		}
+	}
+	if os.Getenv("DISPLAY") != "" {
+		if bin, err := exec.LookPath("xclip"); err == nil {
+			cmd := exec.Command(bin, "-selection", "clipboard", "-t", "text/uri-list")
+			cmd.Stdin = strings.NewReader(uriList)
+			cmd.Stdout = nil
+			cmd.Stderr = nil
+			return cmd.Run()
+		}
+	}
+	return errors.New("не найдена утилита буфера обмена (xclip или wl-copy)")
+}
+
+func (p *placeholderDesktop) GetClipboardFiles() ([]string, error) {
+	var (
+		out bytes.Buffer
+		cmd *exec.Cmd
+	)
+	if os.Getenv("WAYLAND_DISPLAY") != "" {
+		if bin, err := exec.LookPath("wl-paste"); err == nil {
+			cmd = exec.Command(bin, "--no-newline", "--type", "text/uri-list")
+		}
+	}
+	if cmd == nil && os.Getenv("DISPLAY") != "" {
+		if bin, err := exec.LookPath("xclip"); err == nil {
+			cmd = exec.Command(bin, "-selection", "clipboard", "-o", "-t", "text/uri-list")
+		}
+	}
+	if cmd == nil {
+		return nil, nil
+	}
+	cmd.Stdout = &out
+	if err := cmd.Run(); err != nil {
+		return nil, nil
+	}
+	lines := strings.Split(strings.ReplaceAll(out.String(), "\r\n", "\n"), "\n")
+	var paths []string
+	for _, line := range lines {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") || !strings.HasPrefix(line, "file://") {
+			continue
+		}
+		u, err := url.Parse(line)
+		if err != nil || u.Path == "" {
+			continue
+		}
+		paths = append(paths, filepath.Clean(u.Path))
+	}
+	return paths, nil
 }
 func (p *placeholderDesktop) Close() {}
 

@@ -34,7 +34,8 @@ function isHostAllowedForLanProxy(ipAddress: string): boolean {
 function shouldAllowRfbClientMessage(
   data: Buffer,
   canControl: boolean,
-  canClipboard: boolean
+  canClipboard: boolean,
+  canFileTransfer: boolean
 ): boolean {
   if (data.length === 0) return false;
   const msgType = data[0];
@@ -43,6 +44,12 @@ function shouldAllowRfbClientMessage(
   }
   if (!canClipboard && msgType === 6) {
     return false;
+  }
+  if (msgType === 249 && data.length >= 2) {
+    const subType = data[1];
+    if (subType >= 20 && subType <= 24 && (!canClipboard || !canFileTransfer)) {
+      return false;
+    }
   }
   return true;
 }
@@ -312,7 +319,8 @@ export function attachVncWsProxy(server: http.Server) {
           !shouldAllowRfbClientMessage(
             buf,
             consumed.canControl,
-            consumed.canClipboard
+            consumed.canClipboard,
+            consumed.canFileTransfer
           )
         ) {
           return;

@@ -285,7 +285,7 @@ export function LoginScreen() {
                 />
                 <p className="mt-1.5 text-[11px] leading-snug text-[#6b86a3]">
                   Корпоративная учётная запись администратора или оператора
-                  локального VNC/SSH-контура.
+                  локального VNC-контура.
                 </p>
               </div>
 

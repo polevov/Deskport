@@ -173,25 +173,6 @@ export interface VncTicketResponse {
   reason: string;
 }
 
-export interface SftpSessionInfo {
-  sessionId: string;
-  hostname: string;
-  ipAddress: string;
-  sshPort: number;
-  sshUser: string;
-  homeDir: string;
-  canClipboard: boolean;
-}
-
-export interface RemoteFileEntry {
-  name: string;
-  path: string;
-  isDir: boolean;
-  size: number;
-  modifiedAt: string;
-  permissions: string;
-}
-
 export type PocGateStatus = 'pending' | 'passed' | 'failed' | 'blocked';
 
 export interface PocGate {

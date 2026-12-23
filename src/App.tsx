@@ -22,8 +22,6 @@ import { BrandMark } from './components/BrandMark.tsx';
 import { LoginScreen } from './components/LoginScreen.tsx';
 import { Modal } from './components/Modal.tsx';
 import { VncViewerModal } from './components/VncViewerModal.tsx';
-import { SshConsoleModal } from './components/SshConsoleModal.tsx';
-import { FileTransferModal } from './components/FileTransferModal.tsx';
 import { NavSection, OverviewSection } from './components/OverviewSection.tsx';
 import { UsersSection } from './components/UsersSection.tsx';
 import { AccessGroupsSection } from './components/AccessGroupsSection.tsx';
@@ -86,8 +84,6 @@ function ConsoleWorkspace() {
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [activeVncDevice, setActiveVncDevice] = useState<Device | null>(null);
-  const [activeSshDevice, setActiveSshDevice] = useState<Device | null>(null);
-  const [activeFilesDevice, setActiveFilesDevice] = useState<Device | null>(null);
 
   // Change own password modal state
   const [pwdModalOpen, setPwdModalOpen] = useState(false);
@@ -513,8 +509,6 @@ function ConsoleWorkspace() {
                   onRefresh={loadWorkspace}
                   onNotify={showToast}
                   onConnectDevice={(dev) => setActiveVncDevice(dev)}
-                  onOpenSsh={(dev) => setActiveSshDevice(dev)}
-                  onOpenFiles={(dev) => setActiveFilesDevice(dev)}
                   externalCreateTrigger={createTriggers['device-groups']}
                 />
               )}
@@ -646,26 +640,6 @@ function ConsoleWorkspace() {
         device={activeVncDevice}
         onClose={() => setActiveVncDevice(null)}
         onSessionChanged={loadWorkspace}
-        onOpenSsh={(dev) => {
-          setActiveSshDevice(dev);
-        }}
-        onOpenFiles={(dev) => {
-          setActiveFilesDevice(dev);
-        }}
-      />
-
-      {/* Interactive SSH Console Modal */}
-      <SshConsoleModal
-        device={activeSshDevice}
-        onClose={() => setActiveSshDevice(null)}
-        onSessionChanged={loadWorkspace}
-      />
-
-      {/* SFTP File Transfer Manager Modal */}
-      <FileTransferModal
-        device={activeFilesDevice}
-        onClose={() => setActiveFilesDevice(null)}
-        onNotify={showToast}
       />
 
       {/* Transient toast notification */}

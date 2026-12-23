@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -20,32 +19,33 @@ const (
 	// dpEncJPEG — пользовательское кодирование RFB для медленных каналов (полосы JPEG).
 	dpEncJPEG int32 = -1000
 
-	// dpMsgType — пользовательский тип RFB-сообщений Дескпорт (качество и встроенный обмен файлами без SFTP).
+	// dpMsgType — пользовательский тип RFB-сообщений Дескпорт (качество, мониторы и файлы через буфер обмена).
 	dpMsgType byte = 249
 
 	// Подтипы сообщений клиент -> агент.
-	dpSubQuality       byte = 1
-	dpSubFsList        byte = 2
-	dpSubFsDownload    byte = 3
-	dpSubFsUploadBegin byte = 4
-	dpSubFsUploadChunk byte = 5
-	dpSubFsUploadEnd   byte = 6
-	dpSubFsMkdir       byte = 7
-	dpSubMonitorList   byte = 8
-	dpSubMonitorSelect byte = 9
+	dpSubQuality           byte = 1
+	dpSubMonitorList       byte = 8
+	dpSubMonitorSelect     byte = 9
+	dpSubClipFilePushBegin byte = 20
+	dpSubClipFilePushChunk byte = 21
+	dpSubClipFilePushEnd   byte = 22
+	dpSubClipFileCheck     byte = 23
+	dpSubClipFilePullReq   byte = 24
 
 	// Подтипы сообщений агент -> клиент.
-	dpSubFsListResp   byte = 2
-	dpSubFsDlStart    byte = 10
-	dpSubFsDlChunk    byte = 11
-	dpSubFsDlEnd      byte = 12
-	dpSubFsOpResult   byte = 13
-	dpSubMonitorState byte = 14
+	dpSubMonitorState      byte = 14
+	dpSubClipFileState     byte = 25
+	dpSubClipFilePullStart byte = 26
+	dpSubClipFilePullChunk byte = 27
+	dpSubClipFilePullEnd   byte = 28
+	dpSubClipFileOpResult  byte = 29
 
 	dpMaxMsgSize    = 256 * 1024
 	dpFileChunkSize = 64 * 1024
 	dpMaxUploadSize = 512 * 1024 * 1024
-	dpMaxUploads    = 8
+	dpMaxClipFiles  = 50
+	dpMaxUploads    = 16
+	dpStageMaxAge   = 24 * time.Hour
 )
 
 type dpMonitorInfo struct {
@@ -74,85 +74,69 @@ type dpQualityMsg struct {
 	MinIntervalMs int    `json:"minIntervalMs"`
 }
 
-type dpFsRoot struct {
-	Label string `json:"label"`
-	Path  string `json:"path"`
+type dpClipFileInfo struct {
+	Name string `json:"name"`
+	Size int64  `json:"size"`
 }
 
-type dpFsEntry struct {
+type dpClipFileStateResp struct {
+	Files []dpClipFileInfo `json:"files"`
+	Count int              `json:"count"`
+	Error string           `json:"error,omitempty"`
+}
+
+type dpClipPushBeginReq struct {
+	BatchID string `json:"batchId"`
+	ReqID   string `json:"reqId"`
+	Index   int    `json:"index"`
+	Count   int    `json:"count"`
 	Name    string `json:"name"`
-	Path    string `json:"path"`
-	IsDir   bool   `json:"isDir"`
 	Size    int64  `json:"size"`
-	ModTime string `json:"modTime"`
 }
 
-type dpFsListReq struct {
-	ReqID string `json:"reqId"`
-	Path  string `json:"path"`
-}
-
-type dpFsListResp struct {
-	ReqID   string      `json:"reqId"`
-	Path    string      `json:"path"`
-	Parent  string      `json:"parent"`
-	Roots   []dpFsRoot  `json:"roots"`
-	Entries []dpFsEntry `json:"entries"`
-	Error   string      `json:"error,omitempty"`
-}
-
-type dpFsDownloadReq struct {
-	ReqID string `json:"reqId"`
-	Path  string `json:"path"`
-}
-
-type dpFsDlStartResp struct {
-	ReqID string `json:"reqId"`
-	Name  string `json:"name"`
-	Size  int64  `json:"size"`
-	Error string `json:"error,omitempty"`
-}
-
-type dpFsDlChunkResp struct {
+type dpClipPushChunkReq struct {
 	ReqID   string `json:"reqId"`
 	DataB64 string `json:"dataB64"`
 }
 
-type dpFsDlEndResp struct {
+type dpClipPushEndReq struct {
 	ReqID string `json:"reqId"`
+}
+
+type dpClipPullReq struct {
+	ReqID string `json:"reqId"`
+}
+
+type dpClipPullStartResp struct {
+	ReqID string `json:"reqId"`
+	Name  string `json:"name"`
+	Size  int64  `json:"size"`
+	Index int    `json:"index"`
+	Count int    `json:"count"`
 	Error string `json:"error,omitempty"`
 }
 
-type dpFsUploadBeginReq struct {
-	ReqID string `json:"reqId"`
-	Dir   string `json:"dir"`
-	Name  string `json:"name"`
-	Size  int64  `json:"size"`
-}
-
-type dpFsUploadChunkReq struct {
+type dpClipPullChunkResp struct {
 	ReqID   string `json:"reqId"`
 	DataB64 string `json:"dataB64"`
 }
 
-type dpFsUploadEndReq struct {
+type dpClipPullEndResp struct {
 	ReqID string `json:"reqId"`
+	Error string `json:"error,omitempty"`
 }
 
-type dpFsMkdirReq struct {
-	ReqID string `json:"reqId"`
-	Dir   string `json:"dir"`
-	Name  string `json:"name"`
-}
-
-type dpFsOpResult struct {
+type dpClipOpResult struct {
 	ReqID   string `json:"reqId"`
+	BatchID string `json:"batchId,omitempty"`
 	OK      bool   `json:"ok"`
 	Message string `json:"message,omitempty"`
 	Error   string `json:"error,omitempty"`
 }
 
-type activeUpload struct {
+type activeClipUpload struct {
+	batchID    string
+	batchCount int
 	tmpPath    string
 	targetPath string
 	file       *os.File
@@ -160,27 +144,106 @@ type activeUpload struct {
 	written    int64
 }
 
-type dpFileManager struct {
-	ctx         context.Context
-	canTransfer bool
-	writeMsg    func(subType byte, payload any) error
-
-	mu      sync.Mutex
-	uploads map[string]*activeUpload
-	dlWG    sync.WaitGroup
+type activeClipBatch struct {
+	dir       string
+	expected  int
+	donePaths []string
 }
 
-func newDPFileManager(ctx context.Context, canTransfer bool, writeMsg func(subType byte, payload any) error) *dpFileManager {
-	return &dpFileManager{
-		ctx:         ctx,
-		canTransfer: canTransfer,
-		writeMsg:    writeMsg,
-		uploads:     make(map[string]*activeUpload),
+type dpClipFileManager struct {
+	ctx        context.Context
+	canUse     bool
+	desktop    desktopBackend
+	writeMsg   func(subType byte, payload any) error
+	stageRoot  string
+
+	mu        sync.Mutex
+	uploads   map[string]*activeClipUpload
+	batches   map[string]*activeClipBatch
+	lastSig   string
+	pullWG    sync.WaitGroup
+	watchWG   sync.WaitGroup
+	watchOnce sync.Once
+}
+
+func resolveClipStageRoot() string {
+	// На Windows служба работает под SYSTEM (Session 0), поэтому кладём файлы
+	// в общий каталог, доступный интерактивному пользователю при нажатии Ctrl+V.
+	if runtime.GOOS == "windows" {
+		if pub := strings.TrimSpace(os.Getenv("PUBLIC")); pub != "" {
+			return filepath.Join(pub, "DeskportClipboard")
+		}
+		if pd := strings.TrimSpace(os.Getenv("ProgramData")); pd != "" {
+			return filepath.Join(pd, "Deskport", "clipboard")
+		}
+	}
+	return filepath.Join(os.TempDir(), "deskport-clipboard")
+}
+
+func cleanupOldClipStages(root string) {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return
+	}
+	cutoff := time.Now().Add(-dpStageMaxAge)
+	for _, de := range entries {
+		if !de.IsDir() {
+			continue
+		}
+		if info, iErr := de.Info(); iErr == nil && info.ModTime().Before(cutoff) {
+			_ = os.RemoveAll(filepath.Join(root, de.Name()))
+		}
 	}
 }
 
-func (m *dpFileManager) Close() {
-	m.dlWG.Wait()
+func newDPClipFileManager(
+	ctx context.Context,
+	canUse bool,
+	desktop desktopBackend,
+	writeMsg func(subType byte, payload any) error,
+) *dpClipFileManager {
+	root := resolveClipStageRoot()
+	if canUse {
+		_ = os.MkdirAll(root, 0o755)
+		cleanupOldClipStages(root)
+	}
+	return &dpClipFileManager{
+		ctx:       ctx,
+		canUse:    canUse,
+		desktop:   desktop,
+		writeMsg:  writeMsg,
+		stageRoot: root,
+		uploads:   make(map[string]*activeClipUpload),
+		batches:   make(map[string]*activeClipBatch),
+	}
+}
+
+func (m *dpClipFileManager) StartWatcher() {
+	if !m.canUse || m.desktop == nil {
+		return
+	}
+	m.watchOnce.Do(func() {
+		m.watchWG.Add(1)
+		go func() {
+			defer m.watchWG.Done()
+			m.reportClipboardState(true)
+			ticker := time.NewTicker(2 * time.Second)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-m.ctx.Done():
+					return
+				case <-ticker.C:
+					m.reportClipboardState(false)
+				}
+			}
+		}()
+	})
+}
+
+func (m *dpClipFileManager) Close() {
+	m.watchWG.Wait()
+	m.pullWG.Wait()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for id, u := range m.uploads {
@@ -188,327 +251,196 @@ func (m *dpFileManager) Close() {
 		_ = os.Remove(u.tmpPath)
 		delete(m.uploads, id)
 	}
+	// Не удаляем уже завершённые батчи, чтобы Ctrl+V на удалённом ПК
+	// сработал даже если оператор сразу закрыл сессию.
+	m.batches = make(map[string]*activeClipBatch)
 }
 
 func sanitizeSingleName(name string) (string, error) {
 	trimmed := strings.TrimSpace(name)
 	if trimmed == "" || trimmed == "." || trimmed == ".." {
-		return "", errors.New("некорректное имя файла или папки")
+		return "", errors.New("некорректное имя файла")
 	}
 	if strings.ContainsAny(trimmed, "/\\\x00") {
 		return "", errors.New("имя не должно содержать разделители пути")
 	}
 	base := filepath.Base(trimmed)
 	if base == "" || base == "." || base == ".." {
-		return "", errors.New("некорректное имя файла или папки")
+		return "", errors.New("некорректное имя файла")
 	}
 	return base, nil
 }
 
-func dpListRoots() []dpFsRoot {
-	var roots []dpFsRoot
-	if runtime.GOOS == "windows" {
-		for ch := 'A'; ch <= 'Z'; ch++ {
-			drive := string(ch) + `:\`
-			if info, err := os.Stat(drive); err == nil && info.IsDir() {
-				roots = append(roots, dpFsRoot{Label: string(ch) + ":", Path: drive})
-			}
-		}
-		if home := strings.TrimSpace(os.Getenv("USERPROFILE")); home != "" {
-			if info, err := os.Stat(home); err == nil && info.IsDir() {
-				roots = append(roots, dpFsRoot{Label: "Профиль", Path: home})
-				for _, sub := range []struct{ label, name string }{
-					{"Рабочий стол", "Desktop"},
-					{"Документы", "Documents"},
-					{"Загрузки", "Downloads"},
-				} {
-					p := filepath.Join(home, sub.name)
-					if st, err := os.Stat(p); err == nil && st.IsDir() {
-						roots = append(roots, dpFsRoot{Label: sub.label, Path: p})
-					}
-				}
-			}
-		}
-		return roots
+func (m *dpClipFileManager) readValidClipFiles() ([]string, []dpClipFileInfo, string) {
+	if m.desktop == nil {
+		return nil, nil, ""
 	}
-
-	roots = append(roots, dpFsRoot{Label: "/", Path: "/"})
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		if info, err := os.Stat(home); err == nil && info.IsDir() {
-			roots = append(roots, dpFsRoot{Label: "Домашняя", Path: home})
-			for _, sub := range []struct{ label, name string }{
-				{"Рабочий стол", "Desktop"},
-				{"Документы", "Documents"},
-				{"Загрузки", "Downloads"},
-			} {
-				p := filepath.Join(home, sub.name)
-				if st, err := os.Stat(p); err == nil && st.IsDir() {
-					roots = append(roots, dpFsRoot{Label: sub.label, Path: p})
-				}
-			}
-		}
+	paths, err := m.desktop.GetClipboardFiles()
+	if err != nil || len(paths) == 0 {
+		return nil, nil, ""
 	}
-	return roots
+	validPaths := make([]string, 0, len(paths))
+	infos := make([]dpClipFileInfo, 0, len(paths))
+	var sigBuilder strings.Builder
+	for _, p := range paths {
+		if len(validPaths) >= dpMaxClipFiles {
+			break
+		}
+		clean := filepath.Clean(strings.TrimSpace(p))
+		if clean == "" {
+			continue
+		}
+		st, sErr := os.Stat(clean)
+		if sErr != nil || !st.Mode().IsRegular() {
+			continue
+		}
+		validPaths = append(validPaths, clean)
+		infos = append(infos, dpClipFileInfo{Name: st.Name(), Size: st.Size()})
+		fmt.Fprintf(&sigBuilder, "%s|%d|%d;", clean, st.Size(), st.ModTime().UnixNano())
+	}
+	return validPaths, infos, sigBuilder.String()
 }
 
-func defaultStartDir(roots []dpFsRoot) string {
-	if runtime.GOOS == "windows" {
-		if home := strings.TrimSpace(os.Getenv("USERPROFILE")); home != "" {
-			if st, err := os.Stat(home); err == nil && st.IsDir() {
-				return home
-			}
-		}
-		if len(roots) > 0 {
-			return roots[0].Path
-		}
-		return `C:\`
+func (m *dpClipFileManager) reportClipboardState(force bool) {
+	_, infos, sig := m.readValidClipFiles()
+	m.mu.Lock()
+	changed := force || sig != m.lastSig
+	m.lastSig = sig
+	m.mu.Unlock()
+	if !changed {
+		return
 	}
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		if st, err := os.Stat(home); err == nil && st.IsDir() {
-			return home
-		}
-	}
-	return "/"
+	_ = m.writeMsg(dpSubClipFileState, dpClipFileStateResp{
+		Files: infos,
+		Count: len(infos),
+	})
 }
 
-func parentDirOf(p string) string {
-	clean := filepath.Clean(p)
-	parent := filepath.Dir(clean)
-	if parent == clean {
-		return ""
-	}
-	return parent
-}
-
-func (m *dpFileManager) Handle(subType byte, body []byte) {
-	if !m.canTransfer {
-		const denied = "Обмен файлами запрещён матрицей прав для данной сессии."
+func (m *dpClipFileManager) Handle(subType byte, body []byte) {
+	if !m.canUse {
+		const denied = "Передача файлов через буфер обмена запрещена матрицей прав."
 		switch subType {
-		case dpSubFsList:
-			var req dpFsListReq
+		case dpSubClipFilePushBegin:
+			var req dpClipPushBeginReq
 			_ = json.Unmarshal(body, &req)
-			_ = m.writeMsg(dpSubFsListResp, dpFsListResp{ReqID: req.ReqID, Error: denied})
-		case dpSubFsDownload:
-			var req dpFsDownloadReq
+			_ = m.writeMsg(dpSubClipFileOpResult, dpClipOpResult{ReqID: req.ReqID, BatchID: req.BatchID, OK: false, Error: denied})
+		case dpSubClipFilePushEnd:
+			var req dpClipPushEndReq
 			_ = json.Unmarshal(body, &req)
-			_ = m.writeMsg(dpSubFsDlStart, dpFsDlStartResp{ReqID: req.ReqID, Error: denied})
-		case dpSubFsUploadBegin:
-			var req dpFsUploadBeginReq
+			_ = m.writeMsg(dpSubClipFileOpResult, dpClipOpResult{ReqID: req.ReqID, OK: false, Error: denied})
+		case dpSubClipFileCheck:
+			_ = m.writeMsg(dpSubClipFileState, dpClipFileStateResp{Error: denied})
+		case dpSubClipFilePullReq:
+			var req dpClipPullReq
 			_ = json.Unmarshal(body, &req)
-			_ = m.writeMsg(dpSubFsOpResult, dpFsOpResult{ReqID: req.ReqID, OK: false, Error: denied})
-		case dpSubFsUploadEnd:
-			var req dpFsUploadEndReq
-			_ = json.Unmarshal(body, &req)
-			_ = m.writeMsg(dpSubFsOpResult, dpFsOpResult{ReqID: req.ReqID, OK: false, Error: denied})
-		case dpSubFsMkdir:
-			var req dpFsMkdirReq
-			_ = json.Unmarshal(body, &req)
-			_ = m.writeMsg(dpSubFsOpResult, dpFsOpResult{ReqID: req.ReqID, OK: false, Error: denied})
+			_ = m.writeMsg(dpSubClipFilePullStart, dpClipPullStartResp{ReqID: req.ReqID, Error: denied})
 		}
 		return
 	}
 
 	switch subType {
-	case dpSubFsList:
-		m.handleList(body)
-	case dpSubFsDownload:
-		m.handleDownload(body)
-	case dpSubFsUploadBegin:
-		m.handleUploadBegin(body)
-	case dpSubFsUploadChunk:
-		m.handleUploadChunk(body)
-	case dpSubFsUploadEnd:
-		m.handleUploadEnd(body)
-	case dpSubFsMkdir:
-		m.handleMkdir(body)
+	case dpSubClipFilePushBegin:
+		m.handlePushBegin(body)
+	case dpSubClipFilePushChunk:
+		m.handlePushChunk(body)
+	case dpSubClipFilePushEnd:
+		m.handlePushEnd(body)
+	case dpSubClipFileCheck:
+		m.reportClipboardState(true)
+	case dpSubClipFilePullReq:
+		m.handlePullReq(body)
 	}
 }
 
-func (m *dpFileManager) handleList(body []byte) {
-	var req dpFsListReq
+func (m *dpClipFileManager) handlePushBegin(body []byte) {
+	var req dpClipPushBeginReq
 	if err := json.Unmarshal(body, &req); err != nil {
-		_ = m.writeMsg(dpSubFsListResp, dpFsListResp{Error: "Некорректный запрос каталога"})
-		return
-	}
-	roots := dpListRoots()
-	target := strings.TrimSpace(req.Path)
-	if target == "" {
-		target = defaultStartDir(roots)
-	}
-	target = filepath.Clean(target)
-
-	dirEntries, err := os.ReadDir(target)
-	if err != nil {
-		_ = m.writeMsg(dpSubFsListResp, dpFsListResp{
-			ReqID:  req.ReqID,
-			Path:   target,
-			Parent: parentDirOf(target),
-			Roots:  roots,
-			Error:  fmt.Sprintf("Не удалось открыть каталог: %v", err),
-		})
-		return
-	}
-
-	entries := make([]dpFsEntry, 0, len(dirEntries))
-	for _, de := range dirEntries {
-		info, infoErr := de.Info()
-		if infoErr != nil {
-			continue
-		}
-		isDir := de.IsDir()
-		size := info.Size()
-		if isDir {
-			size = 0
-		}
-		entries = append(entries, dpFsEntry{
-			Name:    de.Name(),
-			Path:    filepath.Join(target, de.Name()),
-			IsDir:   isDir,
-			Size:    size,
-			ModTime: info.ModTime().Format("02.01.2006 15:04"),
-		})
-	}
-	sort.Slice(entries, func(i, j int) bool {
-		if entries[i].IsDir != entries[j].IsDir {
-			return entries[i].IsDir
-		}
-		return strings.ToLower(entries[i].Name) < strings.ToLower(entries[j].Name)
-	})
-
-	_ = m.writeMsg(dpSubFsListResp, dpFsListResp{
-		ReqID:   req.ReqID,
-		Path:    target,
-		Parent:  parentDirOf(target),
-		Roots:   roots,
-		Entries: entries,
-	})
-}
-
-func (m *dpFileManager) handleDownload(body []byte) {
-	var req dpFsDownloadReq
-	if err := json.Unmarshal(body, &req); err != nil || strings.TrimSpace(req.Path) == "" {
-		_ = m.writeMsg(dpSubFsDlStart, dpFsDlStartResp{ReqID: req.ReqID, Error: "Некорректный путь к файлу"})
-		return
-	}
-	cleanPath := filepath.Clean(strings.TrimSpace(req.Path))
-
-	m.dlWG.Add(1)
-	go func() {
-		defer m.dlWG.Done()
-		f, err := os.Open(cleanPath)
-		if err != nil {
-			_ = m.writeMsg(dpSubFsDlStart, dpFsDlStartResp{ReqID: req.ReqID, Error: fmt.Sprintf("Не удалось открыть файл: %v", err)})
-			return
-		}
-		defer f.Close()
-
-		info, err := f.Stat()
-		if err != nil {
-			_ = m.writeMsg(dpSubFsDlStart, dpFsDlStartResp{ReqID: req.ReqID, Error: fmt.Sprintf("Ошибка чтения свойств файла: %v", err)})
-			return
-		}
-		if info.IsDir() {
-			_ = m.writeMsg(dpSubFsDlStart, dpFsDlStartResp{ReqID: req.ReqID, Error: "Нельзя скачать каталог — выберите файл."})
-			return
-		}
-		if info.Size() > dpMaxUploadSize {
-			_ = m.writeMsg(dpSubFsDlStart, dpFsDlStartResp{ReqID: req.ReqID, Error: "Файл превышает допустимый размер (512 МБ)."})
-			return
-		}
-
-		if err := m.writeMsg(dpSubFsDlStart, dpFsDlStartResp{
-			ReqID: req.ReqID,
-			Name:  info.Name(),
-			Size:  info.Size(),
-		}); err != nil {
-			return
-		}
-
-		buf := make([]byte, dpFileChunkSize)
-		for {
-			if m.ctx.Err() != nil {
-				return
-			}
-			n, readErr := f.Read(buf)
-			if n > 0 {
-				if err := m.writeMsg(dpSubFsDlChunk, dpFsDlChunkResp{
-					ReqID:   req.ReqID,
-					DataB64: base64.StdEncoding.EncodeToString(buf[:n]),
-				}); err != nil {
-					return
-				}
-			}
-			if readErr == io.EOF {
-				break
-			}
-			if readErr != nil {
-				_ = m.writeMsg(dpSubFsDlEnd, dpFsDlEndResp{ReqID: req.ReqID, Error: readErr.Error()})
-				return
-			}
-		}
-		_ = m.writeMsg(dpSubFsDlEnd, dpFsDlEndResp{ReqID: req.ReqID})
-	}()
-}
-
-func (m *dpFileManager) handleUploadBegin(body []byte) {
-	var req dpFsUploadBeginReq
-	if err := json.Unmarshal(body, &req); err != nil {
-		_ = m.writeMsg(dpSubFsOpResult, dpFsOpResult{OK: false, Error: "Некорректный запрос загрузки"})
+		_ = m.writeMsg(dpSubClipFileOpResult, dpClipOpResult{OK: false, Error: "Некорректный запрос передачи файла"})
 		return
 	}
 	if req.ReqID == "" {
-		_ = m.writeMsg(dpSubFsOpResult, dpFsOpResult{OK: false, Error: "Отсутствует reqId"})
+		_ = m.writeMsg(dpSubClipFileOpResult, dpClipOpResult{OK: false, Error: "Отсутствует reqId"})
 		return
 	}
 	safeName, err := sanitizeSingleName(req.Name)
 	if err != nil {
-		_ = m.writeMsg(dpSubFsOpResult, dpFsOpResult{ReqID: req.ReqID, OK: false, Error: err.Error()})
+		_ = m.writeMsg(dpSubClipFileOpResult, dpClipOpResult{ReqID: req.ReqID, BatchID: req.BatchID, OK: false, Error: err.Error()})
 		return
 	}
 	if req.Size < 0 || req.Size > dpMaxUploadSize {
-		_ = m.writeMsg(dpSubFsOpResult, dpFsOpResult{ReqID: req.ReqID, OK: false, Error: "Превышен допустимый размер файла (512 МБ)."})
+		_ = m.writeMsg(dpSubClipFileOpResult, dpClipOpResult{ReqID: req.ReqID, BatchID: req.BatchID, OK: false, Error: "Файл превышает допустимый размер (512 МБ)."})
 		return
 	}
-	dir := filepath.Clean(strings.TrimSpace(req.Dir))
-	info, err := os.Stat(dir)
-	if err != nil || !info.IsDir() {
-		_ = m.writeMsg(dpSubFsOpResult, dpFsOpResult{ReqID: req.ReqID, OK: false, Error: "Целевой каталог недоступен."})
+	batchID := strings.TrimSpace(req.BatchID)
+	if batchID == "" {
+		batchID = req.ReqID
+	}
+	batchCount := req.Count
+	if batchCount <= 0 {
+		batchCount = 1
+	}
+	if batchCount > dpMaxClipFiles {
+		_ = m.writeMsg(dpSubClipFileOpResult, dpClipOpResult{ReqID: req.ReqID, BatchID: batchID, OK: false, Error: fmt.Sprintf("Слишком много файлов за раз (лимит %d).", dpMaxClipFiles)})
 		return
+	}
+
+	safeBatchDir := strings.Map(func(r rune) rune {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' || r == '-' {
+			return r
+		}
+		return '_'
+	}, batchID)
+	if safeBatchDir == "" {
+		safeBatchDir = fmt.Sprintf("batch_%d", time.Now().UnixNano())
 	}
 
 	m.mu.Lock()
 	if len(m.uploads) >= dpMaxUploads {
 		m.mu.Unlock()
-		_ = m.writeMsg(dpSubFsOpResult, dpFsOpResult{ReqID: req.ReqID, OK: false, Error: "Слишком много одновременных загрузок."})
+		_ = m.writeMsg(dpSubClipFileOpResult, dpClipOpResult{ReqID: req.ReqID, BatchID: batchID, OK: false, Error: "Слишком много одновременных передач."})
 		return
 	}
-	if prev, exists := m.uploads[req.ReqID]; exists {
+	batch, exists := m.batches[batchID]
+	if !exists {
+		dir := filepath.Join(m.stageRoot, safeBatchDir)
+		if mkErr := os.MkdirAll(dir, 0o755); mkErr != nil {
+			m.mu.Unlock()
+			_ = m.writeMsg(dpSubClipFileOpResult, dpClipOpResult{ReqID: req.ReqID, BatchID: batchID, OK: false, Error: fmt.Sprintf("Не удалось создать каталог буфера: %v", mkErr)})
+			return
+		}
+		batch = &activeClipBatch{dir: dir, expected: batchCount}
+		m.batches[batchID] = batch
+	}
+	if prev, ok := m.uploads[req.ReqID]; ok {
 		_ = prev.file.Close()
 		_ = os.Remove(prev.tmpPath)
 		delete(m.uploads, req.ReqID)
 	}
+	batchDir := batch.dir
 	m.mu.Unlock()
 
-	tmpFile, err := os.CreateTemp(dir, ".deskport-upload-*.tmp")
+	tmpFile, err := os.CreateTemp(batchDir, ".deskport-clip-*.tmp")
 	if err != nil {
-		_ = m.writeMsg(dpSubFsOpResult, dpFsOpResult{ReqID: req.ReqID, OK: false, Error: fmt.Sprintf("Нет прав записи в каталог: %v", err)})
+		_ = m.writeMsg(dpSubClipFileOpResult, dpClipOpResult{ReqID: req.ReqID, BatchID: batchID, OK: false, Error: fmt.Sprintf("Ошибка создания временного файла: %v", err)})
 		return
 	}
 
 	m.mu.Lock()
-	m.uploads[req.ReqID] = &activeUpload{
+	m.uploads[req.ReqID] = &activeClipUpload{
+		batchID:    batchID,
+		batchCount: batchCount,
 		tmpPath:    tmpFile.Name(),
-		targetPath: filepath.Join(dir, safeName),
+		targetPath: filepath.Join(batchDir, safeName),
 		file:       tmpFile,
 		expected:   req.Size,
 	}
 	m.mu.Unlock()
 
-	_ = m.writeMsg(dpSubFsOpResult, dpFsOpResult{ReqID: req.ReqID, OK: true, Message: "ready"})
+	_ = m.writeMsg(dpSubClipFileOpResult, dpClipOpResult{ReqID: req.ReqID, BatchID: batchID, OK: true, Message: "ready"})
 }
 
-func (m *dpFileManager) handleUploadChunk(body []byte) {
-	var req dpFsUploadChunkReq
+func (m *dpClipFileManager) handlePushChunk(body []byte) {
+	var req dpClipPushChunkReq
 	if err := json.Unmarshal(body, &req); err != nil {
 		return
 	}
@@ -529,7 +461,7 @@ func (m *dpFileManager) handleUploadChunk(body []byte) {
 		m.mu.Unlock()
 		_ = u.file.Close()
 		_ = os.Remove(u.tmpPath)
-		_ = m.writeMsg(dpSubFsOpResult, dpFsOpResult{ReqID: req.ReqID, OK: false, Error: "Превышен лимит 512 МБ."})
+		_ = m.writeMsg(dpSubClipFileOpResult, dpClipOpResult{ReqID: req.ReqID, BatchID: u.batchID, OK: false, Error: "Превышен лимит 512 МБ."})
 		return
 	}
 	n, wErr := u.file.Write(raw)
@@ -541,22 +473,24 @@ func (m *dpFileManager) handleUploadChunk(body []byte) {
 	}
 }
 
-func (m *dpFileManager) abortUpload(reqID, errMsg string) {
+func (m *dpClipFileManager) abortUpload(reqID, errMsg string) {
 	m.mu.Lock()
 	u, ok := m.uploads[reqID]
 	if ok {
 		delete(m.uploads, reqID)
 	}
 	m.mu.Unlock()
+	batchID := ""
 	if ok {
+		batchID = u.batchID
 		_ = u.file.Close()
 		_ = os.Remove(u.tmpPath)
 	}
-	_ = m.writeMsg(dpSubFsOpResult, dpFsOpResult{ReqID: reqID, OK: false, Error: errMsg})
+	_ = m.writeMsg(dpSubClipFileOpResult, dpClipOpResult{ReqID: reqID, BatchID: batchID, OK: false, Error: errMsg})
 }
 
-func (m *dpFileManager) handleUploadEnd(body []byte) {
-	var req dpFsUploadEndReq
+func (m *dpClipFileManager) handlePushEnd(body []byte) {
+	var req dpClipPushEndReq
 	if err := json.Unmarshal(body, &req); err != nil {
 		return
 	}
@@ -569,59 +503,145 @@ func (m *dpFileManager) handleUploadEnd(body []byte) {
 	m.mu.Unlock()
 
 	if !ok {
-		_ = m.writeMsg(dpSubFsOpResult, dpFsOpResult{ReqID: req.ReqID, OK: false, Error: "Активная загрузка не найдена."})
+		_ = m.writeMsg(dpSubClipFileOpResult, dpClipOpResult{ReqID: req.ReqID, OK: false, Error: "Активная передача не найдена."})
 		return
 	}
 	if err := u.file.Close(); err != nil {
 		_ = os.Remove(u.tmpPath)
-		_ = m.writeMsg(dpSubFsOpResult, dpFsOpResult{ReqID: req.ReqID, OK: false, Error: fmt.Sprintf("Ошибка закрытия файла: %v", err)})
+		_ = m.writeMsg(dpSubClipFileOpResult, dpClipOpResult{ReqID: req.ReqID, BatchID: u.batchID, OK: false, Error: fmt.Sprintf("Ошибка закрытия файла: %v", err)})
 		return
 	}
-
-	// На Windows os.Rename может не перезаписывать существующий файл — удаляем только при успехе подготовки tmp.
+	_ = os.Chmod(u.tmpPath, 0o644)
 	if runtime.GOOS == "windows" {
 		_ = os.Remove(u.targetPath)
 	}
 	if err := os.Rename(u.tmpPath, u.targetPath); err != nil {
 		_ = os.Remove(u.tmpPath)
-		_ = m.writeMsg(dpSubFsOpResult, dpFsOpResult{ReqID: req.ReqID, OK: false, Error: fmt.Sprintf("Не удалось сохранить файл: %v", err)})
+		_ = m.writeMsg(dpSubClipFileOpResult, dpClipOpResult{ReqID: req.ReqID, BatchID: u.batchID, OK: false, Error: fmt.Sprintf("Не удалось сохранить файл: %v", err)})
 		return
 	}
-	_ = m.writeMsg(dpSubFsOpResult, dpFsOpResult{
+
+	var batchPaths []string
+	m.mu.Lock()
+	batch, exists := m.batches[u.batchID]
+	if exists {
+		batch.donePaths = append(batch.donePaths, u.targetPath)
+		if len(batch.donePaths) >= batch.expected {
+			batchPaths = make([]string, len(batch.donePaths))
+			copy(batchPaths, batch.donePaths)
+			delete(m.batches, u.batchID)
+		}
+	}
+	m.mu.Unlock()
+
+	if len(batchPaths) > 0 {
+		if m.desktop == nil {
+			_ = m.writeMsg(dpSubClipFileOpResult, dpClipOpResult{ReqID: req.ReqID, BatchID: u.batchID, OK: false, Error: "Буфер обмена ОС недоступен."})
+			return
+		}
+		if err := m.desktop.SetClipboardFiles(batchPaths); err != nil {
+			_ = m.writeMsg(dpSubClipFileOpResult, dpClipOpResult{ReqID: req.ReqID, BatchID: u.batchID, OK: false, Error: fmt.Sprintf("Не удалось поместить файлы в буфер ПК: %v", err)})
+			return
+		}
+		m.reportClipboardState(true)
+		var msg string
+		if len(batchPaths) == 1 {
+			msg = fmt.Sprintf("«%s» скопирован в буфер ПК — нажмите Ctrl+V", filepath.Base(batchPaths[0]))
+		} else {
+			msg = fmt.Sprintf("В буфер ПК скопировано файлов: %d — нажмите Ctrl+V", len(batchPaths))
+		}
+		_ = m.writeMsg(dpSubClipFileOpResult, dpClipOpResult{ReqID: req.ReqID, BatchID: u.batchID, OK: true, Message: msg})
+		return
+	}
+
+	_ = m.writeMsg(dpSubClipFileOpResult, dpClipOpResult{
 		ReqID:   req.ReqID,
+		BatchID: u.batchID,
 		OK:      true,
-		Message: "Файл сохранён: " + filepath.Base(u.targetPath),
+		Message: "Получен: " + filepath.Base(u.targetPath),
 	})
 }
 
-func (m *dpFileManager) handleMkdir(body []byte) {
-	var req dpFsMkdirReq
-	if err := json.Unmarshal(body, &req); err != nil {
-		_ = m.writeMsg(dpSubFsOpResult, dpFsOpResult{OK: false, Error: "Некорректный запрос создания папки"})
+func (m *dpClipFileManager) handlePullReq(body []byte) {
+	var req dpClipPullReq
+	_ = json.Unmarshal(body, &req)
+	paths, _, _ := m.readValidClipFiles()
+	if len(paths) == 0 {
+		_ = m.writeMsg(dpSubClipFilePullStart, dpClipPullStartResp{
+			ReqID: req.ReqID,
+			Error: "В буфере обмена удалённого ПК нет скопированных файлов (выделите файл и нажмите Ctrl+C).",
+		})
 		return
 	}
-	safeName, err := sanitizeSingleName(req.Name)
-	if err != nil {
-		_ = m.writeMsg(dpSubFsOpResult, dpFsOpResult{ReqID: req.ReqID, OK: false, Error: err.Error()})
-		return
-	}
-	dir := filepath.Clean(strings.TrimSpace(req.Dir))
-	info, err := os.Stat(dir)
-	if err != nil || !info.IsDir() {
-		_ = m.writeMsg(dpSubFsOpResult, dpFsOpResult{ReqID: req.ReqID, OK: false, Error: "Родительский каталог недоступен."})
-		return
-	}
-	target := filepath.Join(dir, safeName)
-	if err := os.Mkdir(target, 0o755); err != nil {
-		_ = m.writeMsg(dpSubFsOpResult, dpFsOpResult{ReqID: req.ReqID, OK: false, Error: fmt.Sprintf("Не удалось создать папку: %v", err)})
-		return
-	}
-	_ = m.writeMsg(dpSubFsOpResult, dpFsOpResult{
-		ReqID:   req.ReqID,
-		OK:      true,
-		Message: "Создана папка: " + safeName,
-	})
-}
 
-// Заглушка использования time, чтобы форматтер и компилятор были довольны при сборке на всех ОС.
-var _ = time.RFC3339
+	m.pullWG.Add(1)
+	go func() {
+		defer m.pullWG.Done()
+		total := len(paths)
+		for idx, p := range paths {
+			if m.ctx.Err() != nil {
+				return
+			}
+			fReqID := fmt.Sprintf("%s_%d", req.ReqID, idx)
+			f, err := os.Open(p)
+			if err != nil {
+				_ = m.writeMsg(dpSubClipFilePullStart, dpClipPullStartResp{ReqID: fReqID, Index: idx, Count: total, Error: fmt.Sprintf("Не удалось открыть «%s»: %v", filepath.Base(p), err)})
+				continue
+			}
+			info, sErr := f.Stat()
+			if sErr != nil || !info.Mode().IsRegular() {
+				_ = f.Close()
+				continue
+			}
+			if info.Size() > dpMaxUploadSize {
+				_ = f.Close()
+				_ = m.writeMsg(dpSubClipFilePullStart, dpClipPullStartResp{ReqID: fReqID, Name: info.Name(), Index: idx, Count: total, Error: fmt.Sprintf("Файл «%s» превышает лимит 512 МБ.", info.Name())})
+				continue
+			}
+			if err := m.writeMsg(dpSubClipFilePullStart, dpClipPullStartResp{
+				ReqID: fReqID,
+				Name:  info.Name(),
+				Size:  info.Size(),
+				Index: idx,
+				Count: total,
+			}); err != nil {
+				_ = f.Close()
+				return
+			}
+
+			buf := make([]byte, dpFileChunkSize)
+			var sendErr error
+			for {
+				if m.ctx.Err() != nil {
+					_ = f.Close()
+					return
+				}
+				n, rErr := f.Read(buf)
+				if n > 0 {
+					if wErr := m.writeMsg(dpSubClipFilePullChunk, dpClipPullChunkResp{
+						ReqID:   fReqID,
+						DataB64: base64.StdEncoding.EncodeToString(buf[:n]),
+					}); wErr != nil {
+						_ = f.Close()
+						return
+					}
+				}
+				if rErr == io.EOF {
+					break
+				}
+				if rErr != nil {
+					sendErr = rErr
+					break
+				}
+			}
+			_ = f.Close()
+			endResp := dpClipPullEndResp{ReqID: fReqID}
+			if sendErr != nil {
+				endResp.Error = sendErr.Error()
+			}
+			if err := m.writeMsg(dpSubClipFilePullEnd, endResp); err != nil {
+				return
+			}
+		}
+	}()
+}
