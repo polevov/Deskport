@@ -96,13 +96,17 @@ function createDeskportWebRfbFilter(onOutput: (chunk: Buffer) => void) {
   let remaining = 0;
   let rectsLeft = 0;
   let bytesPerPixel = 4;
+  let dropped249 = 0;
+  let lastMsgType: number | null = null;
+  let lastEnc: number | null = null;
+  let sawServerInit = false;
 
   const advanceRect = () => {
     rectsLeft -= 1;
     phase = rectsLeft > 0 ? 'rect_hdr' : 'running';
   };
 
-  return (incoming: Buffer) => {
+  const push = (incoming: Buffer) => {
     if (incoming.length === 0) return;
     if (phase === 'passthrough') {
       onOutput(incoming);
@@ -170,6 +174,7 @@ function createDeskportWebRfbFilter(onOutput: (chunk: Buffer) => void) {
         const bpp = buf[off + 4];
         bytesPerPixel = bpp === 8 || bpp === 16 || bpp === 32 ? bpp / 8 : 4;
         const nameLen = buf.readUInt32BE(off + 20);
+        sawServerInit = true;
         emitSlice(off, off + 24);
         off += 24;
         remaining = nameLen;
@@ -182,7 +187,9 @@ function createDeskportWebRfbFilter(onOutput: (chunk: Buffer) => void) {
         if (remaining === 0) phase = 'running';
       } else if (phase === 'running') {
         const msgType = buf[off];
+        lastMsgType = msgType;
         if (msgType === 249) {
+          dropped249 += 1;
           off += 1;
           phase = 'dp_hdr';
         } else if (msgType === 0) {
@@ -225,6 +232,7 @@ function createDeskportWebRfbFilter(onOutput: (chunk: Buffer) => void) {
         const w = buf.readUInt16BE(off + 4);
         const h = buf.readUInt16BE(off + 6);
         const enc = buf.readInt32BE(off + 8);
+        lastEnc = enc;
         emitSlice(off, off + 12);
         off += 12;
         if (enc === -223) {
@@ -284,6 +292,18 @@ function createDeskportWebRfbFilter(onOutput: (chunk: Buffer) => void) {
       pending = Buffer.from(buf.subarray(off));
     }
     flushOut();
+  };
+
+  return {
+    push,
+    getStats: () => ({
+      phase,
+      dropped249,
+      lastMsgType,
+      lastEnc,
+      sawServerInit,
+      bytesPerPixel,
+    }),
   };
 }
 
@@ -504,22 +524,29 @@ export function attachVncWsProxy(server: http.Server) {
         }
       });
 
-      const forwardToWs =
+      let s2cBytes = 0;
+      let c2sBytes = 0;
+      let sentToWsBytes = 0;
+
+      const rfbFilter =
         preludeMode === 'ticket'
           ? createDeskportWebRfbFilter((out) => {
               if (ws.readyState === WebSocket.OPEN) {
+                sentToWsBytes += out.length;
                 ws.send(out);
               }
             })
-          : (chunk: Buffer) => {
-              if (ws.readyState === WebSocket.OPEN) {
-                ws.send(chunk);
-              }
-            };
+          : null;
 
       remoteSocket.on('data', (chunk: Buffer) => {
         bytesTransferred += chunk.length;
-        forwardToWs(chunk);
+        s2cBytes += chunk.length;
+        if (rfbFilter) {
+          rfbFilter.push(chunk);
+        } else if (ws.readyState === WebSocket.OPEN) {
+          sentToWsBytes += chunk.length;
+          ws.send(chunk);
+        }
       });
 
       remoteSocket.on('error', (err: Error) => {
@@ -536,6 +563,10 @@ export function attachVncWsProxy(server: http.Server) {
       });
 
       remoteSocket.on('close', () => {
+        const stats = rfbFilter?.getStats();
+        console.warn(
+          `[vnc-proxy] upstream closed ${consumed.hostname} (${consumed.ipAddress}:${consumed.vncPort}) s2c=${s2cBytes}B c2s=${c2sBytes}B sent=${sentToWsBytes}B dropped249=${stats?.dropped249 ?? 0} phase=${stats?.phase ?? 'raw'} lastMsg=${stats?.lastMsgType ?? 'none'} lastEnc=${stats?.lastEnc ?? 'none'}`
+        );
         void finalize('closed', 'Соединение закрыто удалённым хостом.');
         closeWsWithError(ws, 1000, 'Сессия завершена.');
       });
@@ -560,11 +591,23 @@ export function attachVncWsProxy(server: http.Server) {
           return;
         }
         bytesTransferred += buf.length;
+        c2sBytes += buf.length;
         remoteSocket.write(buf);
       });
 
-      ws.on('close', () => {
-        void finalize('closed', 'Оператор закрыл сессию.');
+      ws.on('close', (code: number, reasonBuf: Buffer) => {
+        const closeReason = reasonBuf?.toString('utf8') || '';
+        const stats = rfbFilter?.getStats();
+        console.warn(
+          `[vnc-proxy] WS closed ${consumed.hostname} (${consumed.ipAddress}:${consumed.vncPort}) code=${code} reason="${closeReason}" s2c=${s2cBytes}B c2s=${c2sBytes}B sent=${sentToWsBytes}B dropped249=${stats?.dropped249 ?? 0} phase=${stats?.phase ?? 'raw'} lastMsg=${stats?.lastMsgType ?? 'none'} lastEnc=${stats?.lastEnc ?? 'none'} handshake=${handshakePassed}`
+        );
+        const endMsg =
+          s2cBytes === 0 && code !== 1000
+            ? `Агент не передал ответ RFB (ws=${code}, отпр=${c2sBytes}Б).`
+            : closeReason
+              ? `Закрыто браузером (ws=${code}): ${closeReason}`
+              : 'Оператор закрыл сессию.';
+        void finalize('closed', endMsg);
       });
 
       ws.on('error', (err) => {

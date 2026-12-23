@@ -148,6 +148,19 @@ export function VncViewerModal({
         rfb.clipViewport = false;
         rfb.background = '#0b1220';
 
+        let lastRfbFailReason = '';
+        const rfbWithFail = rfb as unknown as {
+          _fail?: (details: string) => boolean;
+        };
+        if (typeof rfbWithFail._fail === 'function') {
+          const origFail = rfbWithFail._fail.bind(rfb);
+          rfbWithFail._fail = (details: string) => {
+            lastRfbFailReason = details;
+            console.error('[Deskport Web VNC] RFB failure:', details);
+            return origFail(details);
+          };
+        }
+
         rfb.addEventListener('connect', () => {
           if (cancelled) return;
           setState('connected');
@@ -163,7 +176,9 @@ export function VncViewerModal({
             setState('disconnected');
             setStatusMessage('Сеанс завершён.');
           } else {
-            const fallbackMsg = `Не удалось установить RFB-сеанс с ${ticketRes.target.hostname} (${ticketRes.target.ipAddress}:${ticketRes.target.vncPort}). Убедитесь, что сервер Дескпорт находится в одной локальной сети с ПК и хост-агент запущен.`;
+            const fallbackMsg = lastRfbFailReason
+              ? `Ошибка RFB: ${lastRfbFailReason} (${ticketRes.target.hostname}, ${ticketRes.target.ipAddress}:${ticketRes.target.vncPort})`
+              : `Не удалось установить RFB-сеанс с ${ticketRes.target.hostname} (${ticketRes.target.ipAddress}:${ticketRes.target.vncPort}). Убедитесь, что сервер Дескпорт находится в одной локальной сети с ПК и хост-агент запущен.`;
             setState('error');
             setStatusMessage(fallbackMsg);
             // Fetch exact proxy error recorded for this session (e.g., TLS fingerprint mismatch, refused, timeout)
@@ -176,9 +191,15 @@ export function VncViewerModal({
                   const match = res.sessions.find(
                     (s) => s.sessionId === ticketRes.sessionId
                   );
-                  if (match?.endReason && match.endReason.trim().length > 0) {
+                  const serverReason = match?.endReason?.trim() || '';
+                  if (
+                    serverReason.length > 0 &&
+                    !(lastRfbFailReason && serverReason === 'Оператор закрыл сессию.')
+                  ) {
                     setStatusMessage(
-                      `${match.endReason} (${ticketRes.target.hostname}, ${ticketRes.target.ipAddress}:${ticketRes.target.vncPort})`
+                      lastRfbFailReason
+                        ? `${lastRfbFailReason} · Сервер: ${serverReason} (${ticketRes.target.hostname}, ${ticketRes.target.ipAddress}:${ticketRes.target.vncPort})`
+                        : `${serverReason} (${ticketRes.target.hostname}, ${ticketRes.target.ipAddress}:${ticketRes.target.vncPort})`
                     );
                   }
                 })
