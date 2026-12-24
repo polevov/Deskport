@@ -16,7 +16,8 @@
 - **Быстрые действия и утилиты сессии:** блокировка экрана, режим приватности (блокировка локального ввода на ПК), перезагрузка (при наличии права `canRestart`), ввод произвольного текста в Unicode (включая кириллицу) с опциональным `Enter`, отправка горячих клавиш (`Ctrl+Alt+Del`, `Win+L` и др.), снимок экрана в PNG и живая телеметрия (`FPS · КБ/с · кодек`).
 - **Каталог компьютеров и поиск:** избранные ПК (`★`), список недавних подключений, быстрый глобальный поиск (`Ctrl+K`), реальная диагностика связи TCP/TLS (`TLSv1.3`, задержка, проверка отпечатка сертификата), отправка **Wake-on-LAN** (UDP порт 9), массовый перенос между группами и генерация 9-значных ID.
 - **Пользователи, группы и матрица прав:** локальные учётные записи (`scrypt` с солью), группы доступа, группы компьютеров (сетевые зоны, порт VNC по умолчанию `5950`, тихий режим / запрос подтверждения, обязательное требование 2FA), интерактивная матрица `Группы доступа × Группы компьютеров`, правило по умолчанию «Все компьютеры» (`ALL-DEVICES`), симулятор эффективного доступа и неизменяемый журнал аудита (триггер PostgreSQL `audit_events_append_only`).
-- **Дистрибутивы и сборка:** Docker-сборка кроссплатформенного агента и десктопного просмотрщика (Windows, Ubuntu, openSUSE — x32 и x64), а также серверной части (только x64).
+- **Дашборды активности пользователей (`#activity`):** аналитика количества и продолжительности сеансов по дням, неделям, месяцам, компьютерам, операторам, дням недели, часам суток и типу клиента (`web` / `desktop`). Администраторы видят вкладки **«Общая активность»** и **«Моя активность»**, руководители (`manager`) — **«Моя активность»** внутри консоли, а обычные пользователи (`user`) после входа попадают в личный кабинет **«Моя активность»** (без доступа к административным разделам и `/api/workspace`). Поддерживается экспорт в CSV (UTF-8 BOM, `;`).
+- **Дистрибутивы и сборка:** Docker-сборка кроссплатформенного агента и десктопного просмотрщика (Windows, Ubuntu, openSUSE — x32 и x64), включая пакеты `deskport-viewer` (`.deb`/`.rpm`), параметры тихой установки NSIS/Linux и серверную часть (только x64).
 
 ---
 
@@ -56,9 +57,11 @@
     │   ├── policy-engine.ts        # Расчёт эффективного доступа по матрице
     │   └── vnc-ws-proxy.ts         # WebSocket-прокси /ws/vnc, фильтр 249, телеметрия и действия
     ├── routes/
+    │   ├── activity.ts             # API дашбордов активности и экспорта CSV (RBAC по ролям)
     │   └── vnc-broker.ts           # API брокера сессий, тикетов, мониторов, статистики и действий
     ├── db/                         # Схема Drizzle ORM, миграции, репозитории
-    └── components/                 # Интерфейс консоли, VncViewerModal, DeviceGroupsSection и др.
+    └── components/                 # Интерфейс консоли, ActivityDashboard, ActivityCharts, VncViewerModal и др.
+└── public/docs/                    # Встроенные HTML-руководства (администратора и пользователя)
 ```
 
 ---
@@ -113,7 +116,7 @@ NODE_ENV=production npx tsx server.ts
 ### Авторизация
 - `GET /api/auth/status`, `POST /api/auth/setup`, `POST /api/auth/login`, `GET /api/auth/me`, `POST /api/auth/logout`, `POST /api/auth/change-password`
 
-### Консоль управления (требуется `Authorization: Bearer <token>`)
+### Консоль управления (требуется `Authorization: Bearer <token>` и роль `admin`/`manager`)
 - `GET /api/workspace`, `PATCH /api/settings`
 - `POST/PATCH/DELETE /api/users`, `POST /api/users/bulk-move`
 - `POST/PATCH/DELETE /api/access-groups`, `POST/PATCH/DELETE /api/device-groups`
@@ -121,6 +124,10 @@ NODE_ENV=production npx tsx server.ts
 - `POST /api/devices/:id/diagnose` — реальная проверка TCP/TLS и сверка SHA-256 отпечатка агента
 - `POST /api/devices/:id/wol` — отправка Wake-on-LAN (UDP Magic Packet, порт 9)
 - `PUT/DELETE /api/policies`, `POST /api/access/evaluate`
+
+### Аналитика активности (доступно всем авторизованным пользователям с учётом роли)
+- `GET /api/activity` — агрегированная статистика сеансов (`scope=all|self`, `range=7d|30d|90d|365d|all`, `granularity=day|week|month`, фильтры по транспорту, ПК и оператору)
+- `GET /api/activity/export` — экспорт отфильтрованной истории сеансов в CSV (UTF-8 с BOM, `;`, защита от formula-injection)
 
 ### VNC-брокер и шлюз сессий
 - `GET /api/vnc/peers` — список разрешённых компьютеров для оператора
@@ -140,6 +147,8 @@ NODE_ENV=production npx tsx server.ts
 
 ## Дополнительные руководства
 
+- **Руководство администратора (веб):** `/docs/admin-guide.html`
+- **Инструкция пользователя (веб):** `/docs/user-guide.html`
 - **Серверная часть (только x64):** [`SERVER_BUILD.md`](./SERVER_BUILD.md)
 - **Клиенты и просмотрщик (x32 и x64):** [`CLIENTS_BUILD.md`](./CLIENTS_BUILD.md)
 - **Развертывание и эксплуатация (PostgreSQL, systemd, Nginx + WebSocket, бэкапы):** [`DEPLOY.md`](./DEPLOY.md)

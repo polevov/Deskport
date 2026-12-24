@@ -1,6 +1,6 @@
 import crypto from 'crypto';
 import { Request, Response, Router } from 'express';
-import { and, asc, desc, eq, gt, or } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, or, sql } from 'drizzle-orm';
 import { db } from '../db/index.ts';
 import {
   accessGroups,
@@ -533,7 +533,14 @@ export function createVncBrokerRouter(): Router {
           createdAt: remoteSessions.createdAt,
         })
         .from(remoteSessions)
-        .where(eq(remoteSessions.ownerUid, s.ownerUid))
+        .where(
+          isAdminSession(s)
+            ? eq(remoteSessions.ownerUid, s.ownerUid)
+            : and(
+                eq(remoteSessions.ownerUid, s.ownerUid),
+                sql`lower(${remoteSessions.operatorUsername}) = ${s.username.toLowerCase()}`
+              )
+        )
         .orderBy(desc(remoteSessions.createdAt))
         .limit(80);
       res.json({ sessions: rows });

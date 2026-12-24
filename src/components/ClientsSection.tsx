@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  BookOpen,
   Check,
   Copy,
   Download,
+  ExternalLink,
   Monitor,
   MonitorPlay,
   Package,
@@ -34,6 +36,7 @@ interface TargetSpec {
   packageFormat: string;
   agentArtifact: (version: string) => string;
   viewerArtifact: (version: string) => string;
+  viewerPackage?: (version: string) => string;
   configPath: string;
   serviceManager: string;
 }
@@ -61,7 +64,7 @@ const TARGET_SPECS: TargetSpec[] = [
     agentArtifact: (v) => `windows/deskport-vnc-agent-${v}-windows-x64-setup.exe`,
     viewerArtifact: (v) => `windows/deskport-vnc-viewer-${v}-windows-x64.exe`,
     configPath: 'C:\\ProgramData\\Deskport\\agent.json',
-    serviceManager: 'Планировщик задач / служба (SYSTEM)',
+    serviceManager: 'Служба Windows (DeskportAgent)',
   },
   {
     id: 'windows-x32',
@@ -73,7 +76,7 @@ const TARGET_SPECS: TargetSpec[] = [
     agentArtifact: (v) => `windows/deskport-vnc-agent-${v}-windows-x32-setup.exe`,
     viewerArtifact: (v) => `windows/deskport-vnc-viewer-${v}-windows-x32.exe`,
     configPath: 'C:\\ProgramData\\Deskport\\agent.json',
-    serviceManager: 'Планировщик задач / служба (SYSTEM)',
+    serviceManager: 'Служба Windows (DeskportAgent)',
   },
   {
     id: 'ubuntu-x64',
@@ -84,6 +87,7 @@ const TARGET_SPECS: TargetSpec[] = [
     packageFormat: 'DEB + .tar.gz',
     agentArtifact: (v) => `ubuntu/deskport-agent_${v}_amd64.deb`,
     viewerArtifact: (v) => `ubuntu/deskport-vnc-viewer-${v}-linux-x64`,
+    viewerPackage: (v) => `ubuntu/deskport-viewer_${v}_amd64.deb`,
     configPath: '/etc/deskport/agent.json',
     serviceManager: 'systemd (deskport-agent.service)',
   },
@@ -96,6 +100,7 @@ const TARGET_SPECS: TargetSpec[] = [
     packageFormat: 'DEB + .tar.gz',
     agentArtifact: (v) => `ubuntu/deskport-agent_${v}_i386.deb`,
     viewerArtifact: (v) => `ubuntu/deskport-vnc-viewer-${v}-linux-x32`,
+    viewerPackage: (v) => `ubuntu/deskport-viewer_${v}_i386.deb`,
     configPath: '/etc/deskport/agent.json',
     serviceManager: 'systemd (deskport-agent.service)',
   },
@@ -108,6 +113,7 @@ const TARGET_SPECS: TargetSpec[] = [
     packageFormat: 'RPM + .tar.gz',
     agentArtifact: (v) => `opensuse/deskport-agent-${v}-1.opensuse.x86_64.rpm`,
     viewerArtifact: (v) => `opensuse/deskport-vnc-viewer-${v}-linux-x64`,
+    viewerPackage: (v) => `opensuse/deskport-viewer-${v}-1.opensuse.x86_64.rpm`,
     configPath: '/etc/deskport/agent.json',
     serviceManager: 'systemd (deskport-agent.service)',
   },
@@ -120,6 +126,7 @@ const TARGET_SPECS: TargetSpec[] = [
     packageFormat: 'RPM + .tar.gz',
     agentArtifact: (v) => `opensuse/deskport-agent-${v}-1.opensuse.i586.rpm`,
     viewerArtifact: (v) => `opensuse/deskport-vnc-viewer-${v}-linux-x32`,
+    viewerPackage: (v) => `opensuse/deskport-viewer-${v}-1.opensuse.i586.rpm`,
     configPath: '/etc/deskport/agent.json',
     serviceManager: 'systemd (deskport-agent.service)',
   },
@@ -333,52 +340,106 @@ export function ClientsSection({
   const agentInstallCommand = useMemo(() => {
     const file = activeTarget.agentArtifact(safeVersion);
     const filename = file.split('/').pop() || file;
+    const safeUrl = serverUrl.trim() || defaultOrigin;
+    const tokenVal = enrollmentToken.trim() || '<AGENT_ENROLLMENT_TOKEN>';
+    const groupFlag = groupCode ? ` /GROUP="${groupCode}"` : '';
+    const groupEnv = groupCode ? ` \\\n  DESKPORT_GROUP_CODE="${groupCode}"` : '';
+
     if (selectedPlatform === 'windows') {
       return [
-        `# 1. Тихая установка хост-агента (${selectedArch}) от администратора:`,
-        `.\\${filename} /S`,
+        `# 1. Тихая установка службы DeskportAgent (${selectedArch}) от администратора:`,
+        `#    (при запуске без /S откроется мастер с полями сервера, токена, группы и порта)`,
+        `.\\${filename} /S /SERVER="${safeUrl}" /TOKEN="${tokenVal}"${groupFlag} /PORT=${vncPort}`,
+        `#    Для самоподписанного TLS-сертификата на стенде добавьте: /INSECURE=1`,
         ``,
-        `# 2. Поместите agent.json в C:\\ProgramData\\Deskport\\agent.json`,
-        `# 3. Задайте локальный пароль настроек и проверьте ID/порт:`,
+        `# 2. Диагностика связи, ID и статуса службы:`,
+        `& "$env:ProgramFiles\\Deskport\\deskport-agent.exe" --check-server`,
         `& "$env:ProgramFiles\\Deskport\\deskport-agent.exe" --show-id`,
         `& "$env:ProgramFiles\\Deskport\\deskport-agent.exe" --once`,
+        `Get-Service DeskportAgent`,
+        `# Журнал агента: C:\\ProgramData\\Deskport\\agent.log`,
       ].join('\n');
     }
     if (selectedPlatform === 'ubuntu') {
+      const viewerPkg = activeTarget.viewerPackage
+        ? activeTarget.viewerPackage(safeVersion).split('/').pop()
+        : `deskport-viewer_${safeVersion}_${activeTarget.pkgArch}.deb`;
       return [
-        `# 1. Установка DEB-пакета (${activeTarget.pkgArch}):`,
-        `sudo apt-get update && sudo apt-get install -y ./${filename}`,
+        `# 1. Установка DEB-пакета агента (${activeTarget.pkgArch}) с автоконфигурацией:`,
+        `sudo DESKPORT_SERVER_URL="${safeUrl}" \\`,
+        `  DESKPORT_AGENT_TOKEN="${tokenVal}"${groupEnv} \\`,
+        `  DESKPORT_VNC_PORT="${vncPort}" \\`,
+        `  apt-get install -y ./${filename}`,
+        `#    (Для самоподписанного TLS на стенде добавьте DESKPORT_INSECURE_TLS=1)`,
         ``,
-        `# 2. Конфигурация и перезапуск службы:`,
-        `sudo install -m 600 agent.json /etc/deskport/agent.json`,
-        `sudo systemctl enable --now deskport-agent.service`,
+        `# 2. Проверка связи и службы systemd:`,
+        `sudo deskport-agent --check-server`,
         `sudo systemctl status deskport-agent.service --no-pager`,
+        ``,
+        `# 3. (Опционально) Установка десктопного просмотрщика на этом же ПК:`,
+        `sudo apt-get install -y ./${viewerPkg}`,
       ].join('\n');
     }
+    const viewerRpm = activeTarget.viewerPackage
+      ? activeTarget.viewerPackage(safeVersion).split('/').pop()
+      : `deskport-viewer-${safeVersion}-1.opensuse.${activeTarget.pkgArch}.rpm`;
     return [
-      `# 1. Установка RPM-пакета openSUSE (${activeTarget.pkgArch}):`,
-      `sudo zypper --no-gpg-checks install -y ./${filename}`,
+      `# 1. Установка RPM-пакета агента openSUSE (${activeTarget.pkgArch}) с автоконфигурацией:`,
+      `sudo DESKPORT_SERVER_URL="${safeUrl}" \\`,
+      `  DESKPORT_AGENT_TOKEN="${tokenVal}"${groupEnv} \\`,
+      `  DESKPORT_VNC_PORT="${vncPort}" \\`,
+      `  zypper --no-gpg-checks install -y ./${filename}`,
+      `#    (Для самоподписанного TLS на стенде добавьте DESKPORT_INSECURE_TLS=1)`,
       ``,
-      `# 2. Конфигурация и перезапуск службы:`,
-      `sudo install -m 600 agent.json /etc/deskport/agent.json`,
-      `sudo systemctl enable --now deskport-agent.service`,
+      `# 2. Проверка связи и службы systemd:`,
+      `sudo deskport-agent --check-server`,
       `sudo systemctl status deskport-agent.service --no-pager`,
+      ``,
+      `# 3. (Опционально) Установка десктопного просмотрщика на этом же ПК:`,
+      `sudo zypper --no-gpg-checks install -y ./${viewerRpm}`,
     ].join('\n');
-  }, [activeTarget, safeVersion, selectedPlatform, selectedArch]);
+  }, [activeTarget, safeVersion, selectedPlatform, selectedArch, serverUrl, defaultOrigin, enrollmentToken, groupCode, vncPort]);
 
   const viewerLaunchCommand = useMemo(() => {
-    const bin =
+    const safeUrl = serverUrl.trim() || defaultOrigin;
+    const bin = selectedPlatform === 'windows' ? `.\\deskport-vnc-viewer-${safeVersion}-windows-${selectedArch}.exe` : `deskport-vnc-viewer`;
+    const installHint =
+      selectedPlatform === 'ubuntu'
+        ? [
+            `# 0. Установка пакета (добавляет ярлык «Дескпорт» в меню приложений):`,
+            `sudo apt-get install -y ./deskport-viewer_${safeVersion}_${activeTarget.pkgArch}.deb`,
+            ``,
+          ]
+        : selectedPlatform === 'opensuse'
+          ? [
+              `# 0. Установка пакета (добавляет ярлык «Дескпорт» в меню приложений):`,
+              `sudo zypper --no-gpg-checks install -y ./deskport-viewer-${safeVersion}-1.opensuse.${activeTarget.pkgArch}.rpm`,
+              ``,
+            ]
+          : [];
+    const linuxMenuHint =
       selectedPlatform === 'windows'
-        ? `deskport-vnc-viewer.exe`
-        : `./deskport-vnc-viewer`;
+        ? []
+        : [
+            `# Создать ярлык в меню приложений для portable-бинарника:`,
+            `./deskport-vnc-viewer-${safeVersion}-linux-${selectedArch} --install-menu`,
+            ``,
+          ];
+
     return [
-      `# 1. Список рабочих станций, доступных оператору по Матрице:`,
-      `${bin} --server "${serverUrl.trim() || defaultOrigin}" --user operator --list`,
+      ...installHint,
+      `# 1. Запуск графического интерфейса (рекомендуется):`,
+      `${bin} --gui`,
+      `${bin} --version`,
       ``,
-      `# 2. Прямое TLS-подключение к узлу по одноразовому билету (без пароля VNC):`,
-      `${bin} --server "${serverUrl.trim() || defaultOrigin}" --user operator --connect "418 290 614"`,
+      ...linuxMenuHint,
+      `# 2. CLI: список доступных рабочих станций:`,
+      `${bin} --cli --server "${safeUrl}" --user operator --list`,
+      ``,
+      `# 3. CLI: тест прямого TLS 1.3 + одноразовый билет + RFB 3.8 рукопожатия (без окна):`,
+      `${bin} --cli --server "${safeUrl}" --user operator --connect "418 290 614"`,
     ].join('\n');
-  }, [selectedPlatform, serverUrl, defaultOrigin]);
+  }, [selectedPlatform, selectedArch, serverUrl, defaultOrigin, safeVersion, activeTarget.pkgArch]);
 
   const serverEnvContent = useMemo(() => {
     return [
@@ -489,44 +550,69 @@ export function ClientsSection({
 
   return (
     <div className="space-y-6">
-      {/* Mode switcher */}
-      <div className="inline-flex flex-wrap gap-1 rounded-xl border border-slate-200 bg-white p-1">
-        <button
-          type="button"
-          onClick={() => setActiveTab('server')}
-          className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-medium transition-colors whitespace-nowrap ${
-            activeTab === 'server'
-              ? 'bg-[#0052a5] text-white'
-              : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
-          }`}
-        >
-          <Server className="h-3.5 w-3.5" />
-          Сервер Дескпорт
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveTab('agent')}
-          className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-medium transition-colors whitespace-nowrap ${
-            activeTab === 'agent'
-              ? 'bg-[#0052a5] text-white'
-              : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
-          }`}
-        >
-          <Monitor className="h-3.5 w-3.5" />
-          Хост-агент (Win / Linux)
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveTab('viewer')}
-          className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-medium transition-colors whitespace-nowrap ${
-            activeTab === 'viewer'
-              ? 'bg-[#0052a5] text-white'
-              : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
-          }`}
-        >
-          <MonitorPlay className="h-3.5 w-3.5" />
-          Просмотрщик оператора
-        </button>
+      {/* Mode switcher + quick doc links */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="inline-flex flex-wrap gap-1 rounded-xl border border-slate-200 bg-white p-1">
+          <button
+            type="button"
+            onClick={() => setActiveTab('server')}
+            className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-medium transition-colors whitespace-nowrap ${
+              activeTab === 'server'
+                ? 'bg-[#0052a5] text-white'
+                : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+            }`}
+          >
+            <Server className="h-3.5 w-3.5" />
+            Сервер Дескпорт
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('agent')}
+            className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-medium transition-colors whitespace-nowrap ${
+              activeTab === 'agent'
+                ? 'bg-[#0052a5] text-white'
+                : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+            }`}
+          >
+            <Monitor className="h-3.5 w-3.5" />
+            Хост-агент (Win / Linux)
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('viewer')}
+            className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-medium transition-colors whitespace-nowrap ${
+              activeTab === 'viewer'
+                ? 'bg-[#0052a5] text-white'
+                : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+            }`}
+          >
+            <MonitorPlay className="h-3.5 w-3.5" />
+            Просмотрщик оператора
+          </button>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <a
+            href="/docs/admin-guide.html#clients"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+          >
+            <BookOpen className="h-3.5 w-3.5 text-[#0052a5]" />
+            Руководство админа
+            <ExternalLink className="h-3 w-3 text-slate-400" />
+          </a>
+          <a
+            href="/docs/user-guide.html"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+          >
+            <BookOpen className="h-3.5 w-3.5 text-slate-500" />
+            Инструкция пользователя
+            <ExternalLink className="h-3 w-3 text-slate-400" />
+          </a>
+        </div>
       </div>
 
       {activeTab === 'server' && (
@@ -1280,10 +1366,20 @@ export function ClientsSection({
                         <div className="font-mono text-xs text-slate-500">{spec.pkgArch}</div>
                       </td>
                       <td className="px-4 py-3 font-mono text-xs text-slate-800">
-                        {spec.agentArtifact(safeVersion)}
+                        <div>{spec.agentArtifact(safeVersion)}</div>
+                        {spec.platform === 'windows' && (
+                          <div className="mt-0.5 text-[11px] text-slate-500">
+                            portable: windows/deskport-vnc-agent-{safeVersion}-windows-{spec.arch}.exe
+                          </div>
+                        )}
                       </td>
                       <td className="px-4 py-3 font-mono text-xs text-slate-700">
-                        {spec.viewerArtifact(safeVersion)}
+                        <div>{spec.viewerPackage ? spec.viewerPackage(safeVersion) : spec.viewerArtifact(safeVersion)}</div>
+                        {spec.viewerPackage && (
+                          <div className="mt-0.5 text-[11px] text-slate-500">
+                            portable: {spec.viewerArtifact(safeVersion)}
+                          </div>
+                        )}
                       </td>
                       <td className="px-5 py-3 text-xs text-slate-600 whitespace-nowrap">
                         {spec.serviceManager}

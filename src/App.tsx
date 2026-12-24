@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  BarChart3,
   BookOpen,
   Download,
   FileText,
@@ -31,6 +32,7 @@ import { AccessMatrixSection } from './components/AccessMatrixSection.tsx';
 import { ClientsSection } from './components/ClientsSection.tsx';
 import { AuditSection } from './components/AuditSection.tsx';
 import { SettingsSection } from './components/SettingsSection.tsx';
+import { ActivityDashboard } from './components/ActivityDashboard.tsx';
 
 const NAV_ITEMS: Array<{
   id: NavSection;
@@ -38,6 +40,7 @@ const NAV_ITEMS: Array<{
   icon: React.ComponentType<{ className?: string }>;
 }> = [
   { id: 'overview', label: 'Обзор', icon: LayoutDashboard },
+  { id: 'activity', label: 'Активность', icon: BarChart3 },
   { id: 'users', label: 'Пользователи', icon: Users },
   { id: 'access-groups', label: 'Группы доступа', icon: Shield },
   { id: 'device-groups', label: 'Группы компьютеров', icon: Monitor },
@@ -52,6 +55,7 @@ const SECTION_META: Record<
   { breadcrumb: string; primaryActionLabel?: string }
 > = {
   overview: { breadcrumb: 'Обзор' },
+  activity: { breadcrumb: 'Активность' },
   users: { breadcrumb: 'Пользователи', primaryActionLabel: 'Новый пользователь' },
   'access-groups': {
     breadcrumb: 'Группы доступа',
@@ -452,68 +456,74 @@ function ConsoleWorkspace() {
         {/* Main Viewport */}
         <main className="corp-workspace mx-auto w-full max-w-[1440px] flex-1 px-4 py-5 sm:px-6">
           {/* Elevated corporate action bar above table/content */}
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-2.5">
-            <div className="flex flex-wrap items-center gap-2.5">
-              {sectionMeta.primaryActionLabel && (
+          {activeSection !== 'activity' && (
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex flex-wrap items-center gap-2.5">
+                {sectionMeta.primaryActionLabel && (
+                  <button
+                    type="button"
+                    onClick={handlePrimaryAction}
+                    className="inline-flex h-9 items-center gap-2 rounded-lg border border-[#d4e2f0] bg-white px-4 text-xs font-semibold text-[#04254a] shadow-sm transition hover:border-[#9bc5eb] hover:bg-[#f2f8fe] whitespace-nowrap shrink-0"
+                  >
+                    <Plus className="h-4 w-4 text-[#0b66b8]" />
+                    {sectionMeta.primaryActionLabel}
+                  </button>
+                )}
                 <button
                   type="button"
-                  onClick={handlePrimaryAction}
-                  className="inline-flex h-9 items-center gap-2 rounded-lg border border-[#d4e2f0] bg-white px-4 text-xs font-semibold text-[#04254a] shadow-sm transition hover:border-[#9bc5eb] hover:bg-[#f2f8fe] whitespace-nowrap shrink-0"
+                  onClick={loadWorkspace}
+                  className="inline-flex h-9 items-center gap-2 rounded-lg border border-[#d4e2f0] bg-white px-3.5 text-xs font-semibold text-[#04254a] shadow-sm transition hover:border-[#9bc5eb] hover:bg-[#f2f8fe] whitespace-nowrap shrink-0"
                 >
-                  <Plus className="h-4 w-4 text-[#0b66b8]" />
-                  {sectionMeta.primaryActionLabel}
+                  <RefreshCw className="h-3.5 w-3.5 text-[#0b66b8]" />
+                  Обновить
                 </button>
-              )}
-              <button
-                type="button"
-                onClick={loadWorkspace}
-                className="inline-flex h-9 items-center gap-2 rounded-lg border border-[#d4e2f0] bg-white px-3.5 text-xs font-semibold text-[#04254a] shadow-sm transition hover:border-[#9bc5eb] hover:bg-[#f2f8fe] whitespace-nowrap shrink-0"
-              >
-                <RefreshCw className="h-3.5 w-3.5 text-[#0b66b8]" />
-                Обновить
-              </button>
-            </div>
-          </div>
-
-          {error && (
-            <div
-              role="alert"
-              className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
-            >
-              <span>{error}</span>
-              <button
-                type="button"
-                onClick={loadWorkspace}
-                className="rounded-lg border border-red-200 bg-white px-3 py-1 text-xs font-medium text-red-700 hover:bg-red-50"
-              >
-                Повторить
-              </button>
+              </div>
             </div>
           )}
 
-          {loading ? (
-            <div className="space-y-4" aria-label="Загрузка данных">
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-                {[0, 1, 2, 3].map((idx) => (
-                  <div
-                    key={idx}
-                    className="h-28 animate-pulse rounded-xl border border-slate-200 bg-white p-5"
-                  >
-                    <div className="h-3 w-24 rounded bg-slate-200" />
-                    <div className="mt-4 h-7 w-16 rounded bg-slate-200" />
-                  </div>
-                ))}
-              </div>
-              <div className="h-72 animate-pulse rounded-xl border border-slate-200 bg-white" />
-            </div>
-          ) : workspace ? (
+          {activeSection === 'activity' && user ? (
+            <ActivityDashboard user={user} />
+          ) : (
             <>
-              {activeSection === 'overview' && (
-                <OverviewSection
-                  data={workspace}
-                  onNavigate={setActiveSection}
-                />
+              {error && (
+                <div
+                  role="alert"
+                  className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
+                >
+                  <span>{error}</span>
+                  <button
+                    type="button"
+                    onClick={loadWorkspace}
+                    className="rounded-lg border border-red-200 bg-white px-3 py-1 text-xs font-medium text-red-700 hover:bg-red-50"
+                  >
+                    Повторить
+                  </button>
+                </div>
               )}
+
+              {loading ? (
+                <div className="space-y-4" aria-label="Загрузка данных">
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                    {[0, 1, 2, 3].map((idx) => (
+                      <div
+                        key={idx}
+                        className="h-28 animate-pulse rounded-xl border border-slate-200 bg-white p-5"
+                      >
+                        <div className="h-3 w-24 rounded bg-slate-200" />
+                        <div className="mt-4 h-7 w-16 rounded bg-slate-200" />
+                      </div>
+                    ))}
+                  </div>
+                  <div className="h-72 animate-pulse rounded-xl border border-slate-200 bg-white" />
+                </div>
+              ) : workspace ? (
+                <>
+                  {activeSection === 'overview' && (
+                    <OverviewSection
+                      data={workspace}
+                      onNavigate={handleSelectNav}
+                    />
+                  )}
 
               {activeSection === 'users' && (
                 <UsersSection
@@ -591,8 +601,10 @@ function ConsoleWorkspace() {
                   onNavigate={handleSelectNav}
                 />
               )}
+                </>
+              ) : null}
             </>
-          ) : null}
+          )}
         </main>
       </div>
 
@@ -694,6 +706,197 @@ function ConsoleWorkspace() {
   );
 }
 
+function UserActivityPortal() {
+  const { user, logout } = useAuth();
+  const [pwdModalOpen, setPwdModalOpen] = useState(false);
+  const [currentPwd, setCurrentPwd] = useState('');
+  const [newPwd, setNewPwd] = useState('');
+  const [confirmPwd, setConfirmPwd] = useState('');
+  const [pwdError, setPwdError] = useState<string | null>(null);
+  const [pwdBusy, setPwdBusy] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(null), 3200);
+    return () => clearTimeout(timer);
+  }, [toast]);
+
+  if (!user) return null;
+
+  function openPasswordModal() {
+    setCurrentPwd('');
+    setNewPwd('');
+    setConfirmPwd('');
+    setPwdError(null);
+    setPwdModalOpen(true);
+  }
+
+  async function handleChangePasswordSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setPwdError(null);
+    if (newPwd.length < 8) {
+      setPwdError('Новый пароль должен содержать минимум 8 символов.');
+      return;
+    }
+    if (newPwd !== confirmPwd) {
+      setPwdError('Новые пароли не совпадают.');
+      return;
+    }
+    setPwdBusy(true);
+    try {
+      await api.changePassword(currentPwd, newPwd);
+      setPwdModalOpen(false);
+      setToast('Пароль успешно обновлён');
+    } catch (err) {
+      setPwdError(
+        err instanceof Error ? err.message : 'Не удалось изменить пароль'
+      );
+    } finally {
+      setPwdBusy(false);
+    }
+  }
+
+  return (
+    <div className="min-h-screen bg-[#f1f6fb] flex flex-col">
+      <header className="corp-ribbed-header sticky top-0 z-20 flex h-15 items-center justify-between gap-4 px-4 sm:px-6 text-white">
+        <div className="flex min-w-0 items-center gap-3">
+          <BrandMark className="h-6.5 w-6.5 shrink-0" variant="dark" />
+          <div className="min-w-0 leading-tight">
+            <h1 className="truncate text-[16px] sm:text-[17px] font-bold tracking-tight text-white">
+              Дескпорт · Моя активность
+            </h1>
+            <div className="hidden truncate text-[11px] text-[#b9d4ee] sm:block">
+              Личный кабинет · ОАО «Уралтрубпром»
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2.5 shrink-0">
+          <a
+            href="/docs/user-guide.html"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="hidden sm:inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/25 bg-white/10 px-3 text-xs font-medium text-white transition hover:bg-white/20 whitespace-nowrap"
+          >
+            <BookOpen className="h-3.5 w-3.5" />
+            Инструкция
+          </a>
+          <button
+            type="button"
+            onClick={openPasswordModal}
+            className="hidden sm:inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/25 bg-white/10 px-3 text-xs font-medium text-white transition hover:bg-white/20 whitespace-nowrap"
+          >
+            <KeyRound className="h-3.5 w-3.5" />
+            Сменить пароль
+          </button>
+          <span className="hidden max-w-[160px] truncate text-xs font-medium text-[#eaf4ff] md:inline">
+            {user.displayName || user.username}
+          </span>
+          <button
+            type="button"
+            onClick={logout}
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/30 bg-white/10 px-3 text-xs font-semibold text-white transition hover:bg-white/20 whitespace-nowrap"
+          >
+            <LogOut className="h-3.5 w-3.5" />
+            Выход
+          </button>
+        </div>
+      </header>
+
+      <main className="corp-workspace mx-auto w-full max-w-[1440px] flex-1 px-4 py-6 sm:px-6">
+        <ActivityDashboard user={user} initialScope="self" />
+      </main>
+
+      <Modal
+        open={pwdModalOpen}
+        title="Смена пароля"
+        subtitle={`Учётная запись: ${user.username}`}
+        onClose={() => setPwdModalOpen(false)}
+        maxWidthClass="max-w-md"
+      >
+        <form onSubmit={handleChangePasswordSubmit} className="space-y-4">
+          {pwdError && (
+            <div className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-700">
+              {pwdError}
+            </div>
+          )}
+
+          <div>
+            <label className="block text-xs font-medium text-slate-700">
+              Текущий пароль
+            </label>
+            <input
+              type="password"
+              required
+              autoComplete="current-password"
+              value={currentPwd}
+              onChange={(e) => setCurrentPwd(e.target.value)}
+              className="mt-1 h-9 w-full rounded-lg border border-slate-200 px-3 text-sm text-slate-900 focus:border-[#0052a5] focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-700">
+              Новый пароль (минимум 8 символов)
+            </label>
+            <input
+              type="password"
+              required
+              minLength={8}
+              autoComplete="new-password"
+              value={newPwd}
+              onChange={(e) => setNewPwd(e.target.value)}
+              className="mt-1 h-9 w-full rounded-lg border border-slate-200 px-3 text-sm text-slate-900 focus:border-[#0052a5] focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-700">
+              Подтверждение нового пароля
+            </label>
+            <input
+              type="password"
+              required
+              minLength={8}
+              autoComplete="new-password"
+              value={confirmPwd}
+              onChange={(e) => setConfirmPwd(e.target.value)}
+              className="mt-1 h-9 w-full rounded-lg border border-slate-200 px-3 text-sm text-slate-900 focus:border-[#0052a5] focus:outline-none"
+            />
+          </div>
+
+          <div className="flex items-center justify-end gap-3 border-t border-slate-100 pt-4">
+            <button
+              type="button"
+              onClick={() => setPwdModalOpen(false)}
+              className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+            >
+              Отмена
+            </button>
+            <button
+              type="submit"
+              disabled={pwdBusy}
+              className="rounded-lg bg-[#0052a5] px-4 py-2 text-sm font-medium text-white hover:bg-[#003d7d] disabled:opacity-50"
+            >
+              {pwdBusy ? 'Сохранение...' : 'Обновить пароль'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {toast && (
+        <div
+          role="status"
+          className="fixed bottom-5 right-5 z-50 rounded-md border border-[#193254] bg-[#0c1f38] px-4 py-2.5 text-xs font-medium text-white shadow-lg"
+        >
+          {toast}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function AppRouter() {
   const { user, loading } = useAuth();
 
@@ -707,6 +910,12 @@ function AppRouter() {
 
   if (!user) {
     return <LoginScreen />;
+  }
+
+  const isRegularUser =
+    user.accountType === 'managed_user' && user.role === 'user';
+  if (isRegularUser) {
+    return <UserActivityPortal />;
   }
 
   return <ConsoleWorkspace />;

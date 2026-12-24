@@ -678,7 +678,7 @@
       <div class="topbar-logo">Д</div>
       <div>
         <div class="topbar-title">Дескпорт v2.0.0 — Руководство администратора</div>
-        <div class="topbar-sub">ОАО «Уральский трубный завод» · Полное описание интерфейса и настроек</div>
+        <div class="topbar-sub">ОАО «Уралтрубпром» · Полное описание интерфейса и настроек</div>
       </div>
     </div>
     <div class="topbar-actions">
@@ -695,22 +695,23 @@
         <li><a href="#arch"><span class="toc-num">1</span>Архитектура и схема работы</a></li>
         <li><a href="#login"><span class="toc-num">2</span>Экран входа и первый запуск</a></li>
         <li><a href="#overview"><span class="toc-num">3</span>Раздел «Обзор»</a></li>
-        <li><a href="#users"><span class="toc-num">4</span>Раздел «Пользователи»</a></li>
-        <li><a href="#access-groups"><span class="toc-num">5</span>Раздел «Группы доступа»</a></li>
-        <li><a href="#device-groups"><span class="toc-num">6</span>Раздел «Группы компьютеров»</a></li>
-        <li><a href="#matrix"><span class="toc-num">7</span>Раздел «Матрица доступа»</a></li>
-        <li><a href="#clients"><span class="toc-num">8</span>«Дистрибутивы и сборка»</a></li>
-        <li><a href="#audit"><span class="toc-num">9</span>Раздел «Журнал аудита»</a></li>
-        <li><a href="#settings"><span class="toc-num">10</span>Раздел «Настройки»</a></li>
-        <li><a href="#viewer"><span class="toc-num">11</span>Настольный и веб-клиент</a></li>
-        <li><a href="#ops"><span class="toc-num">12</span>Команды и диагностика</a></li>
+        <li><a href="#activity"><span class="toc-num">4</span>Раздел «Активность»</a></li>
+        <li><a href="#users"><span class="toc-num">5</span>Раздел «Пользователи»</a></li>
+        <li><a href="#access-groups"><span class="toc-num">6</span>Раздел «Группы доступа»</a></li>
+        <li><a href="#device-groups"><span class="toc-num">7</span>Раздел «Группы компьютеров»</a></li>
+        <li><a href="#matrix"><span class="toc-num">8</span>Раздел «Матрица доступа»</a></li>
+        <li><a href="#clients"><span class="toc-num">9</span>«Дистрибутивы и сборка»</a></li>
+        <li><a href="#audit"><span class="toc-num">10</span>Раздел «Журнал аудита»</a></li>
+        <li><a href="#settings"><span class="toc-num">11</span>Раздел «Настройки»</a></li>
+        <li><a href="#viewer"><span class="toc-num">12</span>Настольный и веб-клиент</a></li>
+        <li><a href="#ops"><span class="toc-num">13</span>Команды и диагностика</a></li>
       </ul>
     </nav>
 
     <main>
       <div class="hero corp-ribbed">
         <h1>Администрирование и настройка «Дескпорт» v2.0.0</h1>
-        <p>Наглядное руководство по каждому разделу веб-консоли, настольного клиента и хост-агента. Все схемы интерфейса соответствуют актуальной версии v2.0.0 — с поддержкой двух мониторов, адаптивного сжатия, телеметрии потока, автопереподключения (60 с), быстрых действий и подробными пояснениями настроек.</p>
+        <p>Наглядное руководство по каждому разделу веб-консоли, дашбордам активности, настольному клиенту и хост-агенту. Все схемы интерфейса соответствуют актуальной версии v2.0.0 — с поддержкой двух мониторов, адаптивного сжатия, телеметрии потока, автопереподключения (60 с), быстрых действий, аналитики сеансов и упрощённой установки клиентов.</p>
         <div class="hero-meta">
           <span class="hero-tag">Дескпорт v2.0.0</span>
           <span class="hero-tag">RFB 3.8 + TLS 1.3</span>
@@ -850,6 +851,7 @@
               <div class="mock-side">
                 <div class="mock-side-brand">Дескпорт<small>ОАО «Уралтрубпром»</small></div>
                 <div class="mock-nav active"><span>Обзор</span></div>
+                <div class="mock-nav"><span>Активность</span></div>
                 <div class="mock-nav"><span>Пользователи</span><span>14</span></div>
                 <div class="mock-nav"><span>Группы доступа</span><span>4</span></div>
                 <div class="mock-nav"><span>Группы компьютеров</span><span>48</span></div>
@@ -911,16 +913,68 @@
               <tr><td><span class="pin">2</span></td><td><strong>Карточки показателей</strong></td><td>Суммарное количество сотрудников, групп доступа, зарегистрированных компьютеров и активных правил в матрице.</td></tr>
               <tr><td><span class="pin">3</span></td><td><strong>Покрытие групп доступа</strong></td><td>Показывает, какие группы пользователей уже привязаны к группам ПК и не осталось ли «пустых» групп без прав.</td></tr>
               <tr><td><span class="pin">4</span></td><td><strong>Группы компьютеров</strong></td><td>Краткая сводка по сегментам ПК: порт VNC и режим входа (тихий / с подтверждением).</td></tr>
-              <tr><td><span class="pin">5</span></td><td><strong>Последние VNC-сессии и изменения</strong></td><td>Оперативный контроль активных/недавних подключений (транспорт <code>web</code> или <code>desktop</code>, статус, причина завершения) и последних действий администраторов.</td></tr>
+              <tr><td><span class="pin">5</span></td><td><strong>Последние VNC-сессии и изменения</strong></td><td>Оперативный контроль активных/недавних подключений (транспорт <code>web</code> или <code>desktop</code>, статус, причина завершения) со ссылкой <strong>«Аналитика активности»</strong> для перехода к подробным дашбордам.</td></tr>
             </tbody>
           </table>
         </div>
       </section>
 
-      <!-- 4. USERS -->
+      <!-- 4. ACTIVITY DASHBOARDS -->
+      <section id="activity" class="guide-sec">
+        <div class="sec-head">
+          <h2><span class="sec-idx">4</span>Раздел «Активность» (дашборды сеансов)</h2>
+          <span class="sec-path">#activity · /api/activity*</span>
+        </div>
+        <div class="sec-body">
+          <p class="sec-lead">Аналитика количества и продолжительности удалённых сеансов по дням, неделям, месяцам, компьютерам, операторам, дням недели и часам суток. Доступна в консоли и в личном кабинете обычных пользователей.</p>
+          <div class="mock-frame">
+            <div class="mock-hdr">
+              <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+                <span class="mock-btn blue"><span class="pin">1</span> Общая активность</span>
+                <span class="mock-btn">Моя активность</span>
+              </div>
+              <div style="display:flex;gap:5px;align-items:center;flex-wrap:wrap">
+                <span class="mock-btn"><span class="pin">2</span> По дням / неделям / месяцам</span>
+                <span class="mock-btn">30 дней ▾</span>
+                <span class="mock-btn"><span class="pin">5</span> Экспорт CSV</span>
+              </div>
+            </div>
+            <div class="mock-content">
+              <div class="mock-grid-4">
+                <div class="mock-kpi"><div class="mock-kpi-l">Всего сеансов</div><div class="mock-kpi-v">184</div></div>
+                <div class="mock-kpi"><div class="mock-kpi-l">Общая длительность</div><div class="mock-kpi-v">61 ч</div></div>
+                <div class="mock-kpi"><div class="mock-kpi-l">Средний сеанс</div><div class="mock-kpi-v">20 мин</div></div>
+                <div class="mock-kpi"><div class="mock-kpi-l">Активных ПК</div><div class="mock-kpi-v">37</div></div>
+              </div>
+              <div class="mock-grid-2">
+                <div class="mock-card mock-card-pad">
+                  <div style="font-weight:700;color:var(--navy);font-size:11px;margin-bottom:4px"><span class="pin">3</span> Динамика сеансов и длительности</div>
+                  <div style="font-size:10px;color:var(--muted)">Столбчатые графики с нулевыми днями/неделями/месяцами и чистыми часовыми делениями оси Y.</div>
+                </div>
+                <div class="mock-card mock-card-pad">
+                  <div style="font-weight:700;color:var(--navy);font-size:11px;margin-bottom:4px"><span class="pin">4</span> Разбивка по ПК, операторам и времени</div>
+                  <div style="font-size:10px;color:var(--muted)">Топ компьютеров и операторов (кликабельные фильтры), распределение по дням недели, часам и доле Веб / Десктоп.</div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <table class="exp-tbl">
+            <thead><tr><th style="width:42px">№</th><th style="width:230px">Элемент / Режим</th><th>Как работает и права доступа</th></tr></thead>
+            <tbody>
+              <tr><td><span class="pin">1</span></td><td><strong>Режимы «Общая» / «Моя активность»</strong></td><td><strong>Администраторы</strong> (<code>admin</code> / env-admin) видят обе вкладки: <em>«Общая активность»</em> по всей компании и <em>«Моя активность»</em>. <strong>Руководители</strong> (<code>manager</code>) в консоли видят только <em>«Моя активность»</em>. <strong>Обычные пользователи</strong> (<code>user</code>) после входа попадают напрямую в личный кабинет <em>«Моя активность»</em> без доступа к административным разделам и <code>/api/workspace</code>.</td></tr>
+              <tr><td><span class="pin">2</span></td><td><strong>Фильтры периода и клиента</strong></td><td>Периоды: <code>7д</code>, <code>30д</code>, <code>90д</code>, <code>365д</code>, <code>всё время</code>; группировка: <code>день</code>, <code>неделя</code>, <code>месяц</code>; транспорт: <code>все</code>, <code>web</code>, <code>desktop</code>; фильтр по компьютеру и оператору.</td></tr>
+              <tr><td><span class="pin">3</span></td><td><strong>Временные ряды</strong></td><td>Промежутки без сессий заполняются нулями, поэтому провалы и пики видны наглядно. Длительность масштабируется с ровными делениями оси.</td></tr>
+              <tr><td><span class="pin">4</span></td><td><strong>Топы и история сеансов</strong></td><td>Клик по строке компьютера или оператора в рейтинге мгновенно применяет фильтр ко всем графикам и таблице <em>«История сеансов»</em>.</td></tr>
+              <tr><td><span class="pin">5</span></td><td><strong>Экспорт CSV (<code>/api/activity/export</code>)</strong></td><td>Выгружает отфильтрованную историю сеансов в CSV (UTF-8 с BOM, разделитель <code>;</code>) с защитой от CSV-инъекций — корректно открывается в Excel.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- 5. USERS -->
       <section id="users" class="guide-sec">
         <div class="sec-head">
-          <h2><span class="sec-idx">4</span>Раздел «Пользователи»</h2>
+          <h2><span class="sec-idx">5</span>Раздел «Пользователи»</h2>
           <span class="sec-path">#users</span>
         </div>
         <div class="sec-body">
@@ -966,7 +1020,7 @@
               <tr><td><span class="pin">2</span></td><td><strong>Массовый перенос</strong></td><td>Отметьте галочками нескольких сотрудников и перенесите их в другую группу доступа одним действием.</td></tr>
               <tr><td><span class="pin">3</span></td><td><strong>ФИО и Корпоративный Email</strong></td><td>Отображаются в таблице и в всплывающем запросе подтверждения на экране удалённого ПК.</td></tr>
               <tr><td><span class="pin">4</span></td><td><strong>Логин</strong></td><td>Используется для входа в настольный клиент «Дескпорт» и в веб-консоль.</td></tr>
-              <tr><td><span class="pin">5</span></td><td><strong>Роль в системе</strong></td><td><code>user</code> — обычный оператор (права строго по матрице); <code>manager</code> — руководитель группы; <code>admin</code> — полный доступ администратора ко всем ПК и настройкам без ограничений матрицы.</td></tr>
+              <tr><td><span class="pin">5</span></td><td><strong>Роль в системе</strong></td><td><code>user</code> — обычный оператор (права на ПК строго по матрице; при входе в веб-консоль открывается только личный кабинет <em>«Моя активность»</em>); <code>manager</code> — руководитель группы (доступ в консоль с личной аналитикой <em>«Моя активность»</em>); <code>admin</code> — полный доступ ко всем ПК, настройкам и общей активности.</td></tr>
               <tr><td><span class="pin">6</span></td><td><strong>Статус учётной записи</strong></td><td><code>Активен</code> — вход разрешён; <code>Отключён</code> — немедленный запрет входа и выдачи билетов; <code>Приглашён</code> — черновик учётной записи до выдачи доступа.</td></tr>
               <tr><td><span class="pin">7</span></td><td><strong>Группа доступа</strong></td><td>Привязка к строке матрицы доступа. Без группы обычный пользователь (<code>user</code>) не увидит ни одного компьютера.</td></tr>
               <tr><td><span class="pin">8</span></td><td><strong>Пароль</strong></td><td>Задаёт или меняет пароль пользователя (8–128 символов). При редактировании оставьте пустым, чтобы сохранить старый; флажок очистки удаляет локальный пароль.</td></tr>
@@ -976,10 +1030,10 @@
         </div>
       </section>
 
-      <!-- 5. ACCESS GROUPS -->
+      <!-- 6. ACCESS GROUPS -->
       <section id="access-groups" class="guide-sec">
         <div class="sec-head">
-          <h2><span class="sec-idx">5</span>Раздел «Группы доступа»</h2>
+          <h2><span class="sec-idx">6</span>Раздел «Группы доступа»</h2>
           <span class="sec-path">#access-groups</span>
         </div>
         <div class="sec-body">
@@ -1022,10 +1076,10 @@
         </div>
       </section>
 
-      <!-- 6. DEVICE GROUPS -->
+      <!-- 7. DEVICE GROUPS -->
       <section id="device-groups" class="guide-sec">
         <div class="sec-head">
-          <h2><span class="sec-idx">6</span>Раздел «Группы компьютеров» и карточка ПК</h2>
+          <h2><span class="sec-idx">7</span>Раздел «Группы компьютеров» и карточка ПК</h2>
           <span class="sec-path">#device-groups</span>
         </div>
         <div class="sec-body">
@@ -1083,10 +1137,10 @@
         </div>
       </section>
 
-      <!-- 7. MATRIX -->
+      <!-- 8. MATRIX -->
       <section id="matrix" class="guide-sec">
         <div class="sec-head">
-          <h2><span class="sec-idx">7</span>Раздел «Матрица доступа» и симулятор проверки</h2>
+          <h2><span class="sec-idx">8</span>Раздел «Матрица доступа» и симулятор проверки</h2>
           <span class="sec-path">#matrix</span>
         </div>
         <div class="sec-body">
@@ -1151,10 +1205,10 @@
         </div>
       </section>
 
-      <!-- 8. CLIENTS -->
+      <!-- 9. CLIENTS -->
       <section id="clients" class="guide-sec">
         <div class="sec-head">
-          <h2><span class="sec-idx">8</span>Раздел «Дистрибутивы и сборка»</h2>
+          <h2><span class="sec-idx">9</span>Раздел «Дистрибутивы и сборка»</h2>
           <span class="sec-path">#clients</span>
         </div>
         <div class="sec-body">
@@ -1190,22 +1244,23 @@
             <thead><tr><th style="width:42px">№</th><th style="width:240px">Вкладка / Переменная</th><th>За что отвечает</th></tr></thead>
             <tbody>
               <tr><td><span class="pin">1</span></td><td><strong>Вкладка «Сервер»</strong></td><td>Готовый блок <code>.env</code>, команды развёртывания Linux/Docker и список протокольных точек VNC-брокера (<code>/api/vnc/*</code>, <code>/ws/vnc</code>, <code>/api/client/heartbeat</code>).</td></tr>
-              <tr><td><span class="pin">2</span></td><td><strong>Вкладка «Хост-агент»</strong></td><td>Выбор ОС (Windows / Ubuntu / openSUSE), группы ПК и URL сервера — генерирует готовый <code>agent.json</code> и команды установки службы.</td></tr>
-              <tr><td><span class="pin">3</span></td><td><strong>Вкладка «Клиент»</strong></td><td>Инструкция запуска настольного клиента оператора и Docker-сборки артефактов в <code>dist-clients/{windows,ubuntu,opensuse}/</code>.</td></tr>
+              <tr><td><span class="pin">2</span></td><td><strong>Вкладка «Хост-агент»</strong></td><td>Выбор ОС (Windows / Ubuntu / openSUSE), группы ПК и URL сервера — генерирует готовый <code>agent.json</code>, команду сборки Docker (значения <code>DEFAULT_SERVER_URL</code>, <code>DEFAULT_VNC_PORT</code>, <code>DEFAULT_GROUP_CODE</code> вшиваются в бинарники и шаблон <code>agent.example.json</code> с пустым токеном) и команды установки службы (<code>DeskportAgent</code> на Windows, <code>systemd</code> на Linux).</td></tr>
+              <tr><td><span class="pin">3</span></td><td><strong>Вкладка «Клиент»</strong></td><td>Установка пакетов <code>deskport-viewer_*.deb</code> / <code>deskport-viewer-*.rpm</code> (Linux), запуск GUI (<code>--gui</code>), проверка версии (<code>--version</code>) и Docker-сборка артефактов в <code>dist-clients/{windows,ubuntu,opensuse}/</code>.</td></tr>
               <tr><td><span class="pin">4</span></td><td><strong>Чек-лист POC-1 … POC-7</strong></td><td>Статусы готовности промышленного контура. Можно менять вручную (с комментарием) или запустить автоматическую диагностику сервера.</td></tr>
-              <tr><td><span class="pin">5</span></td><td><strong><code>AGENT_ENROLLMENT_TOKEN</code></strong></td><td>Общий секретный токен, без которого сервер отклоняет <code>/api/client/heartbeat</code> и проверку билетов. Задаётся одинаковым на сервере и в <code>agent.json</code>.</td></tr>
+              <tr><td><span class="pin">5</span></td><td><strong><code>AGENT_ENROLLMENT_TOKEN</code></strong></td><td>Общий секретный токен, без которого сервер отклоняет <code>/api/client/heartbeat</code> и проверку билетов. Задаётся одинаковым на сервере и при установке агента (флаг NSIS <code>/TOKEN=...</code> или переменная <code>DESKPORT_AGENT_TOKEN</code> на Linux).</td></tr>
               <tr><td><span class="pin">5</span></td><td><strong><code>DESKPORT_TICKET_SECRET</code></strong></td><td>Секретный ключ HMAC-SHA256 для подписи одноразовых VNC-тикетов (минимум 32 случайных символа).</td></tr>
               <tr><td><span class="pin">5</span></td><td><strong><code>VNC_WS_PROXY_ENABLED</code></strong></td><td><code>true</code> — разрешить веб-сессии через <code>/ws/vnc</code>; <code>false</code> — полностью отключить веб-прокси.</td></tr>
               <tr><td><span class="pin">5</span></td><td><strong><code>VNC_AGENT_TLS</code> / <code>VNC_AGENT_PRELUDE</code></strong></td><td>В промышленном режиме всегда <code>true</code> и <code>ticket</code> (TLS 1.3 + заголовок <code>DESKPORT-TICKET</code>). Значения <code>false</code>/<code>raw</code> допустимы только для локального стенда без агента Дескпорт.</td></tr>
             </tbody>
           </table>
+          <div class="tip"><strong>Упрощённая установка агента:</strong><br/>• <strong>Windows NSIS:</strong> интерактивный мастер предзаполняет URL, порт и группу из параметров сборки (<code>DEFAULT_GROUP_CODE</code>). Для тихой установки используйте <code>/S /SERVER=... /TOKEN=... /GROUP=... /PORT=5950</code> (опционально <code>/INSECURE=1</code>). Журнал службы пишется в <code>C:\ProgramData\Deskport\agent.log</code>. Скрипт <code>install-service.ps1</code> также запрашивает сервер, токен и группу.<br/>• <strong>Linux DEB/RPM:</strong> <code>postinstall.sh</code> поддерживает переменные <code>DESKPORT_SERVER_URL</code>, <code>DESKPORT_AGENT_TOKEN</code>, <code>DESKPORT_GROUP_CODE</code>, <code>DESKPORT_VNC_PORT</code>, <code>DESKPORT_INSECURE_TLS</code>, а в интерактивном терминале запрашивает их вручную.</div>
         </div>
       </section>
 
-      <!-- 9. AUDIT -->
+      <!-- 10. AUDIT -->
       <section id="audit" class="guide-sec">
         <div class="sec-head">
-          <h2><span class="sec-idx">9</span>Раздел «Журнал аудита»</h2>
+          <h2><span class="sec-idx">10</span>Раздел «Журнал аудита»</h2>
           <span class="sec-path">#audit</span>
         </div>
         <div class="sec-body">
@@ -1249,10 +1304,10 @@
         </div>
       </section>
 
-      <!-- 10. SETTINGS -->
+      <!-- 11. SETTINGS -->
       <section id="settings" class="guide-sec">
         <div class="sec-head">
-          <h2><span class="sec-idx">10</span>Раздел «Настройки»</h2>
+          <h2><span class="sec-idx">11</span>Раздел «Настройки»</h2>
           <span class="sec-path">#settings</span>
         </div>
         <div class="sec-body">
@@ -1289,10 +1344,10 @@
         </div>
       </section>
 
-      <!-- 11. DESKTOP CLIENT & WEB VIEWER -->
+      <!-- 12. DESKTOP CLIENT & WEB VIEWER -->
       <section id="viewer" class="guide-sec">
         <div class="sec-head">
-          <h2><span class="sec-idx">11</span>Настольный клиент «Дескпорт» и веб-просмотрщик</h2>
+          <h2><span class="sec-idx">12</span>Настольный клиент «Дескпорт» и веб-просмотрщик</h2>
           <span class="sec-path">dist-clients/* · /ws/vnc</span>
         </div>
         <div class="sec-body">
@@ -1361,27 +1416,34 @@
           </table>
           <div class="tip"><strong>Автопереподключение (60 с):</strong> при неожиданном обрыве сети или перезагрузке агента оба клиента (веб и десктоп) автоматически пытаются восстановить сессию в течение 1 минуты с обратным отсчётом и кнопкой немедленного повтора.</div>
           <div class="tip warn"><strong>Особенности платформ (Windows / Linux):</strong><br/>• <strong>Windows:</strong> полный функционал — захват экрана Win32/GDI с пропуском неизменившихся кадров, несколько мониторов, блокировка локального ввода (режим приватности), UAC/Winlogon, передача файлов через <code>CF_HDROP</code> и <code>%PUBLIC%\DeskportClipboard</code>.<br/>• <strong>Linux:</strong> системные команды <code>loginctl</code>/<code>xdg-screensaver</code> (блокировка), <code>systemctl</code>/<code>shutdown</code> (перезагрузка), <code>zenity</code>/<code>kdialog</code>/<code>xmessage</code> (запрос подтверждения) и <code>wl-copy</code>/<code>xclip</code> (буфер файлов) уже подключены; встроенный захват экрана и ввод на Linux-агенте (<code>desktop_other.go</code>) в текущей версии работает как заглушка, а блокировка локального ввода поддерживается только на Windows.</div>
+          <div class="tip"><strong>Установка, ярлык и проверка версии просмотрщика:</strong> на Linux рекомендуются готовые пакеты <code>deskport-viewer_*.deb</code> (Ubuntu) и <code>deskport-viewer-*.rpm</code> (openSUSE), добавляющие пункт меню приложений; для portable-бинарника работает <code>--install-menu</code> (корректно экранирует пути с пробелами). Узнать версию/архитектуру: <code>deskport-vnc-viewer --version</code>. Флаг <code>--cli --connect &lt;ID&gt;</code> выполняет <strong>только тест рукопожатия</strong> (TLS 1.3 + одноразовый тикет + RFB 3.8) и сразу закрывает сессию; для интерактивной работы запускайте без <code>--cli</code> (или с <code>--gui</code>).</div>
         </div>
       </section>
 
-      <!-- 12. OPS & TROUBLESHOOTING -->
+      <!-- 13. OPS & TROUBLESHOOTING -->
       <section id="ops" class="guide-sec">
         <div class="sec-head">
-          <h2><span class="sec-idx">12</span>Команды пересборки, запуска и диагностики</h2>
+          <h2><span class="sec-idx">13</span>Команды пересборки, запуска и диагностики</h2>
           <span class="sec-path">Docker Compose</span>
         </div>
         <div class="sec-body">
           <p class="sec-lead">Основные команды для обновления сервера, сборки клиентских дистрибутивов и быстрой диагностики подключений.</p>
-          <pre class="cmd"># 1. Пересобрать и перезапустить сервер (веб-консоль, API, /ws/vnc)
+          <pre class="cmd"># 1. Пересобрать и перезапустить сервер (веб-консоль, API, /ws/vnc, /api/activity*)
 docker compose -f server-build/docker-compose.prod.yml up -d --build
 
 # 2. Собрать серверные пакеты (dist-server/{windows,ubuntu,opensuse}/)
 docker compose -f server-build/docker-compose.build.yml run --rm --build server-builder
 
-# 3. Пересобрать хост-агент и настольный клиент (dist-clients/{windows,ubuntu,opensuse}/)
-docker compose -f client/docker-compose.build.yml run --rm --build client-builder
+# 3. Пересобрать хост-агент и настольный клиент (с вшитыми параметрами по умолчанию)
+DEFAULT_SERVER_URL="https://deskport.corp.local" DEFAULT_VNC_PORT=5950 DEFAULT_GROUP_CODE="WS-HQ-LAN" \
+  docker compose -f client/docker-compose.build.yml run --rm --build client-builder
 
-# 4. Посмотреть логи веб-прокси VNC (диагностика подключений из браузера)
+# 4. Диагностика агента и просмотрщика на целевой ОС
+deskport-agent --check-server          # проверка /api/client/ping
+deskport-vnc-viewer --version          # версия, ОС и архитектура
+# Windows: Get-Service DeskportAgent | лог: C:\ProgramData\Deskport\agent.log
+
+# 5. Посмотреть логи веб-прокси VNC (диагностика подключений из браузера)
 docker compose -f server-build/docker-compose.prod.yml logs --tail=50 deskport-server</pre>
 
           <table class="exp-tbl" style="margin-top:16px">

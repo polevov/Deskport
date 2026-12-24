@@ -27,6 +27,12 @@
 !ifndef DEFAULT_VNC_PORT
   !define DEFAULT_VNC_PORT "5950"
 !endif
+!ifndef DEFAULT_GROUP_CODE
+  !define DEFAULT_GROUP_CODE ""
+!endif
+!ifndef CONFIG_EXAMPLE_FILE
+  !define CONFIG_EXAMPLE_FILE "../config.example.json"
+!endif
 !ifndef BINARY_FILE
   !define BINARY_FILE "deskport-agent.exe"
 !endif
@@ -219,7 +225,7 @@ Function .onInit
 
   StrCpy $DpServerUrl "${DEFAULT_SERVER_URL}"
   StrCpy $DpAgentToken ""
-  StrCpy $DpGroupCode ""
+  StrCpy $DpGroupCode "${DEFAULT_GROUP_CODE}"
   StrCpy $DpVncPort "${DEFAULT_VNC_PORT}"
   StrCpy $DpInsecureFlag "0"
   StrCpy $DpLoadedExisting "0"
@@ -468,7 +474,7 @@ Section "Deskport Agent"
   ${EndIf}
 
   File "/oname=deskport-agent.exe" "${BINARY_FILE}"
-  File "/oname=agent.example.json" "../config.example.json"
+  File "/oname=agent.example.json" "${CONFIG_EXAMPLE_FILE}"
 
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   CreateDirectory "$APPDATA\Deskport"

@@ -17,6 +17,7 @@ import (
 	"net/http/cookiejar"
 	"net/url"
 	"os"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -271,12 +272,18 @@ func main() {
 	password := flag.String("password", "", "Пароль оператора (лучше задавать через DESKPORT_PASSWORD)")
 	listFlag := flag.Bool("list", false, "Показать разрешённые рабочие станции (CLI-режим)")
 	searchQuery := flag.String("search", "", "Поиск по ФИО, IP-адресу, имени хоста или инвентарному номеру (CLI-режим)")
-	connectID := flag.String("connect", "", "Подключиться напрямую к узлу по ID устройства (CLI-режим)")
+	connectID := flag.String("connect", "", "Проверить прямое TLS 1.3 + тикет + RFB 3.8 подключение по ID (CLI-тест)")
 	insecure := flag.Bool("insecure", false, "Пропустить проверку CA-сертификата API (для стенда)")
 	guiFlag := flag.Bool("gui", false, "Запустить графический интерфейс просмотрщика (по умолчанию при запуске без CLI-флагов)")
 	cliFlag := flag.Bool("cli", false, "Принудительно использовать консольный режим")
 	installMenu := flag.Bool("install-menu", false, "Добавить ярлык «Дескпорт» в меню «Интернет» (~/.local/share/applications)")
+	showVersion := flag.Bool("version", false, "Показать версию, ОС и архитектуру сборки")
 	flag.Parse()
+
+	if *showVersion {
+		fmt.Printf("deskport-vnc-viewer %s (%s/%s)\n", Version, runtime.GOOS, runtime.GOARCH)
+		return
+	}
 
 	if *installMenu {
 		p, err := installUserDesktopMenu()
@@ -372,5 +379,5 @@ func main() {
 	// Отправляем согласование версии RFB 3.8 и закрываем тестовую сессию.
 	_, _ = conn.Write(greeting)
 	reportSession(client, *serverURL, session.SessionID, "closed", int64(len(greeting)*2), "")
-	log.Printf("Сессия %s завершена.", session.SessionID)
+	log.Printf("Тестовое рукопожатие RFB 3.8 завершено (сессия %s). Для интерактивной работы запустите без флага --cli.", session.SessionID)
 }

@@ -15,10 +15,10 @@
 | --- | --- | --- | --- |
 | **Windows** (7 / 10 / 11 / Server) | **x64** | `windows-x64` | `windows/deskport-vnc-agent-<V>-windows-x64-setup.exe` (NSIS), `.zip`, `deskport-vnc-agent-...exe`, `deskport-vnc-viewer-...exe` |
 | **Windows** (7 / 10 / 11 / Server) | **x32** | `windows-x32` | `windows/deskport-vnc-agent-<V>-windows-x32-setup.exe` (NSIS), `.zip`, `deskport-vnc-agent-...exe`, `deskport-vnc-viewer-...exe` |
-| **Linux Ubuntu** (18.04–24.04 LTS) | **x64** | `ubuntu-x64` | `ubuntu/deskport-agent_<V>_amd64.deb`, пакет просмотрщика `.deb` и `.tar.gz` |
-| **Linux Ubuntu** (i386) | **x32** | `ubuntu-x32` | `ubuntu/deskport-agent_<V>_i386.deb`, пакет просмотрщика `.deb` и `.tar.gz` |
-| **Linux openSUSE** (Leap / Tumbleweed) | **x64** | `opensuse-x64` | `opensuse/deskport-agent-<V>-1.opensuse.x86_64.rpm`, пакет просмотрщика `.rpm` и `.tar.gz` |
-| **Linux openSUSE** (32-bit) | **x32** | `opensuse-x32` | `opensuse/deskport-agent-<V>-1.opensuse.i586.rpm`, пакет просмотрщика `.rpm` и `.tar.gz` |
+| **Linux Ubuntu** (18.04–24.04 LTS) | **x64** | `ubuntu-x64` | `ubuntu/deskport-agent_<V>_amd64.deb`, `ubuntu/deskport-viewer_<V>_amd64.deb`, portable-бинарники и `.tar.gz` |
+| **Linux Ubuntu** (i386) | **x32** | `ubuntu-x32` | `ubuntu/deskport-agent_<V>_i386.deb`, `ubuntu/deskport-viewer_<V>_i386.deb`, portable-бинарники и `.tar.gz` |
+| **Linux openSUSE** (Leap / Tumbleweed) | **x64** | `opensuse-x64` | `opensuse/deskport-agent-<V>-1.opensuse.x86_64.rpm`, `opensuse/deskport-viewer-<V>-1.opensuse.x86_64.rpm`, portable-бинарники и `.tar.gz` |
+| **Linux openSUSE** (32-bit) | **x32** | `opensuse-x32` | `opensuse/deskport-agent-<V>-1.opensuse.i586.rpm`, `opensuse/deskport-viewer-<V>-1.opensuse.i586.rpm`, portable-бинарники и `.tar.gz` |
 
 По завершении сборки дополнительно формируется файл контрольных сумм `dist-clients/SHA256SUMS.txt`.
 
@@ -71,9 +71,9 @@ docker compose -f client/docker-compose.build.yml run --rm --build client-builde
 | `TARGETS` | `all` | `all` или список через пробел (`windows-x64`, `windows-x32`, `ubuntu-x64`, `ubuntu-x32`, `opensuse-x64`, `opensuse-x32`) |
 | `DEFAULT_SERVER_URL` | `https://deskport.corp.local` | URL консоли Дескпорт, вшиваемый в бинарники |
 | `DEFAULT_VNC_PORT` | `5950` | TCP-порт TLS 1.3 VNC-агента по умолчанию |
-| `DEFAULT_GROUP_CODE` | *(пусто)* | Код группы компьютеров при авторегистрации |
+| `DEFAULT_GROUP_CODE` | *(пусто)* | Код группы компьютеров при авторегистрации (вшивается в бинарники, шаблон `agent.example.json` и мастер Windows NSIS) |
 
-Вшитые значения всегда можно переопределить в `agent.json` или флагами CLI без пересборки.
+При сборке `build-all.sh` автоматически генерирует `agent.example.json` из переданных `DEFAULT_SERVER_URL`, `DEFAULT_VNC_PORT` и `DEFAULT_GROUP_CODE` (с пустым `enrollmentToken`, без зашитых заглушек). Вшитые значения всегда можно переопределить при установке, в `agent.json` или флагами CLI без пересборки.
 
 ---
 
@@ -118,12 +118,19 @@ DESKPORT_TICKET_SECRET=<сгенерированный_секрет_тикето
 
 ### 6.1. Windows (x64 и x32)
 
+При запуске без `/S` откроется графический мастер NSIS с предзаполненными значениями сервера, порта и группы (`DEFAULT_GROUP_CODE`). Для тихой массовой установки от имени администратора:
+
 ```powershell
-# Тихая установка от имени администратора
-.\deskport-vnc-agent-2.0.0-windows-x64-setup.exe /S
+# Тихая установка службы DeskportAgent от имени администратора
+.\deskport-vnc-agent-2.0.0-windows-x64-setup.exe /S `
+  /SERVER="https://deskport.corp.local" `
+  /TOKEN="<AGENT_ENROLLMENT_TOKEN>" `
+  /GROUP="WS-HQ-LAN" `
+  /PORT=5950
+# Для самоподписанного TLS-сертификата на стенде добавьте: /INSECURE=1
 ```
 
-Разместите `agent.json` по пути `C:\ProgramData\Deskport\agent.json`, либо задайте параметры через CLI-установку службы:
+Также доступна установка из ZIP через `install-service.ps1` (в интерактивном режиме запрашивает URL сервера, необязательный токен и код группы) либо через CLI-команду:
 
 ```powershell
 & "$env:ProgramFiles\Deskport\deskport-agent.exe" --install-service `
@@ -138,26 +145,46 @@ DESKPORT_TICKET_SECRET=<сгенерированный_секрет_тикето
 & "$env:ProgramFiles\Deskport\deskport-agent.exe" --check-server
 & "$env:ProgramFiles\Deskport\deskport-agent.exe" --show-id
 & "$env:ProgramFiles\Deskport\deskport-agent.exe" --once
+Get-Service DeskportAgent
+# Журнал службы: C:\ProgramData\Deskport\agent.log
 ```
 
-Удаление: `Uninstall.exe` или `--uninstall-service`.
+Удаление: `Uninstall.exe`, `uninstall-service.ps1` или `--uninstall-service`.
 
 ### 6.2. Linux Ubuntu (x64 `amd64` и x32 `i386`)
 
+Скрипт `postinstall.sh` поддерживает неинтерактивную настройку через переменные окружения (а в интерактивном терминале запрашивает URL сервера, токен и код группы):
+
 ```bash
-sudo apt-get install -y ./deskport-agent_2.0.0_amd64.deb
-sudo install -m 600 ./agent.json /etc/deskport/agent.json
-sudo systemctl restart deskport-agent.service
+sudo DESKPORT_SERVER_URL="https://deskport.corp.local" \
+  DESKPORT_AGENT_TOKEN="<AGENT_ENROLLMENT_TOKEN>" \
+  DESKPORT_GROUP_CODE="WS-HQ-LAN" \
+  DESKPORT_VNC_PORT="5950" \
+  apt-get install -y ./deskport-agent_2.0.0_amd64.deb
+# Для самоподписанного TLS на стенде добавьте DESKPORT_INSECURE_TLS=1
+
+sudo deskport-agent --check-server
 sudo systemctl status deskport-agent.service --no-pager
+
+# Установка десктопного просмотрщика (создаёт ярлык «Дескпорт» в меню приложений):
+sudo apt-get install -y ./deskport-viewer_2.0.0_amd64.deb
 ```
 
 ### 6.3. Linux openSUSE (x64 `x86_64` и x32 `i586`)
 
 ```bash
-sudo zypper --no-gpg-checks install -y ./deskport-agent-2.0.0-1.opensuse.x86_64.rpm
-sudo install -m 600 ./agent.json /etc/deskport/agent.json
-sudo systemctl restart deskport-agent.service
+sudo DESKPORT_SERVER_URL="https://deskport.corp.local" \
+  DESKPORT_AGENT_TOKEN="<AGENT_ENROLLMENT_TOKEN>" \
+  DESKPORT_GROUP_CODE="WS-HQ-LAN" \
+  DESKPORT_VNC_PORT="5950" \
+  zypper --no-gpg-checks install -y ./deskport-agent-2.0.0-1.opensuse.x86_64.rpm
+# Для самоподписанного TLS на стенде добавьте DESKPORT_INSECURE_TLS=1
+
+sudo deskport-agent --check-server
 sudo systemctl status deskport-agent.service --no-pager
+
+# Установка десктопного просмотрщика (создаёт ярлык «Дескпорт» в меню приложений):
+sudo zypper --no-gpg-checks install -y ./deskport-viewer-2.0.0-1.opensuse.x86_64.rpm
 ```
 
 ---
@@ -198,11 +225,12 @@ sudo systemctl status deskport-agent.service --no-pager
 
 ### Основные флаги десктопного просмотрщика (`deskport-vnc-viewer`)
 - Без аргументов (или `--gui`) — запуск графического интерфейса с поиском, избранным, переключением мониторов (`-1` — все мониторы), быстрыми действиями, Unicode-вводом, горячими клавишами, снимками экрана и телеметрией
+- `--version` — версия, ОС и архитектура сборки (`deskport-vnc-viewer <Version> (<os>/<arch>)`)
 - `--cli --user <логин> --list` — список разрешённых рабочих станций (`--search <запрос>`)
-- `--cli --user <логин> --connect <ID>` — прямое TLS 1.3 подключение к узлу (пароль лучше передавать через `DESKPORT_PASSWORD`)
+- `--cli --user <логин> --connect <ID>` — **тест рукопожатия** (прямое TLS 1.3 + одноразовый билет + RFB 3.8 без открытия окна; сессия сразу закрывается; пароль лучше передавать через `DESKPORT_PASSWORD`)
 - `--server <URL>` — адрес консоли Дескпорт
 - `--insecure` — пропуск проверки CA-сертификата API (только для тестового стенда)
-- `--install-menu` — добавить ярлык «Дескпорт» в меню приложений Linux (`~/.local/share/applications`)
+- `--install-menu` — добавить ярлык «Дескпорт» в меню приложений Linux (`~/.local/share/applications`, корректно экранирует пути с пробелами)
 
 ### Проверка контрольных сумм пакетов
 ```bash

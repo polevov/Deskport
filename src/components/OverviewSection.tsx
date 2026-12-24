@@ -3,6 +3,7 @@ import type { WorkspaceData } from '../types.ts';
 
 export type NavSection =
   | 'overview'
+  | 'activity'
   | 'users'
   | 'access-groups'
   | 'device-groups'
@@ -303,13 +304,22 @@ export function OverviewSection({ data, onNavigate }: OverviewSectionProps) {
               История прямых подключений внутри локальной сети и через веб-прокси консоли
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => onNavigate('device-groups')}
-            className="text-xs font-medium text-[#0052a5] hover:text-[#003d7d] whitespace-nowrap shrink-0"
-          >
-            Подключиться к ПК
-          </button>
+          <div className="flex items-center gap-4 shrink-0">
+            <button
+              type="button"
+              onClick={() => onNavigate('activity')}
+              className="text-xs font-medium text-[#0052a5] hover:text-[#003d7d] whitespace-nowrap shrink-0"
+            >
+              Аналитика активности
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('device-groups')}
+              className="text-xs font-medium text-slate-600 hover:text-slate-900 whitespace-nowrap shrink-0"
+            >
+              Подключиться к ПК
+            </button>
+          </div>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">

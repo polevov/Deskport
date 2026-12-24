@@ -1,4 +1,4 @@
-﻿#Requires -RunAsAdministrator
+#Requires -RunAsAdministrator
 param(
     [string]$InstallDir = "",
     [string]$ServerUrl = "",
@@ -31,16 +31,38 @@ $ExePath = [System.IO.Path]::GetFullPath((Join-Path $InstallDir $BinaryName))
 $SrcFull = (Resolve-Path $SrcBin).Path
 $ConfigPath = Join-Path $DataDir "agent.json"
 
-if (-not $ServerUrl -and -not $NonInteractive) {
-    $defaultUrl = "https://deskport.corp.local"
+if (-not $NonInteractive) {
+    $existingCfg = $null
     if (Test-Path $ConfigPath) {
         try {
             $existingCfg = Get-Content -Raw -Encoding UTF8 $ConfigPath | ConvertFrom-Json
-            if ($existingCfg.serverUrl) { $defaultUrl = [string]$existingCfg.serverUrl }
         } catch {}
     }
-    $entered = Read-Host "Адрес сервера Дескпорт [$defaultUrl]"
-    $ServerUrl = if ([string]::IsNullOrWhiteSpace($entered)) { $defaultUrl } else { $entered.Trim() }
+
+    if (-not $ServerUrl) {
+        $defaultUrl = if ($existingCfg -and $existingCfg.serverUrl) { [string]$existingCfg.serverUrl } else { "https://deskport.corp.local" }
+        $entered = Read-Host "Адрес сервера Дескпорт [$defaultUrl]"
+        $ServerUrl = if ([string]::IsNullOrWhiteSpace($entered)) { $defaultUrl } else { $entered.Trim() }
+    }
+
+    if (-not $Token) {
+        $hint = if ($existingCfg -and $existingCfg.enrollmentToken) { "Enter — оставить текущий" } else { "можно оставить пустым" }
+        $enteredToken = Read-Host "Токен AGENT_ENROLLMENT_TOKEN ($hint)"
+        if (-not [string]::IsNullOrWhiteSpace($enteredToken)) {
+            $Token = $enteredToken.Trim()
+        }
+    }
+
+    if (-not $GroupCode) {
+        $defaultGroup = if ($existingCfg -and $existingCfg.groupCode) { [string]$existingCfg.groupCode } else { "" }
+        $groupPrompt = if ($defaultGroup) { "Код группы компьютеров [$defaultGroup]" } else { "Код группы компьютеров (необязательно)" }
+        $enteredGroup = Read-Host $groupPrompt
+        if (-not [string]::IsNullOrWhiteSpace($enteredGroup)) {
+            $GroupCode = $enteredGroup.Trim()
+        } elseif ($defaultGroup) {
+            $GroupCode = $defaultGroup
+        }
+    }
 }
 
 if (-not $SkipServerCheck -and $ServerUrl) {

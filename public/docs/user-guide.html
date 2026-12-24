@@ -365,7 +365,7 @@
       <div class="topbar-logo">Д</div>
       <div>
         <div class="topbar-title">Дескпорт v2.0.0 — Инструкция пользователя</div>
-        <div class="topbar-sub">ОАО «Уральский трубный завод» · Памятка оператора удалённого доступа</div>
+        <div class="topbar-sub">ОАО «Уралтрубпром» · Памятка оператора удалённого доступа</div>
       </div>
     </div>
     <div class="topbar-actions">
@@ -386,7 +386,8 @@
         <li><a href="#input"><span class="toc-num">5</span>Управление, текст и клавиши</a></li>
         <li><a href="#actions"><span class="toc-num">6</span>Действия с удалённым ПК</a></li>
         <li><a href="#files"><span class="toc-num">7</span>Файлы и буфер обмена</a></li>
-        <li><a href="#reconnect"><span class="toc-num">8</span>Обрыв связи и FAQ</a></li>
+        <li><a href="#activity"><span class="toc-num">8</span>Личный кабинет и моя активность</a></li>
+        <li><a href="#reconnect"><span class="toc-num">9</span>Обрыв связи и FAQ</a></li>
       </ul>
     </nav>
 
@@ -422,7 +423,7 @@
               <p>Откройте адрес сервера в современном браузере, войдите под своей учётной записью, выберите компьютер и нажмите <strong>«Подключиться»</strong>. Ничего устанавливать не нужно.</p>
             </div>
           </div>
-          <div class="tip"><strong>Удобный вход в настольном клиенте:</strong> включите флажок <em>«Запомнить пароль»</em> — при следующем запуске клиент войдёт автоматически (пароль хранится в зашифрованном виде). Чтобы удалить сохранённый пароль, нажмите ссылку <em>«Забыть»</em> на форме входа. На <strong>Linux</strong> в шапке доступна кнопка добавления ярлыка программы в меню приложений.</div>
+          <div class="tip"><strong>Как запустить настольный клиент:</strong><br/>• <strong>Windows:</strong> запустите <code>deskport-vnc-viewer-2.0.0-windows-x64.exe</code> (или <code>x32</code>).<br/>• <strong>Linux (Ubuntu / openSUSE):</strong> установите пакет <code>deskport-viewer_*.deb</code> или <code>deskport-viewer-*.rpm</code> — ярлык <strong>«Дескпорт»</strong> появится в меню приложений. Для портативного бинарника выполните <code>./deskport-vnc-viewer --install-menu</code>.<br/>• <strong>Удобный вход:</strong> включите флажок <em>«Запомнить пароль»</em> (хранится в зашифрованном виде). Чтобы сбросить, нажмите <em>«Забыть»</em> на форме входа.<br/>• Проверить версию сборки можно командой <code>deskport-vnc-viewer --version</code>. Флаг <code>--cli --connect</code> выполняет только проверку связи (рукопожатие TLS 1.3 + тикет + RFB 3.8) и закрывает сессию — для работы с экраном запускайте клиент без <code>--cli</code> (или с <code>--gui</code>).</div>
         </div>
       </section>
 
@@ -567,10 +568,48 @@
         </div>
       </section>
 
-      <!-- 8. RECONNECT & FAQ -->
+      <!-- 8. MY ACTIVITY -->
+      <section id="activity" class="guide-sec">
+        <div class="sec-head">
+          <h2><span class="sec-idx">8</span>Личный кабинет и «Моя активность»</h2>
+          <span class="sec-sub">Статистика ваших сеансов</span>
+        </div>
+        <div class="sec-body">
+          <p class="sec-lead">Если вы обычный оператор, после входа в веб-консоль сразу открывается ваш личный кабинет <strong>«Моя активность»</strong>. Здесь собрана только ваша статистика — административные разделы и чужие сеансы скрыты.</p>
+          <div class="mock-frame" style="background:#f8fbff;padding:12px">
+            <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:space-between;margin-bottom:10px">
+              <div style="display:flex;gap:6px;flex-wrap:wrap">
+                <span class="vtool active">По дням</span>
+                <span class="vtool" style="background:#fff;color:#0f243d;border-color:#cbd5e1">По неделям</span>
+                <span class="vtool" style="background:#fff;color:#0f243d;border-color:#cbd5e1">По месяцам</span>
+                <span class="vtool" style="background:#fff;color:#0f243d;border-color:#cbd5e1">30 дней ▾</span>
+              </div>
+              <span class="vtool" style="background:#fff;color:#0f243d;border-color:#cbd5e1">Экспорт CSV</span>
+            </div>
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px">
+              <div class="step-card" style="padding:10px"><div style="font-size:10.5px;color:#64748b">Всего сеансов</div><div style="font-size:18px;font-weight:800;color:#04254a">42</div></div>
+              <div class="step-card" style="padding:10px"><div style="font-size:10.5px;color:#64748b">Общая длительность</div><div style="font-size:18px;font-weight:800;color:#04254a">14 ч 25 мин</div></div>
+              <div class="step-card" style="padding:10px"><div style="font-size:10.5px;color:#64748b">Средний сеанс</div><div style="font-size:18px;font-weight:800;color:#04254a">20 мин</div></div>
+              <div class="step-card" style="padding:10px"><div style="font-size:10.5px;color:#64748b">Компьютеров</div><div style="font-size:18px;font-weight:800;color:#04254a">11</div></div>
+            </div>
+          </div>
+          <table class="exp-tbl">
+            <thead><tr><th style="width:210px">Что доступно</th><th>Описание</th></tr></thead>
+            <tbody>
+              <tr><td><strong>Гранулярность и период</strong></td><td>Переключайте графики <strong>по дням</strong>, <strong>по неделям</strong> и <strong>по месяцам</strong> за 7, 30, 90, 365 дней или за всё время.</td></tr>
+              <tr><td><strong>Фильтры по ПК и клиенту</strong></td><td>Отбирайте только веб-сессии или только десктопные подключения, а также кликайте по компьютеру в рейтинге, чтобы увидеть историю именно по нему.</td></tr>
+              <tr><td><strong>Распределение нагрузки</strong></td><td>Графики активности по дням недели, часам суток и доле веб/десктоп-клиентов помогают оценить загрузку.</td></tr>
+              <tr><td><strong>История и экспорт CSV</strong></td><td>Внизу отображается таблица всех ваших сеансов (время, ПК, клиент, статус, длительность, трафик). Кнопка <strong>«Экспорт CSV»</strong> скачивает отчёт для Excel в кодировке UTF-8.</td></tr>
+              <tr><td><strong>Смена пароля и выход</strong></td><td>В верхней панели личного кабинета доступны кнопки смены собственного пароля и выхода из системы.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- 9. RECONNECT & FAQ -->
       <section id="reconnect" class="guide-sec">
         <div class="sec-head">
-          <h2><span class="sec-idx">8</span>Автопереподключение и частые вопросы</h2>
+          <h2><span class="sec-idx">9</span>Автопереподключение и частые вопросы</h2>
           <span class="sec-sub">Поддержка Windows и Linux</span>
         </div>
         <div class="sec-body">
@@ -593,6 +632,10 @@
           <div class="faq-item">
             <div class="faq-q">Доступ запрещён или нет нужного компьютера в списке</div>
             <div class="faq-a">Уточните у администратора, включена ли ваша учётная запись в нужную группу доступа и выдано ли правило в матрице прав для требуемого ПК.</div>
+          </div>
+          <div class="faq-item">
+            <div class="faq-q">Запустил <code>--cli --connect</code>, а окно экрана не открылось</div>
+            <div class="faq-a">Это нормально: консольный режим <code>--cli --connect</code> предназначен только для быстрой проверки связи и TLS-рукопожатия. Для интерактивной работы запустите программу двойным кликом, из меню приложений или с флагом <code>--gui</code>.</div>
           </div>
         </div>
       </section>

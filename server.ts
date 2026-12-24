@@ -1,6 +1,6 @@
 import 'dotenv/config';
 import dgram from 'dgram';
-import express, { Request, Response } from 'express';
+import express, { NextFunction, Request, Response } from 'express';
 import http from 'http';
 import net from 'net';
 import path from 'path';
@@ -52,7 +52,32 @@ import {
 } from './src/db/repository.ts';
 import { timingSafeStringEqual } from './src/lib/crypto.ts';
 import { createVncBrokerRouter } from './src/routes/vnc-broker.ts';
+import { createActivityRouter } from './src/routes/activity.ts';
 import { attachVncWsProxy } from './src/lib/vnc-ws-proxy.ts';
+
+function requireConsolePrivileged(
+  req: AuthRequest,
+  res: Response,
+  next: NextFunction
+) {
+  const s = req.session;
+  if (!s) {
+    res.status(401).json({ error: 'Требуется авторизация.' });
+    return;
+  }
+  const allowed =
+    s.accountType === 'console_admin' ||
+    s.accountType === 'env_admin' ||
+    s.role === 'admin' ||
+    s.role === 'manager';
+  if (!allowed) {
+    res.status(403).json({
+      error: 'Недостаточно прав для доступа к консоли администратора.',
+    });
+    return;
+  }
+  next();
+}
 
 const appRootDir =
   typeof import.meta !== 'undefined' && typeof import.meta.url === 'string'
@@ -216,7 +241,9 @@ app.post('/api/auth/login', async (req, res) => {
       return;
     }
 
-    const result = await authenticateWithPassword(username, password);
+    const result = await authenticateWithPassword(username, password, {
+      allowRegularUsers: true,
+    });
     if (!result) {
       recordFailedAttempt(clientKey);
       res.status(401).json({ error: 'Неверный логин или пароль.' });
@@ -300,7 +327,7 @@ app.post('/api/auth/change-password', requireAuth, async (req: AuthRequest, res)
 });
 
 // --- Workspace Read ---
-app.get('/api/workspace', requireAuth, async (req: AuthRequest, res) => {
+app.get('/api/workspace', requireAuth, requireConsolePrivileged, async (req: AuthRequest, res) => {
   try {
     const s = req.session!;
     const data = await getWorkspaceData(s.ownerUid);
@@ -322,7 +349,7 @@ app.get('/api/workspace', requireAuth, async (req: AuthRequest, res) => {
 });
 
 // --- Workspace Settings ---
-app.patch('/api/settings', requireAuth, async (req: AuthRequest, res) => {
+app.patch('/api/settings', requireAuth, requireConsolePrivileged, async (req: AuthRequest, res) => {
   try {
     const rawGroupId = req.body?.defaultDeviceGroupId;
     const defaultDeviceGroupId =
@@ -357,7 +384,7 @@ app.patch('/api/settings', requireAuth, async (req: AuthRequest, res) => {
 });
 
 // --- Managed Users ---
-app.post('/api/users', requireAuth, async (req: AuthRequest, res) => {
+app.post('/api/users', requireAuth, requireConsolePrivileged, async (req: AuthRequest, res) => {
   try {
     const username = cleanStr(req.body?.username, 64);
     const fullName = cleanStr(req.body?.fullName, 120);
@@ -405,7 +432,7 @@ app.post('/api/users', requireAuth, async (req: AuthRequest, res) => {
   }
 });
 
-app.patch('/api/users/:id', requireAuth, async (req: AuthRequest, res) => {
+app.patch('/api/users/:id', requireAuth, requireConsolePrivileged, async (req: AuthRequest, res) => {
   try {
     const id = parsePositiveInt(req.params.id);
     if (!id) {
@@ -451,7 +478,7 @@ app.patch('/api/users/:id', requireAuth, async (req: AuthRequest, res) => {
   }
 });
 
-app.delete('/api/users/:id', requireAuth, async (req: AuthRequest, res) => {
+app.delete('/api/users/:id', requireAuth, requireConsolePrivileged, async (req: AuthRequest, res) => {
   try {
     const id = parsePositiveInt(req.params.id);
     if (!id) {
@@ -473,7 +500,7 @@ app.delete('/api/users/:id', requireAuth, async (req: AuthRequest, res) => {
   }
 });
 
-app.post('/api/users/bulk-move', requireAuth, async (req: AuthRequest, res) => {
+app.post('/api/users/bulk-move', requireAuth, requireConsolePrivileged, async (req: AuthRequest, res) => {
   try {
     const rawIds = Array.isArray(req.body?.userIds) ? req.body.userIds : [];
     const userIds = rawIds
@@ -496,7 +523,7 @@ app.post('/api/users/bulk-move', requireAuth, async (req: AuthRequest, res) => {
 });
 
 // --- Access Groups ---
-app.post('/api/access-groups', requireAuth, async (req: AuthRequest, res) => {
+app.post('/api/access-groups', requireAuth, requireConsolePrivileged, async (req: AuthRequest, res) => {
   try {
     const name = cleanStr(req.body?.name, 120);
     const code = cleanStr(req.body?.code, 40).toUpperCase();
@@ -535,7 +562,7 @@ app.post('/api/access-groups', requireAuth, async (req: AuthRequest, res) => {
   }
 });
 
-app.patch('/api/access-groups/:id', requireAuth, async (req: AuthRequest, res) => {
+app.patch('/api/access-groups/:id', requireAuth, requireConsolePrivileged, async (req: AuthRequest, res) => {
   try {
     const id = parsePositiveInt(req.params.id);
     if (!id) {
@@ -582,7 +609,7 @@ app.patch('/api/access-groups/:id', requireAuth, async (req: AuthRequest, res) =
   }
 });
 
-app.delete('/api/access-groups/:id', requireAuth, async (req: AuthRequest, res) => {
+app.delete('/api/access-groups/:id', requireAuth, requireConsolePrivileged, async (req: AuthRequest, res) => {
   try {
     const id = parsePositiveInt(req.params.id);
     if (!id) {
@@ -605,7 +632,7 @@ app.delete('/api/access-groups/:id', requireAuth, async (req: AuthRequest, res) 
 });
 
 // --- Device Groups (Computer Groups) ---
-app.post('/api/device-groups', requireAuth, async (req: AuthRequest, res) => {
+app.post('/api/device-groups', requireAuth, requireConsolePrivileged, async (req: AuthRequest, res) => {
   try {
     const name = cleanStr(req.body?.name, 120);
     const code = cleanStr(req.body?.code, 40).toUpperCase();
@@ -643,7 +670,7 @@ app.post('/api/device-groups', requireAuth, async (req: AuthRequest, res) => {
   }
 });
 
-app.patch('/api/device-groups/:id', requireAuth, async (req: AuthRequest, res) => {
+app.patch('/api/device-groups/:id', requireAuth, requireConsolePrivileged, async (req: AuthRequest, res) => {
   try {
     const id = parsePositiveInt(req.params.id);
     if (!id) {
@@ -691,7 +718,7 @@ app.patch('/api/device-groups/:id', requireAuth, async (req: AuthRequest, res) =
   }
 });
 
-app.delete('/api/device-groups/:id', requireAuth, async (req: AuthRequest, res) => {
+app.delete('/api/device-groups/:id', requireAuth, requireConsolePrivileged, async (req: AuthRequest, res) => {
   try {
     const id = parsePositiveInt(req.params.id);
     if (!id) {
@@ -714,7 +741,7 @@ app.delete('/api/device-groups/:id', requireAuth, async (req: AuthRequest, res) 
 });
 
 // --- Devices (Computers) ---
-app.post('/api/devices', requireAuth, async (req: AuthRequest, res) => {
+app.post('/api/devices', requireAuth, requireConsolePrivileged, async (req: AuthRequest, res) => {
   try {
     const deviceId = cleanStr(req.body?.deviceId, 32);
     const hostname = cleanStr(req.body?.hostname, 120);
@@ -765,7 +792,7 @@ app.post('/api/devices', requireAuth, async (req: AuthRequest, res) => {
   }
 });
 
-app.patch('/api/devices/:id', requireAuth, async (req: AuthRequest, res) => {
+app.patch('/api/devices/:id', requireAuth, requireConsolePrivileged, async (req: AuthRequest, res) => {
   try {
     const id = parsePositiveInt(req.params.id);
     if (!id) {
@@ -822,7 +849,7 @@ app.patch('/api/devices/:id', requireAuth, async (req: AuthRequest, res) => {
   }
 });
 
-app.delete('/api/devices/:id', requireAuth, async (req: AuthRequest, res) => {
+app.delete('/api/devices/:id', requireAuth, requireConsolePrivileged, async (req: AuthRequest, res) => {
   try {
     const id = parsePositiveInt(req.params.id);
     if (!id) {
@@ -844,7 +871,7 @@ app.delete('/api/devices/:id', requireAuth, async (req: AuthRequest, res) => {
   }
 });
 
-app.post('/api/devices/bulk-move', requireAuth, async (req: AuthRequest, res) => {
+app.post('/api/devices/bulk-move', requireAuth, requireConsolePrivileged, async (req: AuthRequest, res) => {
   try {
     const rawIds = Array.isArray(req.body?.deviceIds) ? req.body.deviceIds : [];
     const deviceIds = rawIds
@@ -886,7 +913,7 @@ function isLinkLocalOrMetadataIp(ip: string): boolean {
   return !t || t === '169.254.169.254' || t.startsWith('169.254.');
 }
 
-app.post('/api/devices/:id/wol', requireAuth, async (req: AuthRequest, res) => {
+app.post('/api/devices/:id/wol', requireAuth, requireConsolePrivileged, async (req: AuthRequest, res) => {
   try {
     const id = parsePositiveInt(req.params.id);
     if (!id) {
@@ -981,7 +1008,7 @@ app.post('/api/devices/:id/wol', requireAuth, async (req: AuthRequest, res) => {
   }
 });
 
-app.post('/api/devices/:id/diagnose', requireAuth, async (req: AuthRequest, res) => {
+app.post('/api/devices/:id/diagnose', requireAuth, requireConsolePrivileged, async (req: AuthRequest, res) => {
   try {
     const id = parsePositiveInt(req.params.id);
     if (!id) {
@@ -1116,7 +1143,7 @@ app.post('/api/devices/:id/diagnose', requireAuth, async (req: AuthRequest, res)
 });
 
 // --- Access Policies ---
-app.put('/api/policies', requireAuth, async (req: AuthRequest, res) => {
+app.put('/api/policies', requireAuth, requireConsolePrivileged, async (req: AuthRequest, res) => {
   try {
     const accessGroupId = parsePositiveInt(req.body?.accessGroupId);
     const deviceGroupId = parsePositiveInt(req.body?.deviceGroupId);
@@ -1149,7 +1176,7 @@ app.put('/api/policies', requireAuth, async (req: AuthRequest, res) => {
   }
 });
 
-app.delete('/api/policies/:id', requireAuth, async (req: AuthRequest, res) => {
+app.delete('/api/policies/:id', requireAuth, requireConsolePrivileged, async (req: AuthRequest, res) => {
   try {
     const id = parsePositiveInt(req.params.id);
     if (!id) {
@@ -1172,7 +1199,7 @@ app.delete('/api/policies/:id', requireAuth, async (req: AuthRequest, res) => {
 });
 
 // --- Authoritative Access & Strategy Evaluation (Console Test) ---
-app.post('/api/access/evaluate', requireAuth, async (req: AuthRequest, res) => {
+app.post('/api/access/evaluate', requireAuth, requireConsolePrivileged, async (req: AuthRequest, res) => {
   try {
     const userId = parseNullableInt(req.body?.userId);
     const deviceId = parseNullableInt(req.body?.deviceId);
@@ -1208,7 +1235,7 @@ app.post('/api/access/evaluate', requireAuth, async (req: AuthRequest, res) => {
 });
 
 // --- PoC v3.0 Readiness Gates (Phase 1 -> Phase 2) ---
-app.patch('/api/poc-gates/:code', requireAuth, async (req: AuthRequest, res) => {
+app.patch('/api/poc-gates/:code', requireAuth, requireConsolePrivileged, async (req: AuthRequest, res) => {
   try {
     const code = cleanStr(req.params.code, 16).toUpperCase();
     if (!/^POC-[1-7]$/.test(code)) {
@@ -1246,7 +1273,7 @@ app.patch('/api/poc-gates/:code', requireAuth, async (req: AuthRequest, res) => 
   }
 });
 
-app.post('/api/poc-gates/diagnose', requireAuth, async (req: AuthRequest, res) => {
+app.post('/api/poc-gates/diagnose', requireAuth, requireConsolePrivileged, async (req: AuthRequest, res) => {
   try {
     const result = await runServerPocDiagnostics(
       req.session!.ownerUid,
@@ -1345,6 +1372,9 @@ app.post('/api/client/heartbeat', async (req: Request, res: Response) => {
 
 // --- Deskport VNC/RFB Ticket Broker API (/api/vnc/*) ---
 app.use('/api/vnc', createVncBrokerRouter());
+
+// --- Activity Analytics Dashboards API (/api/activity/*) ---
+app.use('/api/activity', createActivityRouter());
 
 async function startServer() {
   if (process.env.NODE_ENV !== 'production') {

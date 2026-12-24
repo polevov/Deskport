@@ -3,8 +3,8 @@
 Сборочный конвейер серверной части (`server-build/`) ориентирован **исключительно на 64-разрядные серверные ОС (`x64` / `amd64` / `x86_64`)**.
 
 Внутри контейнера (`server-build/Dockerfile.builder`) выполняются:
-1. Сборка фронтенда (`npm run build` → `dist/`), включая веб-клиент noVNC.
-2. Компиляция бэкенда `server.ts` (API, брокер VNC-тикетов, WebSocket-шлюз `/ws/vnc`, диагностика TCP/TLS и Wake-on-LAN) со всеми зависимостями (`express`, `ws`, `pg`, `drizzle-orm`, `dotenv`) в единый файл `server.cjs` через `esbuild` — на целевом сервере **не нужны `node_modules` и доступ к npm**.
+1. Сборка фронтенда (`npm run build` → `dist/`), включая веб-клиент noVNC, дашборды активности и встроенные HTML-инструкции (`/docs/admin-guide.html`, `/docs/user-guide.html`).
+2. Компиляция бэкенда `server.ts` (API, аналитика `/api/activity*`, брокер VNC-тикетов, WebSocket-шлюз `/ws/vnc`, диагностика TCP/TLS и Wake-on-LAN) со всеми зависимостями (`express`, `ws`, `pg`, `drizzle-orm`, `dotenv`) в единый файл `server.cjs` через `esbuild` — на целевом сервере **не нужны `node_modules` и доступ к npm**.
 3. Упаковка дистрибутива (`server.cjs` + `dist/` + `db/schema.sql` + служба автозапуска) в пакеты под **Windows x64**, **Linux Ubuntu x64** и **Linux openSUSE x64** с генерацией `SHA256SUMS.txt`.
 
 ---

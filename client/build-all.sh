@@ -26,6 +26,26 @@ VIEWER_LDFLAGS="-s -w \
   -X 'main.Version=${VERSION}' \
   -X 'main.DefaultServerURL=${DEFAULT_SERVER_URL}'"
 
+# Генерируем agent.example.json с фактическими значениями сборки,
+# чтобы при установке .deb/.rpm/.exe не перезаписывать вшитые defaults заглушками.
+GENERATED_CONFIG="${WORK_DIR}/agent.example.json"
+cat > "${GENERATED_CONFIG}" <<EOF
+{
+  "serverUrl": "${DEFAULT_SERVER_URL}",
+  "enrollmentToken": "",
+  "groupCode": "${DEFAULT_GROUP_CODE}",
+  "vncPort": ${DEFAULT_VNC_PORT},
+  "silentMode": true,
+  "incomingOnly": true,
+  "tlsEnabled": true,
+  "adminSettingsPasswordHash": "",
+  "tags": "workstation",
+  "heartbeatIntervalSeconds": 60,
+  "caCertPath": "",
+  "insecureSkipVerify": false
+}
+EOF
+
 should_build() {
   local name="$1"
   if [ "${TARGETS}" = "all" ]; then
@@ -67,7 +87,7 @@ build_windows() {
   mkdir -p "${stage}"
   cp "${agent_bin}" "${stage}/deskport-agent.exe"
   cp "${viewer_bin}" "${stage}/deskport-vnc-viewer.exe"
-  cp "${SRC_DIR}/packaging/config.example.json" "${stage}/agent.example.json"
+  cp "${GENERATED_CONFIG}" "${stage}/agent.example.json"
   cp "${SRC_DIR}/packaging/windows/install-service.ps1" "${stage}/install-service.ps1"
   cp "${SRC_DIR}/packaging/windows/uninstall-service.ps1" "${stage}/uninstall-service.ps1"
 
@@ -86,6 +106,8 @@ build_windows() {
       -DARCH_LABEL="${label}" \
       -DDEFAULT_SERVER_URL="${DEFAULT_SERVER_URL}" \
       -DDEFAULT_VNC_PORT="${DEFAULT_VNC_PORT}" \
+      -DDEFAULT_GROUP_CODE="${DEFAULT_GROUP_CODE}" \
+      -DCONFIG_EXAMPLE_FILE="${GENERATED_CONFIG}" \
       -DBINARY_FILE="${agent_bin}" \
       -DOUT_FILE="${setup_out}" \
       packaging/windows/deskport-installer.nsi
@@ -112,7 +134,7 @@ build_ubuntu_deb() {
     "${pkg_root}/var/lib/deskport"
 
   install -m 0755 "${agent_bin}" "${pkg_root}/usr/bin/deskport-agent"
-  install -m 0644 "${SRC_DIR}/packaging/config.example.json" "${pkg_root}/etc/deskport/agent.example.json"
+  install -m 0644 "${GENERATED_CONFIG}" "${pkg_root}/etc/deskport/agent.example.json"
   install -m 0644 "${SRC_DIR}/packaging/deskport-agent.service" "${pkg_root}/lib/systemd/system/deskport-agent.service"
   install -m 0755 "${SRC_DIR}/packaging/scripts/postinstall.sh" "${pkg_root}/DEBIAN/postinst"
   install -m 0755 "${SRC_DIR}/packaging/scripts/preremove.sh" "${pkg_root}/DEBIAN/prerm"
@@ -168,7 +190,8 @@ EOF
   local tar_out="${OUT_DIR}/ubuntu/deskport-agent-${VERSION}-ubuntu-${label}.tar.gz"
   tar -czf "${tar_out}" \
     -C "${WORK_DIR}/bin" "deskport-agent-linux-${label}" "deskport-vnc-viewer-linux-${label}" \
-    -C "${SRC_DIR}/packaging" config.example.json deskport-agent.service \
+    -C "${WORK_DIR}" agent.example.json \
+    -C "${SRC_DIR}/packaging" deskport-agent.service \
     -C "${SRC_DIR}/packaging/linux" deskport-viewer.desktop install-viewer.sh \
     -C "${SRC_DIR}/cmd/viewer" deskport-viewer.svg
   echo "    [+] ${tar_out}"
@@ -188,7 +211,7 @@ build_opensuse_rpm() {
   mkdir -p "${rpm_top}"/{BUILD,RPMS,SOURCES,SPECS,SRPMS}
 
   cp "${agent_bin}" "${rpm_top}/SOURCES/deskport-agent"
-  cp "${SRC_DIR}/packaging/config.example.json" "${rpm_top}/SOURCES/agent.example.json"
+  cp "${GENERATED_CONFIG}" "${rpm_top}/SOURCES/agent.example.json"
   cp "${SRC_DIR}/packaging/deskport-agent.service" "${rpm_top}/SOURCES/deskport-agent.service"
   cp "${viewer_bin}" "${rpm_top}/SOURCES/deskport-vnc-viewer"
   cp "${SRC_DIR}/packaging/linux/deskport-viewer.desktop" "${rpm_top}/SOURCES/deskport-viewer.desktop"
@@ -320,7 +343,8 @@ EOF
   local tar_out="${OUT_DIR}/opensuse/deskport-agent-${VERSION}-opensuse-${label}.tar.gz"
   tar -czf "${tar_out}" \
     -C "${WORK_DIR}/bin" "deskport-agent-linux-${label}" "deskport-vnc-viewer-linux-${label}" \
-    -C "${SRC_DIR}/packaging" config.example.json deskport-agent.service \
+    -C "${WORK_DIR}" agent.example.json \
+    -C "${SRC_DIR}/packaging" deskport-agent.service \
     -C "${SRC_DIR}/packaging/linux" deskport-viewer.desktop install-viewer.sh \
     -C "${SRC_DIR}/cmd/viewer" deskport-viewer.svg
   echo "    [+] ${tar_out}"

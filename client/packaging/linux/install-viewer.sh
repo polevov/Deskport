@@ -34,6 +34,12 @@ mkdir -p "${BIN_DIR}" "${APP_DIR}" "${ICON_DIR}"
 install -m 0755 "${VIEWER_BIN}" "${BIN_DIR}/deskport-vnc-viewer"
 install -m 0644 "${SCRIPT_DIR}/deskport-viewer.svg" "${ICON_DIR}/deskport-viewer.svg"
 
+EXEC_BIN="${BIN_DIR}/deskport-vnc-viewer"
+case "${EXEC_BIN}" in
+  *" "*) EXEC_LINE="\"${EXEC_BIN}\"" ;;
+  *) EXEC_LINE="${EXEC_BIN}" ;;
+esac
+
 cat > "${APP_DIR}/deskport-viewer.desktop" <<EOF
 [Desktop Entry]
 Version=1.0
@@ -44,8 +50,8 @@ GenericName=Remote Desktop Client
 GenericName[ru]=Клиент удалённого рабочего стола
 Comment=Корпоративный удалённый доступ Дескпорт (VNC/RFB TLS 1.3)
 Comment[ru]=Корпоративный удалённый доступ Дескпорт (VNC/RFB TLS 1.3)
-Exec=${BIN_DIR}/deskport-vnc-viewer --gui
-TryExec=${BIN_DIR}/deskport-vnc-viewer
+Exec=${EXEC_LINE} --gui
+TryExec=${EXEC_BIN}
 Icon=deskport-viewer
 Terminal=false
 StartupNotify=true

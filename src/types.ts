@@ -250,3 +250,137 @@ export interface WorkspaceData {
   workspaceSettings: WorkspaceSettings;
   agentEnrollmentConfigured: boolean;
 }
+
+export type ActivityScope = 'all' | 'self';
+export type ActivityGranularity = 'day' | 'week' | 'month';
+export type ActivityRange = '7d' | '30d' | '90d' | '365d' | 'all';
+export type ActivityTransportFilter = 'all' | 'web' | 'desktop';
+
+export interface ActivityQueryParams {
+  scope?: ActivityScope;
+  granularity?: ActivityGranularity;
+  range?: ActivityRange;
+  operator?: string;
+  device?: string;
+  transport?: ActivityTransportFilter;
+}
+
+export interface ActivityTimelinePoint {
+  bucketKey: string;
+  label: string;
+  sessions: number;
+  completedSessions: number;
+  deniedSessions: number;
+  totalDurationSec: number;
+  avgDurationSec: number;
+  webSessions: number;
+  desktopSessions: number;
+}
+
+export interface ActivityDeviceRow {
+  deviceCode: string;
+  hostname: string;
+  ipAddress: string;
+  sessions: number;
+  uniqueUsers: number;
+  totalDurationSec: number;
+  avgDurationSec: number;
+  bytesTransferred: number;
+  lastSessionAt: string;
+}
+
+export interface ActivityOperatorRow {
+  username: string;
+  displayName: string;
+  sessions: number;
+  deniedSessions: number;
+  uniqueDevices: number;
+  totalDurationSec: number;
+  avgDurationSec: number;
+  webSessions: number;
+  desktopSessions: number;
+  lastSessionAt: string;
+}
+
+export interface ActivityWeekdayPoint {
+  weekday: number;
+  label: string;
+  sessions: number;
+  totalDurationSec: number;
+}
+
+export interface ActivityHourPoint {
+  hour: number;
+  sessions: number;
+  totalDurationSec: number;
+}
+
+export interface ActivityRecentSession {
+  sessionId: string;
+  operatorUsername: string;
+  operatorDisplayName: string;
+  deviceCode: string;
+  hostname: string;
+  ipAddress: string;
+  transport: 'web' | 'desktop';
+  status: string;
+  canControl: boolean;
+  durationSec: number;
+  bytesTransferred: number;
+  startedAt: string | null;
+  endedAt: string | null;
+  createdAt: string;
+  endReason: string;
+}
+
+export interface ActivityResponse {
+  meta: {
+    scope: ActivityScope;
+    canViewAll: boolean;
+    granularity: ActivityGranularity;
+    range: ActivityRange;
+    fromIso: string | null;
+    toIso: string;
+    operatorFilter: string;
+    deviceFilter: string;
+    transportFilter: ActivityTransportFilter;
+  };
+  summary: {
+    totalSessions: number;
+    completedSessions: number;
+    activeSessions: number;
+    deniedSessions: number;
+    expiredSessions: number;
+    totalDurationSec: number;
+    avgDurationSec: number;
+    medianDurationSec: number;
+    maxDurationSec: number;
+    uniqueUsers: number;
+    uniqueDevices: number;
+    webSessions: number;
+    desktopSessions: number;
+    controlSessions: number;
+    viewOnlySessions: number;
+    totalBytesTransferred: number;
+    peakHour: number | null;
+  };
+  timeline: ActivityTimelinePoint[];
+  byDevice: ActivityDeviceRow[];
+  byOperator: ActivityOperatorRow[];
+  byWeekday: ActivityWeekdayPoint[];
+  byHour: ActivityHourPoint[];
+  byTransport: {
+    web: { sessions: number; totalDurationSec: number };
+    desktop: { sessions: number; totalDurationSec: number };
+  };
+  byAccessMode: {
+    control: { sessions: number; totalDurationSec: number };
+    viewOnly: { sessions: number; totalDurationSec: number };
+  };
+  recentSessions: ActivityRecentSession[];
+  filterOptions: {
+    operators: Array<{ username: string; displayName: string }>;
+    devices: Array<{ deviceCode: string; hostname: string }>;
+  };
+}
+

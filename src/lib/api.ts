@@ -2,6 +2,8 @@ import type {
   AccessEvaluationResponse,
   AccessGroup,
   AccessPolicy,
+  ActivityQueryParams,
+  ActivityResponse,
   Device,
   DeviceGroup,
   ManagedUser,
@@ -495,4 +497,64 @@ export const api = {
     apiRequest<PocDiagnosticsResponse>('/api/poc-gates/diagnose', {
       method: 'POST',
     }),
+
+  // Activity Analytics Dashboards
+  getActivity: (params: ActivityQueryParams) => {
+    const qs = new URLSearchParams();
+    if (params.scope) qs.set('scope', params.scope);
+    if (params.granularity) qs.set('granularity', params.granularity);
+    if (params.range) qs.set('range', params.range);
+    if (params.operator) qs.set('operator', params.operator);
+    if (params.device) qs.set('device', params.device);
+    if (params.transport && params.transport !== 'all') {
+      qs.set('transport', params.transport);
+    }
+    const query = qs.toString();
+    return apiRequest<ActivityResponse>(
+      `/api/activity${query ? `?${query}` : ''}`,
+      { method: 'GET' }
+    );
+  },
+
+  downloadActivityCsv: async (params: ActivityQueryParams) => {
+    const qs = new URLSearchParams();
+    if (params.scope) qs.set('scope', params.scope);
+    if (params.granularity) qs.set('granularity', params.granularity);
+    if (params.range) qs.set('range', params.range);
+    if (params.operator) qs.set('operator', params.operator);
+    if (params.device) qs.set('device', params.device);
+    if (params.transport && params.transport !== 'all') {
+      qs.set('transport', params.transport);
+    }
+    const headers = new Headers();
+    headers.set('X-Requested-With', 'XMLHttpRequest');
+    if (memorySessionToken) {
+      headers.set('Authorization', `Bearer ${memorySessionToken}`);
+    }
+    const response = await fetch(`/api/activity/export?${qs.toString()}`, {
+      method: 'GET',
+      credentials: 'same-origin',
+      headers,
+    });
+    if (!response.ok) {
+      if (response.status === 401 && unauthorizedHandler) {
+        unauthorizedHandler();
+      }
+      let message = `Ошибка выгрузки CSV (${response.status})`;
+      try {
+        const errBody = await response.json();
+        if (errBody && typeof errBody.error === 'string') {
+          message = errBody.error;
+        }
+      } catch {
+        // ignore json parse error
+      }
+      throw new Error(message);
+    }
+    const blob = await response.blob();
+    const disposition = response.headers.get('Content-Disposition') || '';
+    const match = disposition.match(/filename="([^"]+)"/);
+    const filename = match ? match[1] : `deskport-activity-${params.range ?? '30d'}.csv`;
+    return { blob, filename };
+  },
 };
