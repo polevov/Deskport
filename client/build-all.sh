@@ -26,6 +26,8 @@ VIEWER_LDFLAGS="-s -w \
   -X 'main.Version=${VERSION}' \
   -X 'main.DefaultServerURL=${DEFAULT_SERVER_URL}'"
 
+VIEWER_WIN_LDFLAGS="-H=windowsgui ${VIEWER_LDFLAGS}"
+
 # Генерируем agent.example.json с фактическими значениями сборки,
 # чтобы при установке .deb/.rpm/.exe не перезаписывать вшитые defaults заглушками.
 GENERATED_CONFIG="${WORK_DIR}/agent.example.json"
@@ -81,7 +83,7 @@ build_windows() {
   local viewer_bin="${WORK_DIR}/bin/deskport-vnc-viewer-windows-${label}.exe"
 
   compile_go windows "${goarch}" "." "${AGENT_LDFLAGS}" "${agent_bin}"
-  compile_go windows "${goarch}" "./cmd/viewer" "${VIEWER_LDFLAGS}" "${viewer_bin}"
+  compile_go windows "${goarch}" "./cmd/viewer" "${VIEWER_WIN_LDFLAGS}" "${viewer_bin}"
 
   local stage="${WORK_DIR}/win-${label}"
   mkdir -p "${stage}"
