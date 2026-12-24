@@ -243,6 +243,27 @@ export const workspaceSettings = pgTable('workspace_settings', {
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });
 
+// Per-user favorite devices (shared across Web Console and Desktop Viewer)
+export const userDeviceFavorites = pgTable(
+  'user_device_favorites',
+  {
+    id: serial('id').primaryKey(),
+    ownerUid: text('owner_uid').notNull(),
+    username: text('username').notNull(), // stored lowercased
+    deviceDbId: integer('device_db_id')
+      .notNull()
+      .references(() => devices.id, { onDelete: 'cascade' }),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex('user_device_favorites_owner_user_dev_idx').on(
+      table.ownerUid,
+      table.username,
+      table.deviceDbId
+    ),
+  ]
+);
+
 // Relations
 export const accessGroupsRelations = relations(accessGroups, ({ many }) => ({
   users: many(managedUsers),

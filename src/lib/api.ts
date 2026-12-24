@@ -14,6 +14,8 @@ import type {
   PocGateStatus,
   RemoteSession,
   SessionUser,
+  VncFavoriteResponse,
+  VncPeerSummary,
   VncTicketResponse,
   WorkspaceData,
   WorkspaceSettings,
@@ -557,4 +559,22 @@ export const api = {
     const filename = match ? match[1] : `deskport-activity-${params.range ?? '30d'}.csv`;
     return { blob, filename };
   },
+
+  // Per-user VNC peers with favorites & visit stats
+  getVncPeers: (query?: string) => {
+    const qs = query ? `?q=${encodeURIComponent(query)}` : '';
+    return apiRequest<{ peers: VncPeerSummary[] }>(`/api/vnc/peers${qs}`, {
+      method: 'GET',
+    });
+  },
+
+  setPeerFavorite: (payload: {
+    deviceId?: number;
+    deviceCode?: string;
+    favorite?: boolean;
+  }) =>
+    apiRequest<VncFavoriteResponse>('/api/vnc/peers/favorite', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 };

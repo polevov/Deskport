@@ -126,6 +126,19 @@ export async function ensureVncSchemaMigrated(): Promise<void> {
         updated_at TIMESTAMP NOT NULL DEFAULT NOW()
       );
     `);
+    await db.execute(sql`
+      CREATE TABLE IF NOT EXISTS user_device_favorites (
+        id SERIAL PRIMARY KEY,
+        owner_uid TEXT NOT NULL,
+        username TEXT NOT NULL,
+        device_db_id INTEGER NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+        created_at TIMESTAMP NOT NULL DEFAULT NOW()
+      );
+    `);
+    await db.execute(sql`
+      CREATE UNIQUE INDEX IF NOT EXISTS user_device_favorites_owner_user_dev_idx
+      ON user_device_favorites (owner_uid, username, device_db_id);
+    `);
   } catch (error) {
     console.error('Failed to ensure VNC schema migration:', error);
   }

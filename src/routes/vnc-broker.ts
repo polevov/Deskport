@@ -10,6 +10,7 @@ import {
   devices,
   managedUsers,
   remoteSessions,
+  userDeviceFavorites,
 } from '../db/schema.ts';
 import { requireAuth, AuthRequest } from '../middleware/auth.ts';
 import {
@@ -149,7 +150,8 @@ export function createVncBrokerRouter(): Router {
       const s = req.session!;
       await ensureAllDevicesGroup(s.ownerUid);
 
-      const [allAccessGroups, allDeviceGroups, allPolicies, allDevices, allUsers] =
+      const normalizedUser = s.username.trim().toLowerCase();
+      const [allAccessGroups, allDeviceGroups, allPolicies, allDevices, allUsers, favRows, visitRows] =
         await Promise.all([
           db
             .select()
@@ -174,7 +176,72 @@ export function createVncBrokerRouter(): Router {
             .select()
             .from(managedUsers)
             .where(eq(managedUsers.ownerUid, s.ownerUid)),
+          db
+            .select({ deviceDbId: userDeviceFavorites.deviceDbId })
+            .from(userDeviceFavorites)
+            .where(
+              and(
+                eq(userDeviceFavorites.ownerUid, s.ownerUid),
+                eq(userDeviceFavorites.username, normalizedUser)
+              )
+            ),
+          db
+            .select({
+              deviceDbId: remoteSessions.deviceDbId,
+              deviceCode: remoteSessions.deviceCode,
+              visitCount: sql<number>`COUNT(*)::int`,
+              lastVisitedAt: sql<Date | string | null>`MAX(COALESCE(${remoteSessions.startedAt}, ${remoteSessions.createdAt}))`,
+            })
+            .from(remoteSessions)
+            .where(
+              and(
+                eq(remoteSessions.ownerUid, s.ownerUid),
+                sql`lower(${remoteSessions.operatorUsername}) = ${normalizedUser}`,
+                sql`${remoteSessions.status} NOT IN ('denied', 'expired')`
+              )
+            )
+            .groupBy(remoteSessions.deviceDbId, remoteSessions.deviceCode),
         ]);
+
+      const favoriteSet = new Set<number>(favRows.map((r) => r.deviceDbId));
+      const statsByDbId = new Map<number, { count: number; lastMs: number }>();
+      const statsByCode = new Map<string, { count: number; lastMs: number }>();
+      const mergeStat = (
+        map: Map<any, { count: number; lastMs: number }>,
+        key: number | string,
+        count: number,
+        lastVal: Date | string | null
+      ) => {
+        const ms = lastVal ? new Date(lastVal).getTime() : 0;
+        const safeMs = Number.isFinite(ms) ? ms : 0;
+        const prev = map.get(key);
+        if (!prev) {
+          map.set(key, { count, lastMs: safeMs });
+        } else {
+          prev.count += count;
+          if (safeMs > prev.lastMs) prev.lastMs = safeMs;
+        }
+      };
+      for (const row of visitRows) {
+        const cnt = Number(row.visitCount) || 0;
+        if (row.deviceDbId) {
+          mergeStat(statsByDbId, row.deviceDbId, cnt, row.lastVisitedAt);
+        } else if (row.deviceCode) {
+          mergeStat(statsByCode, row.deviceCode.replace(/\s+/g, '').toLowerCase(), cnt, row.lastVisitedAt);
+        }
+      }
+
+      const getPeerStats = (dev: typeof devices.$inferSelect) => {
+        const byId = statsByDbId.get(dev.id);
+        const byCode = statsByCode.get(dev.deviceId.replace(/\s+/g, '').toLowerCase());
+        const visitCount = (byId?.count ?? 0) + (byCode?.count ?? 0);
+        const lastMs = Math.max(byId?.lastMs ?? 0, byCode?.lastMs ?? 0);
+        return {
+          isFavorite: favoriteSet.has(dev.id),
+          visitCount,
+          lastVisitedAt: lastMs > 0 ? new Date(lastMs).toISOString() : null,
+        };
+      };
 
       const groupById = new Map(allDeviceGroups.map((g) => [g.id, g]));
       const userById = new Map(allUsers.map((u) => [u.id, u]));
@@ -211,6 +278,7 @@ export function createVncBrokerRouter(): Router {
 
         const vncPort = resolveVncPort(dev, grp);
         const silentMode = grp ? grp.silentMode : true;
+        const stats = getPeerStats(dev);
 
         if (admin) {
           peers.push({
@@ -228,6 +296,9 @@ export function createVncBrokerRouter(): Router {
             groupCode: grp?.code ?? '',
             silentMode,
             certFingerprint: dev.agentCertFingerprint || '',
+            isFavorite: stats.isFavorite,
+            visitCount: stats.visitCount,
+            lastVisitedAt: stats.lastVisitedAt,
             capabilities: {
               canControl: true,
               canClipboard: true,
@@ -268,6 +339,9 @@ export function createVncBrokerRouter(): Router {
           groupCode: grp?.code ?? '',
           silentMode,
           certFingerprint: dev.agentCertFingerprint || '',
+          isFavorite: stats.isFavorite,
+          visitCount: stats.visitCount,
+          lastVisitedAt: stats.lastVisitedAt,
           capabilities: {
             canControl: evalResult.policy.canControl,
             canClipboard: evalResult.policy.canClipboard,
@@ -288,6 +362,120 @@ export function createVncBrokerRouter(): Router {
     } catch (error) {
       console.error('GET /api/vnc/peers error:', error);
       res.status(500).json({ error: 'Не удалось загрузить список доступных компьютеров.' });
+    }
+  });
+
+  // 1b. Toggle/set per-user favorite device (shared across Web Console & Desktop Viewer)
+  router.post('/peers/favorite', requireAuth, async (req: AuthRequest, res: Response) => {
+    try {
+      const s = req.session!;
+      const normalizedUser = s.username.trim().toLowerCase();
+      const rawBodyDeviceId = req.body?.deviceId;
+      const deviceDbId =
+        typeof rawBodyDeviceId === 'string' && /\s/.test(rawBodyDeviceId.trim())
+          ? null
+          : parsePositiveInt(rawBodyDeviceId);
+      const rawPeerCode =
+        cleanStr(req.body?.deviceCode, 32) ||
+        (!deviceDbId ? cleanStr(rawBodyDeviceId, 32) : '');
+      const hasExplicitFavorite = typeof req.body?.favorite === 'boolean';
+      const explicitFavorite = hasExplicitFavorite ? (req.body.favorite as boolean) : undefined;
+
+      if (!deviceDbId && !rawPeerCode) {
+        res.status(400).json({ error: 'Укажите идентификатор компьютера.' });
+        return;
+      }
+
+      await ensureAllDevicesGroup(s.ownerUid);
+      const [allAccessGroups, allDeviceGroups, allPolicies, allDevices, allUsers] =
+        await Promise.all([
+          db.select().from(accessGroups).where(eq(accessGroups.ownerUid, s.ownerUid)),
+          db.select().from(deviceGroups).where(eq(deviceGroups.ownerUid, s.ownerUid)),
+          db.select().from(accessPolicies).where(eq(accessPolicies.ownerUid, s.ownerUid)),
+          db.select().from(devices).where(eq(devices.ownerUid, s.ownerUid)),
+          db.select().from(managedUsers).where(eq(managedUsers.ownerUid, s.ownerUid)),
+        ]);
+
+      const normalizedCode = rawPeerCode.replace(/\s+/g, '');
+      const device = deviceDbId
+        ? allDevices.find((d) => d.id === deviceDbId)
+        : allDevices.find(
+            (d) =>
+              d.deviceId.replace(/\s+/g, '') === normalizedCode ||
+              d.hostname.toLowerCase() === rawPeerCode.toLowerCase()
+          );
+
+      if (!device) {
+        res.status(404).json({ error: 'Компьютер не найден.' });
+        return;
+      }
+
+      if (!isAdminSession(s)) {
+        const userRecord =
+          s.accountType === 'managed_user' && s.accountId
+            ? allUsers.find((u) => u.id === s.accountId) ?? null
+            : null;
+        if (!userRecord) {
+          res.status(403).json({ error: 'Доступ запрещён.' });
+          return;
+        }
+        const evalResult = evaluateEffectiveAccess({
+          user: userRecord,
+          device,
+          accessGroups: allAccessGroups,
+          deviceGroups: allDeviceGroups,
+          policies: allPolicies,
+        });
+        if (!evalResult.allowed || !evalResult.policy) {
+          res.status(403).json({ error: 'Нет доступа к этому компьютеру.' });
+          return;
+        }
+      }
+
+      const existing = await db
+        .select({ id: userDeviceFavorites.id })
+        .from(userDeviceFavorites)
+        .where(
+          and(
+            eq(userDeviceFavorites.ownerUid, s.ownerUid),
+            eq(userDeviceFavorites.username, normalizedUser),
+            eq(userDeviceFavorites.deviceDbId, device.id)
+          )
+        )
+        .limit(1);
+
+      const nextFavorite = hasExplicitFavorite ? Boolean(explicitFavorite) : existing.length === 0;
+
+      if (nextFavorite) {
+        await db
+          .insert(userDeviceFavorites)
+          .values({
+            ownerUid: s.ownerUid,
+            username: normalizedUser,
+            deviceDbId: device.id,
+          })
+          .onConflictDoNothing();
+      } else {
+        await db
+          .delete(userDeviceFavorites)
+          .where(
+            and(
+              eq(userDeviceFavorites.ownerUid, s.ownerUid),
+              eq(userDeviceFavorites.username, normalizedUser),
+              eq(userDeviceFavorites.deviceDbId, device.id)
+            )
+          );
+      }
+
+      res.json({
+        ok: true,
+        deviceDbId: device.id,
+        deviceId: device.deviceId,
+        isFavorite: nextFavorite,
+      });
+    } catch (error) {
+      console.error('POST /api/vnc/peers/favorite error:', error);
+      res.status(500).json({ error: 'Не удалось обновить избранное.' });
     }
   });
 

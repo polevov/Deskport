@@ -15,6 +15,7 @@ import {
   RotateCw,
   ShieldAlert,
   ShieldCheck,
+  Star,
   Type,
   X,
 } from 'lucide-react';
@@ -26,6 +27,7 @@ interface VncViewerModalProps {
   device: Device | null;
   onClose: () => void;
   onSessionChanged?: () => void;
+  onFavoriteChanged?: () => void;
 }
 
 type ConnectionState =
@@ -45,6 +47,7 @@ export function VncViewerModal({
   device,
   onClose,
   onSessionChanged,
+  onFavoriteChanged,
 }: VncViewerModalProps) {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const rfbRef = useRef<RFB | null>(null);
@@ -114,6 +117,54 @@ export function VncViewerModal({
   const [clipboardNotice, setClipboardNotice] = useState<string | null>(null);
   const [remoteClipUpdated, setRemoteClipUpdated] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const [isFavorite, setIsFavorite] = useState(false);
+  const [favBusy, setFavBusy] = useState(false);
+
+  useEffect(() => {
+    if (!device) {
+      setIsFavorite(false);
+      return;
+    }
+    let cancelled = false;
+    api
+      .getVncPeers()
+      .then((res) => {
+        if (cancelled) return;
+        const match = (res.peers || []).find((p) => p.id === device.id);
+        setIsFavorite(Boolean(match?.isFavorite));
+      })
+      .catch(() => {
+        // ignore transient error
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [device]);
+
+  async function handleToggleFavorite() {
+    if (!device || favBusy) return;
+    const prev = isFavorite;
+    const next = !prev;
+    setFavBusy(true);
+    setIsFavorite(next);
+    try {
+      const res = await api.setPeerFavorite({ deviceId: device.id, favorite: next });
+      setIsFavorite(res.isFavorite);
+      onFavoriteChanged?.();
+      showActionNotice(
+        res.isFavorite ? 'Добавлено в избранное' : 'Убрано из избранного',
+        true
+      );
+    } catch (err) {
+      setIsFavorite(prev);
+      showActionNotice(
+        err instanceof Error ? err.message : 'Не удалось обновить избранное',
+        false
+      );
+    } finally {
+      setFavBusy(false);
+    }
+  }
 
   const clearReconnectTimers = useCallback(() => {
     if (reconnectTimerRef.current !== null) {
@@ -759,6 +810,21 @@ export function VncViewerModal({
         </div>
 
         <div className="flex flex-wrap items-center justify-end gap-1.5">
+          <button
+            type="button"
+            disabled={favBusy}
+            onClick={() => void handleToggleFavorite()}
+            aria-pressed={isFavorite}
+            title={isFavorite ? 'Убрать из избранного' : 'Добавить в избранное'}
+            className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap disabled:opacity-60 ${
+              isFavorite
+                ? 'border-amber-400/60 bg-amber-500/20 text-amber-200 hover:bg-amber-500/30'
+                : 'border-[#2a3f5f] bg-[#16253d] text-slate-200 hover:bg-[#1e3252]'
+            }`}
+          >
+            <Star className="h-3.5 w-3.5" fill={isFavorite ? 'currentColor' : 'none'} />
+            <span className="hidden sm:inline">{isFavorite ? 'В избранном' : 'В избранное'}</span>
+          </button>
           {state === 'connected' && (
             <>
               {monitorState && monitorState.monitors.length > 1 && (

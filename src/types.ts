@@ -384,3 +384,29 @@ export interface ActivityResponse {
   };
 }
 
+export interface VncPeerSummary {
+  id: number;
+  deviceId: string;
+  hostname: string;
+  os: string;
+  ipAddress: string;
+  userFullName: string;
+  inventoryNumber: string;
+  vncPort: number;
+  status: string;
+  groupId: number | null;
+  groupName: string;
+  groupCode: string;
+  silentMode: boolean;
+  certFingerprint: string;
+  isFavorite: boolean;
+  visitCount: number;
+  lastVisitedAt: string | null;
+}
+
+export interface VncFavoriteResponse {
+  ok: boolean;
+  deviceDbId: number;
+  deviceId: string;
+  isFavorite: boolean;
+}

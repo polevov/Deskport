@@ -541,6 +541,101 @@ func (s *viewerServer) handler() http.Handler {
 		writeJSON(w, http.StatusOK, map[string]any{"peers": peers})
 	})
 
+	mux.HandleFunc("/api/favorite", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || !s.authOK(r) {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "Запрос отклонён"})
+			return
+		}
+		atomic.StoreInt64(&s.lastPing, time.Now().Unix())
+		s.mu.Lock()
+		client := s.client
+		serverURL := s.prefs.ServerURL
+		loggedIn := s.loggedIn
+		s.mu.Unlock()
+		if !loggedIn || client == nil {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Требуется вход"})
+			return
+		}
+		var req struct {
+			DeviceCode string `json:"deviceCode"`
+			Favorite   bool   `json:"favorite"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req); err != nil || strings.TrimSpace(req.DeviceCode) == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Не указан ID устройства"})
+			return
+		}
+		code := strings.TrimSpace(req.DeviceCode)
+		isFav, err := setPeerFavorite(client, serverURL, code, req.Favorite)
+		if err != nil {
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":         true,
+			"deviceCode": code,
+			"isFavorite": isFav,
+		})
+	})
+
+	proxyActivity := func(w http.ResponseWriter, r *http.Request, remotePath string, isCSV bool) {
+		if r.Method != http.MethodGet || !s.authOK(r) {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "Запрос отклонён"})
+			return
+		}
+		atomic.StoreInt64(&s.lastPing, time.Now().Unix())
+		s.mu.Lock()
+		client := s.client
+		serverURL := strings.TrimRight(strings.TrimSpace(s.prefs.ServerURL), "/")
+		loggedIn := s.loggedIn
+		s.mu.Unlock()
+		if !loggedIn || client == nil {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Требуется вход"})
+			return
+		}
+		endpoint := serverURL + remotePath
+		if r.URL.RawQuery != "" {
+			endpoint += "?" + r.URL.RawQuery
+		}
+		req, err := http.NewRequest(http.MethodGet, endpoint, nil)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		req.Header.Set("X-Requested-With", "XMLHttpRequest")
+		resp, err := client.Do(req)
+		if err != nil {
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+			return
+		}
+		defer resp.Body.Close()
+
+		ct := resp.Header.Get("Content-Type")
+		if ct == "" {
+			if isCSV {
+				ct = "text/csv; charset=utf-8"
+			} else {
+				ct = "application/json; charset=utf-8"
+			}
+		}
+		w.Header().Set("Content-Type", ct)
+		w.Header().Set("Cache-Control", "no-store")
+		if isCSV {
+			if disp := resp.Header.Get("Content-Disposition"); disp != "" {
+				w.Header().Set("Content-Disposition", disp)
+			}
+		}
+		w.WriteHeader(resp.StatusCode)
+		_, _ = io.Copy(w, io.LimitReader(resp.Body, 16*1024*1024))
+	}
+
+	mux.HandleFunc("/api/activity", func(w http.ResponseWriter, r *http.Request) {
+		proxyActivity(w, r, "/api/activity", false)
+	})
+
+	mux.HandleFunc("/api/activity/export", func(w http.ResponseWriter, r *http.Request) {
+		proxyActivity(w, r, "/api/activity/export", true)
+	})
+
 	mux.HandleFunc("/api/sessions", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost || !s.authOK(r) {
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": "Запрос отклонён"})

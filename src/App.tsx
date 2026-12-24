@@ -89,6 +89,7 @@ function ConsoleWorkspace() {
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [activeVncDevice, setActiveVncDevice] = useState<Device | null>(null);
+  const [peerStatsVersion, setPeerStatsVersion] = useState(0);
 
   // Change own password modal state
   const [pwdModalOpen, setPwdModalOpen] = useState(false);
@@ -559,6 +560,7 @@ function ConsoleWorkspace() {
                   onNotify={showToast}
                   onConnectDevice={(dev) => setActiveVncDevice(dev)}
                   externalCreateTrigger={createTriggers['device-groups']}
+                  peerStatsVersion={peerStatsVersion}
                 />
               )}
 
@@ -690,7 +692,11 @@ function ConsoleWorkspace() {
       <VncViewerModal
         device={activeVncDevice}
         onClose={() => setActiveVncDevice(null)}
-        onSessionChanged={loadWorkspace}
+        onSessionChanged={() => {
+          void loadWorkspace();
+          setPeerStatsVersion((v) => v + 1);
+        }}
+        onFavoriteChanged={() => setPeerStatsVersion((v) => v + 1)}
       />
 
       {/* Transient toast notification */}

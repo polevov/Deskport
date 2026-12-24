@@ -38,7 +38,10 @@ type Peer struct {
 	VNCPort         int    `json:"vncPort"`
 	Status          string `json:"status"`
 	SilentMode      bool   `json:"silentMode"`
-	CertFingerprint string `json:"certFingerprint"`
+	CertFingerprint string  `json:"certFingerprint"`
+	IsFavorite      bool    `json:"isFavorite"`
+	VisitCount      int     `json:"visitCount"`
+	LastVisitedAt   *string `json:"lastVisitedAt"`
 	Capabilities    struct {
 		CanControl      bool `json:"canControl"`
 		CanClipboard    bool `json:"canClipboard"`
@@ -156,6 +159,40 @@ func listPeers(client *http.Client, serverURL, query string) ([]Peer, error) {
 		return nil, err
 	}
 	return filterPeers(out.Peers, trimmed), nil
+}
+
+func setPeerFavorite(client *http.Client, serverURL, deviceCode string, favorite bool) (bool, error) {
+	payload, _ := json.Marshal(map[string]any{
+		"deviceCode": deviceCode,
+		"favorite":   favorite,
+	})
+	req, err := http.NewRequest(
+		http.MethodPost,
+		strings.TrimRight(serverURL, "/")+"/api/vnc/peers/favorite",
+		bytes.NewReader(payload),
+	)
+	if err != nil {
+		return false, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Requested-With", "XMLHttpRequest")
+	resp, err := client.Do(req)
+	if err != nil {
+		return false, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
+		return false, fmt.Errorf("ошибка обновления избранного (HTTP %d): %s", resp.StatusCode, strings.TrimSpace(string(body)))
+	}
+	var out struct {
+		OK         bool `json:"ok"`
+		IsFavorite bool `json:"isFavorite"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		return false, err
+	}
+	return out.IsFavorite, nil
 }
 
 func printPeers(peers []Peer) {

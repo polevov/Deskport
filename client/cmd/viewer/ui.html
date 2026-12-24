@@ -298,17 +298,76 @@
       font-size: 16px; font-weight: 700; text-align: center; padding: 24px;
     }
     .fav-btn {
-      border: 0; background: transparent; cursor: pointer; font-size: 15px; line-height: 1;
-      color: #cbd5e1; padding: 2px 4px; vertical-align: middle; margin-right: 4px;
+      display: inline-flex; align-items: center; justify-content: center;
+      width: 26px; height: 26px; border: 1px solid #d4e2f0; border-radius: 6px;
+      background: #fff; cursor: pointer; font-size: 14px; line-height: 1;
+      color: #94a3b8; padding: 0; vertical-align: middle; margin-right: 7px;
+      transition: background .15s, border-color .15s, color .15s;
     }
-    .fav-btn:hover { color: #f59e0b; }
-    .fav-btn.active { color: #f59e0b; }
-    .filter-pills { display: inline-flex; gap: 4px; background: #e2ecf6; padding: 3px; border-radius: 8px; }
+    .fav-btn:hover:not(:disabled) { border-color: #f59e0b; background: #fffbeb; color: #d97706; }
+    .fav-btn.active { border-color: #f59e0b; background: #fffbeb; color: #d97706; }
+    .fav-btn:disabled { opacity: .6; cursor: wait; }
+    .visit-meta { display: block; margin-top: 2px; font-size: 11px; color: #0b66b8; font-weight: 600; font-variant-numeric: tabular-nums; }
+    .vnc-fav-btn.active { border-color: rgba(251,191,36,.75); background: rgba(245,158,11,.24); color: #fde68a; }
+    .vnc-fav-btn.active:hover:not(:disabled) { background: rgba(245,158,11,.36); }
+    .filter-pills { display: inline-flex; gap: 4px; background: #e2ecf6; padding: 3px; border-radius: 8px; flex-wrap: wrap; }
     .filter-pill {
       border: 0; background: transparent; color: #365270; font-size: 12px; font-weight: 600;
       padding: 5px 10px; border-radius: 6px; cursor: pointer; white-space: nowrap;
     }
     .filter-pill.active { background: #fff; color: #04254a; box-shadow: 0 1px 2px rgba(4,37,74,.12); }
+
+    /* Activity Analytics Tab */
+    #activityView { display: flex; flex-direction: column; height: 100%; background: var(--bg); overflow: auto; }
+    .act-shell { padding: 14px 18px 24px; display: flex; flex-direction: column; gap: 14px; max-width: 1480px; width: 100%; margin: 0 auto; }
+    .act-toolbar {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+      background: #fff; border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px;
+      box-shadow: 0 2px 10px rgba(10,38,74,.04);
+    }
+    .act-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .act-select {
+      height: 32px; padding: 0 9px; border-radius: 7px; border: 1px solid #d4e2f0;
+      background: #f8fbff; color: #0f2947; font-size: 12px; font-weight: 600; outline: none;
+    }
+    .act-select:focus { border-color: var(--cta-1); background: #fff; }
+    .act-kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(165px, 1fr)); gap: 10px; }
+    .act-kpi {
+      background: #fff; border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px;
+      box-shadow: 0 2px 8px rgba(10,38,74,.04);
+    }
+    .act-kpi-label { font-size: 11.5px; color: var(--muted); font-weight: 600; }
+    .act-kpi-val { font-size: 22px; font-weight: 800; color: var(--navy); margin-top: 3px; font-variant-numeric: tabular-nums; }
+    .act-kpi-sub { font-size: 11px; color: #64748b; margin-top: 2px; font-variant-numeric: tabular-nums; }
+    .act-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+    @media (max-width: 980px) { .act-grid-2 { grid-template-columns: 1fr; } }
+    .act-card {
+      background: #fff; border: 1px solid var(--border); border-radius: 12px; padding: 14px;
+      box-shadow: 0 2px 10px rgba(10,38,74,.04); display: flex; flex-direction: column; gap: 10px; min-width: 0;
+    }
+    .act-card-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+    .act-card-title { font-size: 13.5px; font-weight: 700; color: var(--navy); }
+    .act-card-sub { font-size: 11.5px; color: var(--muted); }
+    .act-chart-box { width: 100%; overflow-x: auto; }
+    .act-hbar-list { display: flex; flex-direction: column; gap: 8px; }
+    .act-hbar-row {
+      display: flex; flex-direction: column; gap: 3px; padding: 4px 6px; border-radius: 6px;
+      cursor: pointer; transition: background .12s;
+    }
+    .act-hbar-row:hover { background: #f1f6fb; }
+    .act-hbar-top { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; color: #0f2947; }
+    .act-hbar-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .act-hbar-val { color: #365270; font-variant-numeric: tabular-nums; white-space: nowrap; font-size: 11.5px; }
+    .act-hbar-track { height: 7px; background: #e8f0f9; border-radius: 4px; overflow: hidden; }
+    .act-hbar-fill { height: 100%; background: #0052a5; border-radius: 4px; }
+    .act-hbar-fill.alt { background: #0ea5e9; }
+    .act-empty { padding: 26px 12px; text-align: center; font-size: 12.5px; color: var(--muted); }
+    .act-table-wrap { background: #fff; border: 1px solid var(--border); border-radius: 12px; overflow: auto; box-shadow: 0 2px 10px rgba(10,38,74,.04); }
+    .act-table-wrap table { min-width: 780px; }
+    .act-badge { display: inline-block; padding: 2px 7px; border-radius: 5px; font-size: 11px; font-weight: 700; background: #e8f0f9; color: #04254a; }
+    .act-badge.ok { background: #dcfce7; color: #166534; }
+    .act-badge.err { background: #fee2e2; color: #991b1b; }
+    .act-badge.warn { background: #fef3c7; color: #92400e; }
     .vnc-stats {
       font-size: 11px; font-weight: 600; padding: 2px 7px; border-radius: 4px;
       background: rgba(14, 165, 233, 0.16); color: #bae6fd; white-space: nowrap;
@@ -413,6 +472,9 @@
         <div id="homeTab" class="tab-item home-tab active" role="tab" tabindex="0">
           <span class="tab-label">Компьютеры</span>
         </div>
+        <div id="activityTab" class="tab-item home-tab" role="tab" tabindex="0">
+          <span class="tab-label">Активность</span>
+        </div>
       </div>
       <div class="tabbar-actions">
         <span id="tabCount" class="tab-count">Сеансов: 0</span>
@@ -437,6 +499,7 @@
               <button type="button" class="filter-pill active" data-home-filter="all">Все</button>
               <button type="button" class="filter-pill" data-home-filter="fav">Избранные</button>
               <button type="button" class="filter-pill" data-home-filter="recent">Недавние</button>
+              <button type="button" class="filter-pill" data-home-filter="frequent">Частые</button>
             </div>
             <button id="searchBtn" class="btn btn-primary" type="button">Найти</button>
             <div class="server-chip mono" id="serverMeta" title="Сервер Дескпорт">—</div>
@@ -446,8 +509,8 @@
             <table>
               <thead>
                 <tr>
-                  <th style="width:124px">ID устройства</th>
-                  <th style="width:180px">Имя хоста</th>
+                  <th style="width:162px">Избр. / ID устройства</th>
+                  <th style="width:205px">Имя хоста</th>
                   <th style="width:155px">IP:Порт</th>
                   <th style="width:115px">Инв. №</th>
                   <th>ФИО пользователя</th>
@@ -459,6 +522,51 @@
             </table>
           </div>
         </main>
+      </section>
+
+      <section id="activityView" class="hidden">
+        <div class="act-shell">
+          <div id="actNotice" class="alert hidden"></div>
+          <div class="act-toolbar">
+            <div class="act-controls">
+              <div id="actScopeWrap" class="filter-pills hidden" role="group" aria-label="Режим аналитики">
+                <button type="button" class="filter-pill active" data-act-scope="all">Общая активность</button>
+                <button type="button" class="filter-pill" data-act-scope="self">Моя активность</button>
+              </div>
+              <div class="filter-pills" role="group" aria-label="Группировка">
+                <button type="button" class="filter-pill active" data-act-gran="day">По дням</button>
+                <button type="button" class="filter-pill" data-act-gran="week">По неделям</button>
+                <button type="button" class="filter-pill" data-act-gran="month">По месяцам</button>
+              </div>
+              <select id="actRange" class="act-select" aria-label="Период">
+                <option value="7d">7 дней</option>
+                <option value="30d" selected>30 дней</option>
+                <option value="90d">90 дней</option>
+                <option value="365d">1 год</option>
+                <option value="all">Всё время</option>
+              </select>
+              <select id="actTransport" class="act-select" aria-label="Канал">
+                <option value="all">Все каналы</option>
+                <option value="web">Браузер (Web)</option>
+                <option value="desktop">Десктоп</option>
+              </select>
+              <select id="actOperator" class="act-select hidden" aria-label="Оператор">
+                <option value="">Все пользователи</option>
+              </select>
+              <select id="actDevice" class="act-select" aria-label="Компьютер">
+                <option value="">Все компьютеры</option>
+              </select>
+            </div>
+            <div class="act-controls">
+              <button id="actResetBtn" class="btn btn-secondary btn-sm hidden" type="button">Сбросить</button>
+              <button id="actRefreshBtn" class="btn btn-secondary btn-sm" type="button">Обновить</button>
+              <button id="actExportBtn" class="btn btn-primary btn-sm" type="button">Экспорт CSV</button>
+            </div>
+          </div>
+          <div id="actContent">
+            <div class="act-empty">Загрузка аналитики…</div>
+          </div>
+        </div>
       </section>
     </div>
   </div>
@@ -510,21 +618,35 @@
     return QUALITY_PRESETS[saved] ? saved : 'balanced';
   })();
 
-  const loadJsonArray = (k) => {
-    try { const v = JSON.parse(localStorage.getItem(k) || '[]'); return Array.isArray(v) ? v : []; } catch (_) { return []; }
-  };
-  const saveFavorites = () => { try { localStorage.setItem('dp_favorites', JSON.stringify(Array.from(app.favorites))); } catch (_) {} };
-  const recordRecent = (deviceId) => {
-    if (!deviceId) return;
-    app.recentIds = [deviceId, ...app.recentIds.filter((x) => x !== deviceId)].slice(0, 15);
-    try { localStorage.setItem('dp_recent', JSON.stringify(app.recentIds)); } catch (_) {}
-  };
   const loadPeerPref = (keyPrefix, deviceId, fallback) => {
     try { return localStorage.getItem(`${keyPrefix}_${deviceId}`) || fallback; } catch (_) { return fallback; }
   };
   const savePeerPref = (keyPrefix, deviceId, val) => {
     try { localStorage.setItem(`${keyPrefix}_${deviceId}`, val); } catch (_) {}
   };
+  const esc = (s) => String(s == null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  function formatVisitedAt(iso) {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '';
+    return d.toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+  }
+  function formatVisitsCount(count) {
+    const m10 = count % 10, m100 = count % 100;
+    if (m10 === 1 && m100 !== 11) return `${count} визит`;
+    if (m10 >= 2 && m10 <= 4 && (m100 < 10 || m100 >= 20)) return `${count} визита`;
+    return `${count} визитов`;
+  }
+  function formatDurationRu(totalSec) {
+    const sec = Math.max(0, Math.round(Number(totalSec) || 0));
+    if (sec < 60) return `${sec} с`;
+    const h = Math.floor(sec / 3600);
+    const m = Math.floor((sec % 3600) / 60);
+    if (h === 0) return `${m} мин`;
+    return m > 0 ? `${h} ч ${m} мин` : `${h} ч`;
+  }
 
   const $ = (id) => document.getElementById(id);
   const textEncoder = new TextEncoder();
@@ -534,8 +656,19 @@
     version: '', serverUrl: '', username: '',
     peers: [], tabs: new Map(), activeTabId: 'home',
     homeFilter: 'all',
-    favorites: new Set(loadJsonArray('dp_favorites')),
-    recentIds: loadJsonArray('dp_recent'),
+    favBusy: new Set(),
+    activity: {
+      scope: 'self',
+      canViewAll: false,
+      scopeInitialized: false,
+      granularity: 'day',
+      range: '30d',
+      transport: 'all',
+      operator: '',
+      device: '',
+      data: null,
+      loading: false,
+    },
     nextTabSeq: 1, nextReqSeq: 1,
   };
 
@@ -588,10 +721,12 @@
   function updateTabCount() { $('tabCount').textContent = `Сеансов: ${app.tabs.size}`; }
 
   function setActiveTab(tabId) {
-    if (tabId !== 'home' && !app.tabs.has(tabId)) tabId = 'home';
+    if (tabId !== 'home' && tabId !== 'activity' && !app.tabs.has(tabId)) tabId = 'home';
     app.activeTabId = tabId;
     $('homeTab').classList.toggle('active', tabId === 'home');
+    $('activityTab').classList.toggle('active', tabId === 'activity');
     $('mainView').classList.toggle('hidden', tabId !== 'home');
+    $('activityView').classList.toggle('hidden', tabId !== 'activity');
     for (const [id, sess] of app.tabs.entries()) {
       const isAct = id === tabId;
       sess.tabEl.classList.toggle('active', isAct);
@@ -599,6 +734,7 @@
       if (isAct && sess.onFocus) setTimeout(() => sess.onFocus(), 0);
     }
     if (tabId === 'home') renderPeers();
+    if (tabId === 'activity') loadActivity();
   }
 
   function makeTabChip(kind, hostTitle, subText, onActivate, onClose) {
@@ -662,46 +798,121 @@
     });
   }
 
+  function syncFavButtons(deviceId, isFav) {
+    for (const sess of app.tabs.values()) {
+      if (sess.peer.deviceId === deviceId && sess.syncFav) {
+        sess.peer.isFavorite = isFav;
+        sess.syncFav(isFav);
+      }
+    }
+  }
+
+  async function togglePeerFavorite(peer, onError) {
+    const code = peer.deviceId;
+    if (!code || app.favBusy.has(code)) return;
+    const prev = !!peer.isFavorite;
+    const next = !prev;
+    app.favBusy.add(code);
+    for (const p of app.peers) {
+      if (p.deviceId === code) p.isFavorite = next;
+    }
+    syncFavButtons(code, next);
+    renderPeers();
+    try {
+      const res = await api('/api/favorite', {
+        method: 'POST',
+        body: JSON.stringify({ deviceCode: code, favorite: next }),
+      });
+      const confirmed = !!res.isFavorite;
+      for (const p of app.peers) {
+        if (p.deviceId === code) p.isFavorite = confirmed;
+      }
+      syncFavButtons(code, confirmed);
+      if (app.activeTabId === 'home') {
+        setNotice($('mainNotice'), confirmed ? `${peer.hostname || code} добавлен в избранное` : `${peer.hostname || code} убран из избранного`, true);
+      }
+    } catch (err) {
+      for (const p of app.peers) {
+        if (p.deviceId === code) p.isFavorite = prev;
+      }
+      syncFavButtons(code, prev);
+      const msg = err.message || 'Не удалось обновить избранное';
+      if (onError) onError(msg);
+      else setNotice($('mainNotice'), msg);
+    } finally {
+      app.favBusy.delete(code);
+      renderPeers();
+    }
+  }
+
   function renderPeers() {
     const body = $('peersBody');
-    let list = filterLocal(app.peers, $('searchInput').value);
+    let list = filterLocal(app.peers, $('searchInput').value).slice();
     if (app.homeFilter === 'fav') {
-      list = list.filter((p) => app.favorites.has(p.deviceId));
+      list = list.filter((p) => !!p.isFavorite);
     } else if (app.homeFilter === 'recent') {
-      const rank = new Map(app.recentIds.map((id, i) => [id, i]));
-      list = list.filter((p) => rank.has(p.deviceId)).sort((a, b) => rank.get(a.deviceId) - rank.get(b.deviceId));
+      list = list
+        .filter((p) => !!p.lastVisitedAt)
+        .sort((a, b) => new Date(b.lastVisitedAt).getTime() - new Date(a.lastVisitedAt).getTime());
+    } else if (app.homeFilter === 'frequent') {
+      list = list
+        .filter((p) => (p.visitCount || 0) > 0)
+        .sort((a, b) => {
+          const diff = (b.visitCount || 0) - (a.visitCount || 0);
+          if (diff !== 0) return diff;
+          const ta = a.lastVisitedAt ? new Date(a.lastVisitedAt).getTime() : 0;
+          const tb = b.lastVisitedAt ? new Date(b.lastVisitedAt).getTime() : 0;
+          return tb - ta;
+        });
     }
     const online = list.filter((p) => p.status === 'online').length;
     $('statsText').innerHTML = `Всего: <b>${list.length}</b> · Онлайн: <b>${online}</b>`;
     if (list.length === 0) {
-      body.innerHTML = '<tr><td colspan="7" class="empty-row">Компьютеры не найдены.</td></tr>';
+      const emptyMsg = app.homeFilter === 'fav'
+        ? 'В избранном пока нет компьютеров. Нажмите ★ рядом с ID устройства или в окне сеанса.'
+        : app.homeFilter === 'recent'
+          ? 'Недавних подключений пока нет.'
+          : app.homeFilter === 'frequent'
+            ? 'Статистика частых подключений пока пуста.'
+            : 'Компьютеры не найдены.';
+      body.innerHTML = `<tr><td colspan="7" class="empty-row">${emptyMsg}</td></tr>`;
       return;
     }
     body.innerHTML = '';
     for (const p of list) {
       const tr = document.createElement('tr');
       const vncTab = findTab(p.deviceId, 'vnc');
-      const isFav = app.favorites.has(p.deviceId);
+      const isFav = !!p.isFavorite;
 
       const idTd = document.createElement('td'); idTd.className = 'mono';
       const favBtn = document.createElement('button');
       favBtn.type = 'button'; favBtn.className = 'fav-btn' + (isFav ? ' active' : '');
-      favBtn.title = isFav ? 'Убрать из избранного' : 'В избранное';
+      favBtn.disabled = app.favBusy.has(p.deviceId);
+      favBtn.title = isFav ? 'Убрать из избранного' : 'Добавить в избранное';
+      favBtn.setAttribute('aria-label', isFav ? `Убрать ${p.hostname || p.deviceId} из избранного` : `Добавить ${p.hostname || p.deviceId} в избранное`);
+      favBtn.setAttribute('aria-pressed', String(isFav));
       favBtn.textContent = isFav ? '★' : '☆';
       favBtn.onclick = (e) => {
         e.stopPropagation();
-        if (app.favorites.has(p.deviceId)) app.favorites.delete(p.deviceId);
-        else app.favorites.add(p.deviceId);
-        saveFavorites();
-        renderPeers();
+        togglePeerFavorite(p);
       };
       idTd.append(favBtn, document.createTextNode(p.deviceId || '—'));
-      const hostTd = document.createElement('td'); hostTd.textContent = p.hostname || '—';
+
+      const hostTd = document.createElement('td');
+      hostTd.appendChild(document.createTextNode(p.hostname || '—'));
       if (vncTab) {
         const pill = document.createElement('span'); pill.className = 'open-pill';
         pill.textContent = 'Открыт';
         hostTd.appendChild(pill);
       }
+      if ((p.visitCount || 0) > 0) {
+        const vm = document.createElement('span');
+        vm.className = 'visit-meta';
+        const ts = p.lastVisitedAt ? ` · ${formatVisitedAt(p.lastVisitedAt)}` : '';
+        vm.textContent = `${formatVisitsCount(p.visitCount)}${ts}`;
+        hostTd.appendChild(vm);
+      }
+
       const ipTd = document.createElement('td'); ipTd.className = 'mono'; ipTd.textContent = `${p.ipAddress || '—'}:${p.vncPort || 5950}`;
       const invTd = document.createElement('td'); invTd.className = 'mono'; invTd.textContent = p.inventoryNumber || '—';
       const fioTd = document.createElement('td'); fioTd.textContent = p.userFullName || '—';
@@ -735,6 +946,195 @@
     } catch (err) {
       setNotice($('mainNotice'), err.message || 'Не удалось загрузить список компьютеров');
     }
+  }
+
+  // ---- Activity Analytics ----
+  function buildActivityQuery() {
+    const p = new URLSearchParams();
+    p.set('range', app.activity.range);
+    p.set('granularity', app.activity.granularity);
+    if (app.activity.scopeInitialized) p.set('scope', app.activity.scope);
+    if (app.activity.transport && app.activity.transport !== 'all') p.set('transport', app.activity.transport);
+    if (app.activity.operator) p.set('operator', app.activity.operator);
+    if (app.activity.device) p.set('device', app.activity.device);
+    return p.toString();
+  }
+
+  async function loadActivity() {
+    if (app.activity.loading) return;
+    app.activity.loading = true;
+    setNotice($('actNotice'), '');
+    const content = $('actContent');
+    if (!app.activity.data) content.innerHTML = '<div class="act-empty">Загрузка аналитики…</div>';
+    try {
+      const data = await api('/api/activity?' + buildActivityQuery());
+      app.activity.data = data;
+      if (data && data.meta) {
+        app.activity.canViewAll = !!data.meta.canViewAll;
+        app.activity.scope = data.meta.scope || (app.activity.canViewAll ? 'all' : 'self');
+        app.activity.scopeInitialized = true;
+      }
+      renderActivity();
+    } catch (err) {
+      setNotice($('actNotice'), err.message || 'Не удалось загрузить аналитику активности');
+      if (!app.activity.data) content.innerHTML = '<div class="act-empty">Данные недоступны.</div>';
+    } finally {
+      app.activity.loading = false;
+    }
+  }
+
+  async function exportActivityCsv() {
+    setNotice($('actNotice'), '');
+    try {
+      const res = await fetch('/api/activity/export?' + buildActivityQuery(), {
+        headers: { 'X-Deskport-Token': TOKEN },
+      });
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.error || ('HTTP ' + res.status));
+      }
+      const blob = await res.blob();
+      const disp = res.headers.get('Content-Disposition') || '';
+      const m = disp.match(/filename="([^"]+)"/);
+      triggerBlobDownload(blob, m ? m[1] : `deskport-activity-${app.activity.range}.csv`);
+    } catch (err) {
+      setNotice($('actNotice'), err.message || 'Не удалось выгрузить CSV');
+    }
+  }
+
+  function renderSvgBarChart(points, valueKey, color, valueFmt) {
+    if (!points || points.length === 0) return '<div class="act-empty">Нет данных за выбранный период</div>';
+    const maxVal = Math.max(1, ...points.map((pt) => Number(pt[valueKey]) || 0));
+    const width = Math.max(520, points.length * 36 + 54);
+    const height = 190;
+    const padL = 44, padR = 14, padT = 14, padB = 34;
+    const plotW = width - padL - padR;
+    const plotH = height - padT - padB;
+    const step = plotW / points.length;
+    const barW = Math.max(6, Math.min(26, step * 0.66));
+    const grid = [0, 0.5, 1].map((f) => {
+      const y = padT + plotH * (1 - f);
+      const lbl = valueFmt(Math.round(maxVal * f));
+      return `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${width - padR}" y2="${y.toFixed(1)}" stroke="#e6eef8" stroke-width="1"/>`
+        + `<text x="${padL - 6}" y="${(y + 4).toFixed(1)}" text-anchor="end" font-size="10" fill="#64748b">${esc(lbl)}</text>`;
+    }).join('');
+    const every = Math.max(1, Math.ceil(points.length / 14));
+    const bars = points.map((pt, i) => {
+      const v = Number(pt[valueKey]) || 0;
+      const h = (v / maxVal) * plotH;
+      const x = padL + i * step + (step - barW) / 2;
+      const y = padT + plotH - h;
+      const showLbl = i % every === 0 || i === points.length - 1;
+      const cx = padL + i * step + step / 2;
+      const title = `${pt.label}: ${valueFmt(v)}`;
+      return `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(0, h).toFixed(1)}" rx="3" fill="${color}"><title>${esc(title)}</title></rect>`
+        + (showLbl ? `<text x="${cx.toFixed(1)}" y="${height - 12}" text-anchor="middle" font-size="10" fill="#64748b">${esc(pt.label)}</text>` : '');
+    }).join('');
+    return `<svg viewBox="0 0 ${width} ${height}" width="100%" style="min-width:${Math.min(width, 460)}px; display:block;" role="img">${grid}${bars}</svg>`;
+  }
+
+  function renderActivity() {
+    const data = app.activity.data;
+    if (!data) return;
+    const { meta, summary, timeline, byDevice, byOperator, byWeekday, byHour, byTransport, recentSessions, filterOptions } = data;
+
+    // Sync toolbar controls
+    $('actScopeWrap').classList.toggle('hidden', !meta.canViewAll);
+    document.querySelectorAll('[data-act-scope]').forEach((b) => {
+      b.classList.toggle('active', b.getAttribute('data-act-scope') === meta.scope);
+    });
+    document.querySelectorAll('[data-act-gran]').forEach((b) => {
+      b.classList.toggle('active', b.getAttribute('data-act-gran') === meta.granularity);
+    });
+    $('actRange').value = meta.range;
+    $('actTransport').value = meta.transportFilter || 'all';
+
+    const opSel = $('actOperator');
+    const showOp = meta.canViewAll && meta.scope === 'all';
+    opSel.classList.toggle('hidden', !showOp);
+    if (showOp) {
+      const opts = (filterOptions && filterOptions.operators) || [];
+      opSel.innerHTML = '<option value="">Все пользователи</option>' + opts.map((o) =>
+        `<option value="${esc(o.username)}"${o.username === app.activity.operator ? ' selected' : ''}>${esc(o.displayName || o.username)}</option>`
+      ).join('');
+    }
+    const devSel = $('actDevice');
+    const dOpts = (filterOptions && filterOptions.devices) || [];
+    devSel.innerHTML = '<option value="">Все компьютеры</option>' + dOpts.map((d) =>
+      `<option value="${esc(d.deviceCode)}"${d.deviceCode === app.activity.device ? ' selected' : ''}>${esc(d.hostname || d.deviceCode)}</option>`
+    ).join('');
+
+    const hasFilters = !!(app.activity.operator || app.activity.device || app.activity.transport !== 'all');
+    $('actResetBtn').classList.toggle('hidden', !hasFilters);
+
+    const kpis = [
+      ['Всего сеансов', summary.totalSessions, `Завершено: ${summary.completedSessions} · Активных: ${summary.activeSessions}`],
+      ['Общее время', formatDurationRu(summary.totalDurationSec), `Среднее: ${formatDurationRu(summary.avgDurationSec)}`],
+      ['Уникальных ПК', summary.uniqueDevices, meta.scope === 'all' ? `Операторов: ${summary.uniqueUsers}` : 'Личная статистика'],
+      ['Веб / Десктоп', `${summary.webSessions} / ${summary.desktopSessions}`, `Отказов: ${summary.deniedSessions}`],
+      ['Управление / Просмотр', `${summary.controlSessions} / ${summary.viewOnlySessions}`, summary.peakHour != null ? `Пиковый час: ${String(summary.peakHour).padStart(2, '0')}:00` : 'Пик: —'],
+    ];
+
+    const kpiHtml = `<div class="act-kpi-grid">${kpis.map(([lbl, val, sub]) =>
+      `<div class="act-kpi"><div class="act-kpi-label">${esc(lbl)}</div><div class="act-kpi-val">${esc(val)}</div><div class="act-kpi-sub">${esc(sub)}</div></div>`
+    ).join('')}</div>`;
+
+    const tlSessionsHtml = `<div class="act-card"><div class="act-card-head"><div class="act-card-title">Количество сеансов</div><div class="act-card-sub">По ${meta.granularity === 'month' ? 'месяцам' : meta.granularity === 'week' ? 'неделям' : 'дням'}</div></div><div class="act-chart-box">${renderSvgBarChart(timeline, 'sessions', '#0052a5', (v) => String(v))}</div></div>`;
+    const tlDurHtml = `<div class="act-card"><div class="act-card-head"><div class="act-card-title">Продолжительность сеансов</div><div class="act-card-sub">Суммарно (минуты)</div></div><div class="act-chart-box">${renderSvgBarChart(timeline.map((t) => ({ label: t.label, mins: Math.round((t.totalDurationSec || 0) / 60) })), 'mins', '#0ea5e9', (v) => v + 'м')}</div></div>`;
+
+    const maxDev = Math.max(1, ...(byDevice || []).map((d) => d.sessions || 0));
+    const topDevicesHtml = `<div class="act-card"><div class="act-card-head"><div class="act-card-title">Топ компьютеров</div><div class="act-card-sub">Нажмите для фильтра</div></div>`
+      + (byDevice && byDevice.length ? `<div class="act-hbar-list">${byDevice.slice(0, 10).map((d) => {
+        const pct = Math.max(4, Math.round(((d.sessions || 0) / maxDev) * 100));
+        return `<div class="act-hbar-row" data-filter-device="${esc(d.deviceCode)}"><div class="act-hbar-top"><span class="act-hbar-name">${esc(d.hostname || d.deviceCode)}</span><span class="act-hbar-val">${d.sessions} сеанс. · ${esc(formatDurationRu(d.totalDurationSec))}</span></div><div class="act-hbar-track"><div class="act-hbar-fill" style="width:${pct}%"></div></div></div>`;
+      }).join('')}</div>` : '<div class="act-empty">Нет сеансов по компьютерам</div>') + `</div>`;
+
+    let rightPanelHtml = '';
+    if (showOp) {
+      const maxOp = Math.max(1, ...(byOperator || []).map((o) => o.sessions || 0));
+      rightPanelHtml = `<div class="act-card"><div class="act-card-head"><div class="act-card-title">Топ пользователей</div><div class="act-card-sub">Нажмите для фильтра</div></div>`
+        + (byOperator && byOperator.length ? `<div class="act-hbar-list">${byOperator.slice(0, 10).map((o) => {
+          const pct = Math.max(4, Math.round(((o.sessions || 0) / maxOp) * 100));
+          return `<div class="act-hbar-row" data-filter-operator="${esc(o.username)}"><div class="act-hbar-top"><span class="act-hbar-name">${esc(o.displayName || o.username)}</span><span class="act-hbar-val">${o.sessions} сеанс. · ${esc(formatDurationRu(o.totalDurationSec))}</span></div><div class="act-hbar-track"><div class="act-hbar-fill alt" style="width:${pct}%"></div></div></div>`;
+        }).join('')}</div>` : '<div class="act-empty">Нет данных по пользователям</div>') + `</div>`;
+    } else {
+      const totalT = Math.max(1, (byTransport.web.sessions || 0) + (byTransport.desktop.sessions || 0));
+      const webPct = Math.round(((byTransport.web.sessions || 0) / totalT) * 100);
+      const deskPct = Math.round(((byTransport.desktop.sessions || 0) / totalT) * 100);
+      rightPanelHtml = `<div class="act-card"><div class="act-card-head"><div class="act-card-title">Каналы подключения</div><div class="act-card-sub">Браузер и десктоп-просмотрщик</div></div><div class="act-hbar-list">`
+        + `<div class="act-hbar-row" data-filter-transport="web"><div class="act-hbar-top"><span class="act-hbar-name">Браузер (Web)</span><span class="act-hbar-val">${byTransport.web.sessions} · ${esc(formatDurationRu(byTransport.web.totalDurationSec))}</span></div><div class="act-hbar-track"><div class="act-hbar-fill" style="width:${webPct}%"></div></div></div>`
+        + `<div class="act-hbar-row" data-filter-transport="desktop"><div class="act-hbar-top"><span class="act-hbar-name">Десктоп-клиент</span><span class="act-hbar-val">${byTransport.desktop.sessions} · ${esc(formatDurationRu(byTransport.desktop.totalDurationSec))}</span></div><div class="act-hbar-track"><div class="act-hbar-fill alt" style="width:${deskPct}%"></div></div></div>`
+        + `</div></div>`;
+    }
+
+    const weekdayHtml = `<div class="act-card"><div class="act-card-head"><div class="act-card-title">По дням недели</div><div class="act-card-sub">Число подключений</div></div><div class="act-chart-box">${renderSvgBarChart(byWeekday || [], 'sessions', '#0052a5', (v) => String(v))}</div></div>`;
+    const hourHtml = `<div class="act-card"><div class="act-card-head"><div class="act-card-title">По часам суток</div><div class="act-card-sub">Нагрузка по часам (время сервера)</div></div><div class="act-chart-box">${renderSvgBarChart((byHour || []).map((h) => ({ label: String(h.hour).padStart(2, '0'), sessions: h.sessions })), 'sessions', '#0ea5e9', (v) => String(v))}</div></div>`;
+
+    const statusBadge = (st) => {
+      if (st === 'closed' || st === 'ended') return '<span class="act-badge ok">Завершён</span>';
+      if (st === 'active') return '<span class="act-badge ok">Активен</span>';
+      if (st === 'denied') return '<span class="act-badge err">Отказ</span>';
+      if (st === 'expired') return '<span class="act-badge warn">Истёк</span>';
+      return `<span class="act-badge">${esc(st)}</span>`;
+    };
+    const historyHtml = `<div class="act-table-wrap"><table><thead><tr><th>Начало</th><th>Оператор</th><th>Компьютер</th><th>Канал</th><th>Длительность</th><th>Статус</th></tr></thead><tbody>`
+      + (recentSessions && recentSessions.length ? recentSessions.slice(0, 50).map((s) =>
+        `<tr><td class="mono">${esc(formatVisitedAt(s.startedAt || s.createdAt))}</td><td>${esc(s.operatorDisplayName || s.operatorUsername)}</td><td><b>${esc(s.hostname || s.deviceCode)}</b> <span class="mono" style="color:#64748b;font-size:11.5px;">${esc(s.ipAddress)}</span></td><td>${s.transport === 'desktop' ? 'Десктоп' : 'Web'}</td><td class="mono">${esc(formatDurationRu(s.durationSec))}</td><td>${statusBadge(s.status)}</td></tr>`
+      ).join('') : '<tr><td colspan="6" class="empty-row">За выбранный период сеансов нет.</td></tr>')
+      + `</tbody></table></div>`;
+
+    const content = $('actContent');
+    content.innerHTML = `${kpiHtml}<div class="act-grid-2">${tlSessionsHtml}${tlDurHtml}</div><div class="act-grid-2">${topDevicesHtml}${rightPanelHtml}</div><div class="act-grid-2">${weekdayHtml}${hourHtml}</div>${historyHtml}`;
+
+    content.querySelectorAll('[data-filter-device]').forEach((el) => {
+      el.onclick = () => { app.activity.device = el.getAttribute('data-filter-device') || ''; loadActivity(); };
+    });
+    content.querySelectorAll('[data-filter-operator]').forEach((el) => {
+      el.onclick = () => { app.activity.operator = el.getAttribute('data-filter-operator') || ''; loadActivity(); };
+    });
+    content.querySelectorAll('[data-filter-transport]').forEach((el) => {
+      el.onclick = () => { app.activity.transport = el.getAttribute('data-filter-transport') || 'all'; loadActivity(); };
+    });
   }
 
   // ---- RFB ByteQueue ----
@@ -793,7 +1193,13 @@
     const subText = [peer.ipAddress + ':' + (peer.vncPort || 5950), peer.userFullName].filter(Boolean).join(' · ');
     const { tabEl, tabDot } = makeTabChip('vnc', hostTitle, subText, () => setActiveTab(tabId), () => closeTab(tabId));
 
-    recordRecent(peer.deviceId);
+    // Optimistic per-user visit stats update
+    for (const p of app.peers) {
+      if (p.deviceId === peer.deviceId) {
+        p.visitCount = (p.visitCount || 0) + 1;
+        p.lastVisitedAt = new Date().toISOString();
+      }
+    }
     const paneEl = document.createElement('section');
     paneEl.className = 'vnc-pane hidden';
     paneEl.innerHTML = `
@@ -806,6 +1212,7 @@
           <span class="vnc-badge warn hidden js-ro-badge">Только просмотр</span>
         </div>
         <div class="vnc-controls">
+          <button class="btn btn-ghost vnc-fav-btn js-fav" type="button" title="Добавить в избранное"></button>
           <select class="vnc-select hidden js-monitor" title="Выбор монитора на удалённом ПК"></select>
           <select class="vnc-select js-quality" title="Качество изображения (запоминается для этого ПК)">
             <option value="raw">Качество: Высокое (без потерь)</option>
@@ -981,6 +1388,21 @@
       },
     };
     sess.qualityEl.value = sess.qualityPreset;
+    const favBtnEl = paneEl.querySelector('.js-fav');
+    const syncFav = (isFav) => {
+      if (!favBtnEl) return;
+      favBtnEl.classList.toggle('active', !!isFav);
+      favBtnEl.setAttribute('aria-pressed', String(!!isFav));
+      favBtnEl.title = isFav ? 'Убрать из избранного' : 'Добавить в избранное';
+      favBtnEl.textContent = isFav ? '★ В избранном' : '☆ В избранное';
+    };
+    sess.syncFav = syncFav;
+    syncFav(!!peer.isFavorite);
+    if (favBtnEl) {
+      favBtnEl.onclick = () => {
+        togglePeerFavorite(peer, (msg) => showToast(msg, 'err'));
+      };
+    }
     app.tabs.set(tabId, sess);
     updateTabCount();
 
@@ -1655,6 +2077,31 @@
   }
 
   $('homeTab').onclick = () => setActiveTab('home');
+  $('activityTab').onclick = () => setActiveTab('activity');
+  document.querySelectorAll('[data-act-scope]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      app.activity.scope = btn.getAttribute('data-act-scope') || 'self';
+      app.activity.scopeInitialized = true;
+      app.activity.operator = '';
+      loadActivity();
+    });
+  });
+  document.querySelectorAll('[data-act-gran]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      app.activity.granularity = btn.getAttribute('data-act-gran') || 'day';
+      loadActivity();
+    });
+  });
+  $('actRange').onchange = () => { app.activity.range = $('actRange').value; loadActivity(); };
+  $('actTransport').onchange = () => { app.activity.transport = $('actTransport').value; loadActivity(); };
+  $('actOperator').onchange = () => { app.activity.operator = $('actOperator').value; loadActivity(); };
+  $('actDevice').onchange = () => { app.activity.device = $('actDevice').value; loadActivity(); };
+  $('actResetBtn').onclick = () => {
+    app.activity.operator = ''; app.activity.device = ''; app.activity.transport = 'all';
+    loadActivity();
+  };
+  $('actRefreshBtn').onclick = () => loadActivity();
+  $('actExportBtn').onclick = () => exportActivityCsv();
   $('togglePwd').onclick = () => {
     const inp = $('password'); const isPwd = inp.type === 'password';
     inp.type = isPwd ? 'text' : 'password'; $('togglePwd').textContent = isPwd ? 'Скрыть' : 'Показать';
@@ -1692,6 +2139,7 @@
         }),
       });
       app.serverUrl = res.serverUrl; app.username = res.username; $('password').value = '';
+      app.activity.data = null; app.activity.scopeInitialized = false; app.activity.operator = ''; app.activity.device = '';
       $('rememberPassword').checked = !!res.rememberPassword;
       updateSavedPasswordUI(!!res.hasSavedPassword);
       $('serverMeta').textContent = app.serverUrl; $('userMeta').textContent = app.username;
@@ -1710,11 +2158,20 @@
   $('searchInput').addEventListener('input', () => renderPeers());
   $('searchInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') loadPeers($('searchInput').value); });
   $('searchBtn').onclick = () => loadPeers($('searchInput').value);
-  $('refreshBtn').onclick = () => loadPeers($('searchInput').value);
+  $('refreshBtn').onclick = () => {
+    if (app.activeTabId === 'activity') loadActivity();
+    else loadPeers($('searchInput').value);
+  };
   $('logoutBtn').onclick = async () => {
     for (const id of Array.from(app.tabs.keys())) closeTab(id);
     await api('/api/logout', { method: 'POST' }).catch(() => {});
-    app.peers = []; showRoot('login');
+    app.peers = [];
+    app.activity.data = null;
+    app.activity.canViewAll = false;
+    app.activity.scopeInitialized = false;
+    app.activity.operator = '';
+    app.activity.device = '';
+    showRoot('login');
   };
   $('installMenuBtn').onclick = async () => {
     try {

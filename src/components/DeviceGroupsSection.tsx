@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   Check,
@@ -35,6 +35,7 @@ interface DeviceGroupsSectionProps {
   onNotify: (msg: string) => void;
   onConnectDevice?: (device: Device) => void;
   externalCreateTrigger?: number;
+  peerStatsVersion?: number;
 }
 
 const DEVICE_STATUS_META: Record<
@@ -137,21 +138,44 @@ export function DeviceGroupsSection({
   onNotify,
   onConnectDevice,
   externalCreateTrigger,
+  peerStatsVersion = 0,
 }: DeviceGroupsSectionProps) {
   const [selectedGroupId, setSelectedGroupId] = useState<'all' | 'none' | number>(
     'all'
   );
   const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'all' | 'fav' | DeviceStatus>('all');
-  const [favoriteIds, setFavoriteIds] = useState<Set<number>>(() => {
-    try {
-      const raw = JSON.parse(localStorage.getItem('dp_console_favorites') || '[]');
-      return new Set(Array.isArray(raw) ? raw.filter((n) => typeof n === 'number') : []);
-    } catch {
-      return new Set();
-    }
-  });
+  const [statusFilter, setStatusFilter] = useState<
+    'all' | 'fav' | 'recent' | 'frequent' | DeviceStatus
+  >('all');
+  const [favoriteIds, setFavoriteIds] = useState<Set<number>>(new Set());
+  const [visitStats, setVisitStats] = useState<
+    Map<number, { visitCount: number; lastVisitedAt: string | null }>
+  >(new Map());
+  const [favBusyIds, setFavBusyIds] = useState<Set<number>>(new Set());
   const searchInputRef = React.useRef<HTMLInputElement | null>(null);
+
+  const loadPeerStats = useCallback(async () => {
+    try {
+      const res = await api.getVncPeers();
+      const favs = new Set<number>();
+      const stats = new Map<number, { visitCount: number; lastVisitedAt: string | null }>();
+      for (const peer of res.peers || []) {
+        if (peer.isFavorite) favs.add(peer.id);
+        stats.set(peer.id, {
+          visitCount: peer.visitCount ?? 0,
+          lastVisitedAt: peer.lastVisitedAt ?? null,
+        });
+      }
+      setFavoriteIds(favs);
+      setVisitStats(stats);
+    } catch {
+      // keep existing state on transient errors
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadPeerStats();
+  }, [loadPeerStats, devices.length, peerStatsVersion]);
   const [diagDevice, setDiagDevice] = useState<Device | null>(null);
   const [diagLoading, setDiagLoading] = useState(false);
   const [diagResult, setDiagResult] = useState<{
@@ -262,7 +286,7 @@ export function DeviceGroupsSection({
     const isAllSelected =
       selectedGroupId === 'all' ||
       (selectedGroupObj !== null && isAllDevicesGroup(selectedGroupObj));
-    return devices.filter((d) => {
+    const list = devices.filter((d) => {
       if (selectedGroupId === 'none' && d.deviceGroupId !== null) return false;
       if (
         !isAllSelected &&
@@ -273,6 +297,10 @@ export function DeviceGroupsSection({
       }
       if (statusFilter === 'fav') {
         if (!favoriteIds.has(d.id)) return false;
+      } else if (statusFilter === 'recent') {
+        if (!visitStats.get(d.id)?.lastVisitedAt) return false;
+      } else if (statusFilter === 'frequent') {
+        if ((visitStats.get(d.id)?.visitCount ?? 0) <= 0) return false;
       } else if (statusFilter !== 'all' && d.status !== statusFilter) {
         return false;
       }
@@ -290,20 +318,104 @@ export function DeviceGroupsSection({
         d.tags.toLowerCase().includes(q)
       );
     });
-  }, [devices, selectedGroupId, selectedGroupObj, statusFilter, favoriteIds, search, userMap]);
 
-  function toggleFavorite(id: number) {
+    if (statusFilter === 'recent') {
+      list.sort((a, b) => {
+        const ta = visitStats.get(a.id)?.lastVisitedAt
+          ? new Date(visitStats.get(a.id)!.lastVisitedAt!).getTime()
+          : 0;
+        const tb = visitStats.get(b.id)?.lastVisitedAt
+          ? new Date(visitStats.get(b.id)!.lastVisitedAt!).getTime()
+          : 0;
+        return tb - ta;
+      });
+    } else if (statusFilter === 'frequent') {
+      list.sort((a, b) => {
+        const ca = visitStats.get(a.id)?.visitCount ?? 0;
+        const cb = visitStats.get(b.id)?.visitCount ?? 0;
+        if (cb !== ca) return cb - ca;
+        const ta = visitStats.get(a.id)?.lastVisitedAt
+          ? new Date(visitStats.get(a.id)!.lastVisitedAt!).getTime()
+          : 0;
+        const tb = visitStats.get(b.id)?.lastVisitedAt
+          ? new Date(visitStats.get(b.id)!.lastVisitedAt!).getTime()
+          : 0;
+        return tb - ta;
+      });
+    }
+    return list;
+  }, [
+    devices,
+    selectedGroupId,
+    selectedGroupObj,
+    statusFilter,
+    favoriteIds,
+    visitStats,
+    search,
+    userMap,
+  ]);
+
+  function formatVisitedAt(iso: string | null | undefined): string {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '';
+    return d.toLocaleString('ru-RU', {
+      day: '2-digit',
+      month: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  }
+
+  function formatVisitsCount(count: number): string {
+    const mod10 = count % 10;
+    const mod100 = count % 100;
+    if (mod10 === 1 && mod100 !== 11) return `${count} визит`;
+    if (mod10 >= 2 && mod10 <= 4 && (mod100 < 10 || mod100 >= 20)) return `${count} визита`;
+    return `${count} визитов`;
+  }
+
+  async function toggleFavorite(device: Device) {
+    if (favBusyIds.has(device.id)) return;
+    const prevFav = favoriteIds.has(device.id);
+    const nextFav = !prevFav;
+    setFavBusyIds((prev) => new Set(prev).add(device.id));
     setFavoriteIds((prev) => {
       const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      try {
-        localStorage.setItem('dp_console_favorites', JSON.stringify(Array.from(next)));
-      } catch {
-        // ignore storage errors
-      }
+      if (nextFav) next.add(device.id);
+      else next.delete(device.id);
       return next;
     });
+    try {
+      const res = await api.setPeerFavorite({ deviceId: device.id, favorite: nextFav });
+      setFavoriteIds((prev) => {
+        const next = new Set(prev);
+        if (res.isFavorite) next.add(device.id);
+        else next.delete(device.id);
+        return next;
+      });
+      onNotify(
+        res.isFavorite
+          ? `${device.hostname} добавлен в избранное`
+          : `${device.hostname} убран из избранного`
+      );
+    } catch (err) {
+      setFavoriteIds((prev) => {
+        const next = new Set(prev);
+        if (prevFav) next.add(device.id);
+        else next.delete(device.id);
+        return next;
+      });
+      onNotify(
+        err instanceof Error ? err.message : 'Не удалось обновить избранное.'
+      );
+    } finally {
+      setFavBusyIds((prev) => {
+        const next = new Set(prev);
+        next.delete(device.id);
+        return next;
+      });
+    }
   }
 
   async function handleDiagnose(device: Device) {
@@ -840,11 +952,13 @@ export function DeviceGroupsSection({
                 />
               </div>
 
-              <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-1">
+              <div className="flex flex-wrap items-center gap-1 rounded-lg bg-slate-100 p-1">
                 {(
                   [
                     ['all', 'Все'],
                     ['fav', 'Избранные'],
+                    ['recent', 'Недавние'],
+                    ['frequent', 'Частые'],
                     ['online', 'В сети'],
                     ['busy', 'Заняты'],
                     ['offline', 'Не в сети'],
@@ -965,16 +1079,26 @@ export function DeviceGroupsSection({
                         />
                       </td>
                       <td className="px-4 py-3">
-                        <div className="flex items-center gap-1.5 font-medium text-slate-900">
+                        <div className="flex items-center gap-2 font-medium text-slate-900">
                           <button
                             type="button"
-                            onClick={() => toggleFavorite(device.id)}
-                            title={favoriteIds.has(device.id) ? 'Убрать из избранного' : 'В избранное'}
-                            aria-label={`Избранное ${device.hostname}`}
-                            className={`shrink-0 ${
+                            disabled={favBusyIds.has(device.id)}
+                            onClick={() => void toggleFavorite(device)}
+                            title={
                               favoriteIds.has(device.id)
-                                ? 'text-amber-500'
-                                : 'text-slate-300 hover:text-amber-500'
+                                ? 'Убрать из избранного'
+                                : 'Добавить в избранное'
+                            }
+                            aria-label={
+                              favoriteIds.has(device.id)
+                                ? `Убрать ${device.hostname} из избранного`
+                                : `Добавить ${device.hostname} в избранное`
+                            }
+                            aria-pressed={favoriteIds.has(device.id)}
+                            className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md border transition-colors disabled:opacity-60 ${
+                              favoriteIds.has(device.id)
+                                ? 'border-amber-300 bg-amber-50 text-amber-500 hover:bg-amber-100'
+                                : 'border-slate-200 bg-white text-slate-400 hover:border-amber-300 hover:bg-amber-50 hover:text-amber-500'
                             }`}
                           >
                             <Star
@@ -984,7 +1108,7 @@ export function DeviceGroupsSection({
                           </button>
                           <span>{device.hostname}</span>
                         </div>
-                        <div className="text-xs text-slate-500">
+                        <div className="mt-0.5 pl-9 text-xs text-slate-500">
                           {device.inventoryNumber ? (
                             <span className="font-mono text-slate-700">
                               Инв. № {device.inventoryNumber}
@@ -994,6 +1118,18 @@ export function DeviceGroupsSection({
                           )}
                           {' · '}v{device.clientVersion}
                           {device.tags ? ` · ${device.tags}` : ''}
+                          {(() => {
+                            const st = visitStats.get(device.id);
+                            if (!st || st.visitCount <= 0) return null;
+                            return (
+                              <span className="ml-1.5 font-medium text-[#0052a5] tabular-nums">
+                                · {formatVisitsCount(st.visitCount)}
+                                {st.lastVisitedAt
+                                  ? ` (${formatVisitedAt(st.lastVisitedAt)})`
+                                  : ''}
+                              </span>
+                            );
+                          })()}
                           {(device.hasUnattendedPassword ||
                             dg?.hasUnattendedPassword ||
                             allDevicesGroup?.hasUnattendedPassword) && (
