@@ -63,82 +63,166 @@ export const DEFAULT_POC_GATES: Array<{
   },
 ];
 
+function extractRows(res: unknown): Array<Record<string, unknown>> {
+  if (Array.isArray(res)) {
+    return res as Array<Record<string, unknown>>;
+  }
+  const maybeRows = (res as { rows?: unknown[] } | null)?.rows;
+  return Array.isArray(maybeRows)
+    ? (maybeRows as Array<Record<string, unknown>>)
+    : [];
+}
+
 export async function ensureVncSchemaMigrated(): Promise<void> {
   try {
-    await db.execute(sql`
-      ALTER TABLE device_groups ADD COLUMN IF NOT EXISTS vnc_port INTEGER NOT NULL DEFAULT 5950;
+    const colRes = await db.execute(sql`
+      SELECT table_name, column_name
+      FROM information_schema.columns
+      WHERE table_schema = 'public'
+        AND table_name IN ('device_groups', 'devices', 'remote_sessions', 'workspace_settings', 'user_device_favorites')
     `);
-    await db.execute(sql`
-      ALTER TABLE device_groups ADD COLUMN IF NOT EXISTS silent_mode BOOLEAN NOT NULL DEFAULT TRUE;
+    const existingCols = new Set<string>();
+    const existingTables = new Set<string>();
+    for (const row of extractRows(colRes)) {
+      const t = String(row.table_name ?? '');
+      const c = String(row.column_name ?? '');
+      if (t) existingTables.add(t);
+      if (t && c) existingCols.add(`${t}.${c}`);
+    }
+
+    const idxRes = await db.execute(sql`
+      SELECT indexname
+      FROM pg_indexes
+      WHERE schemaname = 'public'
+        AND indexname = 'user_device_favorites_owner_user_dev_idx'
     `);
-    await db.execute(sql`
-      ALTER TABLE devices ADD COLUMN IF NOT EXISTS vnc_port_override INTEGER;
-    `);
-    await db.execute(sql`
-      ALTER TABLE devices ADD COLUMN IF NOT EXISTS agent_cert_fingerprint TEXT NOT NULL DEFAULT '';
-    `);
-    await db.execute(sql`
-      ALTER TABLE devices ADD COLUMN IF NOT EXISTS user_full_name TEXT NOT NULL DEFAULT '';
-    `);
-    await db.execute(sql`
-      ALTER TABLE devices ADD COLUMN IF NOT EXISTS inventory_number TEXT NOT NULL DEFAULT '';
-    `);
-    await db.execute(sql`
-      ALTER TABLE devices ADD COLUMN IF NOT EXISTS last_session_at TIMESTAMP;
-    `);
-    await db.execute(sql`
-      CREATE TABLE IF NOT EXISTS remote_sessions (
-        id SERIAL PRIMARY KEY,
-        session_id TEXT NOT NULL UNIQUE,
-        owner_uid TEXT NOT NULL,
-        operator_username TEXT NOT NULL,
-        operator_display_name TEXT NOT NULL DEFAULT '',
-        operator_user_id INTEGER,
-        device_db_id INTEGER REFERENCES devices(id) ON DELETE SET NULL,
-        device_code TEXT NOT NULL,
-        hostname TEXT NOT NULL,
-        ip_address TEXT NOT NULL,
-        vnc_port INTEGER NOT NULL DEFAULT 5950,
-        transport TEXT NOT NULL DEFAULT 'web',
-        status TEXT NOT NULL DEFAULT 'ticket_issued',
-        ticket_hash TEXT NOT NULL UNIQUE,
-        can_control BOOLEAN NOT NULL DEFAULT TRUE,
-        can_clipboard BOOLEAN NOT NULL DEFAULT TRUE,
-        can_file_transfer BOOLEAN NOT NULL DEFAULT FALSE,
-        can_audio BOOLEAN NOT NULL DEFAULT FALSE,
-        can_restart BOOLEAN NOT NULL DEFAULT FALSE,
-        require_approval BOOLEAN NOT NULL DEFAULT FALSE,
-        end_reason TEXT NOT NULL DEFAULT '',
-        bytes_transferred INTEGER NOT NULL DEFAULT 0,
-        expires_at TIMESTAMP NOT NULL,
-        started_at TIMESTAMP,
-        ended_at TIMESTAMP,
-        created_at TIMESTAMP NOT NULL DEFAULT NOW()
-      );
-    `);
-    await db.execute(sql`
-      CREATE TABLE IF NOT EXISTS workspace_settings (
-        id SERIAL PRIMARY KEY,
-        owner_uid TEXT NOT NULL UNIQUE,
-        default_device_group_id INTEGER REFERENCES device_groups(id) ON DELETE SET NULL,
-        ignore_agent_group_code BOOLEAN NOT NULL DEFAULT FALSE,
-        updated_by TEXT NOT NULL DEFAULT '',
-        updated_at TIMESTAMP NOT NULL DEFAULT NOW()
-      );
-    `);
-    await db.execute(sql`
-      CREATE TABLE IF NOT EXISTS user_device_favorites (
-        id SERIAL PRIMARY KEY,
-        owner_uid TEXT NOT NULL,
-        username TEXT NOT NULL,
-        device_db_id INTEGER NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
-        created_at TIMESTAMP NOT NULL DEFAULT NOW()
-      );
-    `);
-    await db.execute(sql`
-      CREATE UNIQUE INDEX IF NOT EXISTS user_device_favorites_owner_user_dev_idx
-      ON user_device_favorites (owner_uid, username, device_db_id);
-    `);
+    const hasFavoritesIdx = extractRows(idxRes).length > 0;
+
+    const pendingStatements: Array<{ label: string; stmt: ReturnType<typeof sql> }> = [];
+
+    if (existingTables.has('device_groups') && !existingCols.has('device_groups.vnc_port')) {
+      pendingStatements.push({
+        label: 'device_groups.vnc_port',
+        stmt: sql`ALTER TABLE device_groups ADD COLUMN IF NOT EXISTS vnc_port INTEGER NOT NULL DEFAULT 5950;`,
+      });
+    }
+    if (existingTables.has('device_groups') && !existingCols.has('device_groups.silent_mode')) {
+      pendingStatements.push({
+        label: 'device_groups.silent_mode',
+        stmt: sql`ALTER TABLE device_groups ADD COLUMN IF NOT EXISTS silent_mode BOOLEAN NOT NULL DEFAULT TRUE;`,
+      });
+    }
+    if (existingTables.has('devices') && !existingCols.has('devices.vnc_port_override')) {
+      pendingStatements.push({
+        label: 'devices.vnc_port_override',
+        stmt: sql`ALTER TABLE devices ADD COLUMN IF NOT EXISTS vnc_port_override INTEGER;`,
+      });
+    }
+    if (existingTables.has('devices') && !existingCols.has('devices.agent_cert_fingerprint')) {
+      pendingStatements.push({
+        label: 'devices.agent_cert_fingerprint',
+        stmt: sql`ALTER TABLE devices ADD COLUMN IF NOT EXISTS agent_cert_fingerprint TEXT NOT NULL DEFAULT '';`,
+      });
+    }
+    if (existingTables.has('devices') && !existingCols.has('devices.user_full_name')) {
+      pendingStatements.push({
+        label: 'devices.user_full_name',
+        stmt: sql`ALTER TABLE devices ADD COLUMN IF NOT EXISTS user_full_name TEXT NOT NULL DEFAULT '';`,
+      });
+    }
+    if (existingTables.has('devices') && !existingCols.has('devices.inventory_number')) {
+      pendingStatements.push({
+        label: 'devices.inventory_number',
+        stmt: sql`ALTER TABLE devices ADD COLUMN IF NOT EXISTS inventory_number TEXT NOT NULL DEFAULT '';`,
+      });
+    }
+    if (existingTables.has('devices') && !existingCols.has('devices.last_session_at')) {
+      pendingStatements.push({
+        label: 'devices.last_session_at',
+        stmt: sql`ALTER TABLE devices ADD COLUMN IF NOT EXISTS last_session_at TIMESTAMP;`,
+      });
+    }
+    if (!existingTables.has('remote_sessions')) {
+      pendingStatements.push({
+        label: 'table remote_sessions',
+        stmt: sql`
+          CREATE TABLE IF NOT EXISTS remote_sessions (
+            id SERIAL PRIMARY KEY,
+            session_id TEXT NOT NULL UNIQUE,
+            owner_uid TEXT NOT NULL,
+            operator_username TEXT NOT NULL,
+            operator_display_name TEXT NOT NULL DEFAULT '',
+            operator_user_id INTEGER,
+            device_db_id INTEGER REFERENCES devices(id) ON DELETE SET NULL,
+            device_code TEXT NOT NULL,
+            hostname TEXT NOT NULL,
+            ip_address TEXT NOT NULL,
+            vnc_port INTEGER NOT NULL DEFAULT 5950,
+            transport TEXT NOT NULL DEFAULT 'web',
+            status TEXT NOT NULL DEFAULT 'ticket_issued',
+            ticket_hash TEXT NOT NULL UNIQUE,
+            can_control BOOLEAN NOT NULL DEFAULT TRUE,
+            can_clipboard BOOLEAN NOT NULL DEFAULT TRUE,
+            can_file_transfer BOOLEAN NOT NULL DEFAULT FALSE,
+            can_audio BOOLEAN NOT NULL DEFAULT FALSE,
+            can_restart BOOLEAN NOT NULL DEFAULT FALSE,
+            require_approval BOOLEAN NOT NULL DEFAULT FALSE,
+            end_reason TEXT NOT NULL DEFAULT '',
+            bytes_transferred INTEGER NOT NULL DEFAULT 0,
+            expires_at TIMESTAMP NOT NULL,
+            started_at TIMESTAMP,
+            ended_at TIMESTAMP,
+            created_at TIMESTAMP NOT NULL DEFAULT NOW()
+          );
+        `,
+      });
+    }
+    if (!existingTables.has('workspace_settings')) {
+      pendingStatements.push({
+        label: 'table workspace_settings',
+        stmt: sql`
+          CREATE TABLE IF NOT EXISTS workspace_settings (
+            id SERIAL PRIMARY KEY,
+            owner_uid TEXT NOT NULL UNIQUE,
+            default_device_group_id INTEGER REFERENCES device_groups(id) ON DELETE SET NULL,
+            ignore_agent_group_code BOOLEAN NOT NULL DEFAULT FALSE,
+            updated_by TEXT NOT NULL DEFAULT '',
+            updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+          );
+        `,
+      });
+    }
+    if (!existingTables.has('user_device_favorites')) {
+      pendingStatements.push({
+        label: 'table user_device_favorites',
+        stmt: sql`
+          CREATE TABLE IF NOT EXISTS user_device_favorites (
+            id SERIAL PRIMARY KEY,
+            owner_uid TEXT NOT NULL,
+            username TEXT NOT NULL,
+            device_db_id INTEGER NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+            created_at TIMESTAMP NOT NULL DEFAULT NOW()
+          );
+        `,
+      });
+    }
+    if (!hasFavoritesIdx) {
+      pendingStatements.push({
+        label: 'index user_device_favorites_owner_user_dev_idx',
+        stmt: sql`
+          CREATE UNIQUE INDEX IF NOT EXISTS user_device_favorites_owner_user_dev_idx
+          ON user_device_favorites (owner_uid, username, device_db_id);
+        `,
+      });
+    }
+
+    if (pendingStatements.length === 0) {
+      return;
+    }
+
+    for (const item of pendingStatements) {
+      await db.execute(item.stmt);
+    }
   } catch (error) {
     console.error('Failed to ensure VNC schema migration:', error);
   }
@@ -2440,3 +2524,109 @@ export async function runServerPocDiagnostics(
     wrapDbError('runServerPocDiagnostics', error);
   }
 }
+
+const ALLOWED_AUDIT_ENTITIES = new Set([
+  'user',
+  'access_group',
+  'device_group',
+  'device',
+  'policy',
+  'session',
+  'settings',
+]);
+
+export async function getAuditEventsPage(
+  ownerUid: string,
+  params: {
+    limit?: number;
+    offset?: number;
+    entityType?: string;
+    onlyDenies?: boolean;
+    q?: string;
+  }
+) {
+  try {
+    const limit = Math.max(1, Math.min(200, Math.floor(params.limit ?? 50)));
+    const offset = Math.max(0, Math.floor(params.offset ?? 0));
+    const conditions = [eq(auditEvents.ownerUid, ownerUid)];
+
+    const entityType = (params.entityType ?? '').trim();
+    if (entityType && entityType !== 'all' && ALLOWED_AUDIT_ENTITIES.has(entityType)) {
+      conditions.push(eq(auditEvents.entityType, entityType));
+    }
+    if (params.onlyDenies) {
+      conditions.push(eq(auditEvents.action, 'deny'));
+    }
+    const q = (params.q ?? '').trim().slice(0, 120);
+    if (q) {
+      const pattern = `%${q.replace(/[%_\\]/g, '\\$&')}%`;
+      conditions.push(
+        sql`(${auditEvents.summary} ILIKE ${pattern} ESCAPE '\\' OR ${auditEvents.actorEmail} ILIKE ${pattern} ESCAPE '\\')`
+      );
+    }
+
+    const whereClause = and(...conditions);
+
+    const [items, countRows] = await Promise.all([
+      db
+        .select()
+        .from(auditEvents)
+        .where(whereClause)
+        .orderBy(desc(auditEvents.createdAt), desc(auditEvents.id))
+        .limit(limit)
+        .offset(offset),
+      db
+        .select({ count: sql<number>`count(*)::int` })
+        .from(auditEvents)
+        .where(whereClause),
+    ]);
+
+    const total = Number(countRows[0]?.count ?? 0);
+    return {
+      items,
+      total,
+      offset,
+      limit,
+      hasMore: offset + items.length < total,
+    };
+  } catch (error) {
+    wrapDbError('getAuditEventsPage', error);
+  }
+}
+
+export async function getAuditEventsForExport(
+  ownerUid: string,
+  params: {
+    entityType?: string;
+    onlyDenies?: boolean;
+    q?: string;
+  }
+) {
+  try {
+    const conditions = [eq(auditEvents.ownerUid, ownerUid)];
+    const entityType = (params.entityType ?? '').trim();
+    if (entityType && entityType !== 'all' && ALLOWED_AUDIT_ENTITIES.has(entityType)) {
+      conditions.push(eq(auditEvents.entityType, entityType));
+    }
+    if (params.onlyDenies) {
+      conditions.push(eq(auditEvents.action, 'deny'));
+    }
+    const q = (params.q ?? '').trim().slice(0, 120);
+    if (q) {
+      const pattern = `%${q.replace(/[%_\\]/g, '\\$&')}%`;
+      conditions.push(
+        sql`(${auditEvents.summary} ILIKE ${pattern} ESCAPE '\\' OR ${auditEvents.actorEmail} ILIKE ${pattern} ESCAPE '\\')`
+      );
+    }
+
+    return await db
+      .select()
+      .from(auditEvents)
+      .where(and(...conditions))
+      .orderBy(desc(auditEvents.createdAt), desc(auditEvents.id))
+      .limit(5000);
+  } catch (error) {
+    wrapDbError('getAuditEventsForExport', error);
+  }
+}
+

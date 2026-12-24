@@ -8,6 +8,7 @@ import type {
   UserStatus,
 } from '../types.ts';
 import { ConfirmDialog, Modal } from './Modal.tsx';
+import { ListAutoLoadFooter, useAutoLoadList } from './ListAutoLoad.tsx';
 
 interface UsersSectionProps {
   users: ManagedUser[];
@@ -132,6 +133,11 @@ export function UsersSection({
       );
     });
   }, [users, search, statusFilter, groupFilter]);
+
+  const usersList = useAutoLoadList(filteredUsers, {
+    pageSize: 50,
+    resetKey: `${search}|${statusFilter}|${groupFilter}`,
+  });
 
   function openCreateModal() {
     setEditingUser(null);
@@ -390,10 +396,10 @@ export function UsersSection({
 
       {/* Users Table */}
       <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-        <div className="overflow-x-auto">
+        <div ref={usersList.scrollContainerRef} className="max-h-[65vh] overflow-auto">
           <table className="w-full text-left text-sm">
-            <thead>
-              <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-medium text-slate-500">
+            <thead className="sticky top-0 z-10 bg-slate-50 shadow-[0_1px_0_0_rgb(226_232_240)]">
+              <tr className="text-xs font-medium text-slate-500">
                 <th className="w-10 px-4 py-3">
                   <input
                     type="checkbox"
@@ -413,7 +419,7 @@ export function UsersSection({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {filteredUsers.map((user) => {
+              {usersList.visibleItems.map((user) => {
                 const group = user.accessGroupId
                   ? groupMap.get(user.accessGroupId)
                   : undefined;
@@ -568,7 +574,16 @@ export function UsersSection({
               )}
             </tbody>
           </table>
+          <div ref={usersList.sentinelRef} className="h-1 w-full" aria-hidden="true" />
         </div>
+        <ListAutoLoadFooter
+          shown={usersList.visibleCount}
+          total={usersList.totalCount}
+          hasMore={usersList.hasMore}
+          onLoadMore={usersList.loadMore}
+          onShowAll={usersList.showAll}
+          nounLabel="пользователей"
+        />
       </div>
 
       {/* Create / Edit Modal */}

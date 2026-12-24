@@ -39,6 +39,8 @@ import {
   ensureAuditAppendOnlyTrigger,
   ensureVncSchemaMigrated,
   evaluateUserDeviceAccessFromDb,
+  getAuditEventsForExport,
+  getAuditEventsPage,
   getWorkspaceData,
   runServerPocDiagnostics,
   updateAccessGroup,
@@ -346,6 +348,115 @@ app.get('/api/workspace', requireAuth, requireConsolePrivileged, async (req: Aut
     });
   } catch (error) {
     sendRouteError(res, error, 'Не удалось загрузить рабочее пространство');
+  }
+});
+
+// --- Audit Log Pagination & Export ---
+const AUDIT_ENTITY_LABELS: Record<string, string> = {
+  user: 'Пользователи',
+  access_group: 'Группы доступа',
+  device_group: 'Группы компьютеров',
+  device: 'Компьютеры',
+  policy: 'Политики',
+  session: 'Сессии и отказы',
+  settings: 'Настройки',
+};
+
+const AUDIT_ACTION_LABELS: Record<string, string> = {
+  create: 'Создание',
+  update: 'Изменение',
+  move: 'Перенос',
+  delete: 'Удаление',
+  toggle: 'Статус',
+  deny: 'Отказ',
+};
+
+function auditCsvCell(value: unknown): string {
+  const raw = String(value ?? '');
+  const safe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+  return `"${safe.replace(/"/g, '""')}"`;
+}
+
+app.get('/api/audit', requireAuth, requireConsolePrivileged, async (req: AuthRequest, res) => {
+  try {
+    const s = req.session!;
+    const rawLimit = Number(req.query.limit);
+    const rawOffset = Number(req.query.offset);
+    const limit = Number.isFinite(rawLimit)
+      ? Math.max(1, Math.min(200, Math.floor(rawLimit)))
+      : 50;
+    const offset = Number.isFinite(rawOffset)
+      ? Math.max(0, Math.floor(rawOffset))
+      : 0;
+    const entityType =
+      typeof req.query.entityType === 'string' ? req.query.entityType.trim() : 'all';
+    const onlyDenies = req.query.onlyDenies === '1' || req.query.onlyDenies === 'true';
+    const q = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 120) : '';
+
+    const page = await getAuditEventsPage(s.ownerUid, {
+      limit,
+      offset,
+      entityType,
+      onlyDenies,
+      q,
+    });
+    res.json(page);
+  } catch (error) {
+    sendRouteError(res, error, 'Не удалось загрузить журнал аудита');
+  }
+});
+
+app.get('/api/audit/export', requireAuth, requireConsolePrivileged, async (req: AuthRequest, res) => {
+  try {
+    const s = req.session!;
+    const entityType =
+      typeof req.query.entityType === 'string' ? req.query.entityType.trim() : 'all';
+    const onlyDenies = req.query.onlyDenies === '1' || req.query.onlyDenies === 'true';
+    const q = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 120) : '';
+
+    const rows = await getAuditEventsForExport(s.ownerUid, {
+      entityType,
+      onlyDenies,
+      q,
+    });
+
+    const header = ['Дата и время', 'Объект', 'Действие', 'Событие', 'Инициатор'].map(
+      auditCsvCell
+    );
+    const lines = [header.join(';')];
+    for (const evt of rows) {
+      let dt = '';
+      try {
+        dt = new Date(evt.createdAt).toLocaleString('ru-RU', {
+          day: '2-digit',
+          month: '2-digit',
+          year: 'numeric',
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit',
+        });
+      } catch {
+        dt = String(evt.createdAt);
+      }
+      lines.push(
+        [
+          dt,
+          AUDIT_ENTITY_LABELS[evt.entityType] ?? evt.entityType,
+          AUDIT_ACTION_LABELS[evt.action] ?? evt.action,
+          evt.summary,
+          evt.actorEmail,
+        ]
+          .map(auditCsvCell)
+          .join(';')
+      );
+    }
+
+    const filename = `deskport-audit-${new Date().toISOString().slice(0, 10)}.csv`;
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.send('\uFEFF' + lines.join('\r\n'));
+  } catch (error) {
+    sendRouteError(res, error, 'Не удалось выгрузить журнал аудита');
   }
 });
 

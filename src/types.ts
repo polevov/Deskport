@@ -420,3 +420,28 @@ export interface VncFavoriteResponse {
   deviceId: string;
   isFavorite: boolean;
 }
+
+export interface AuditQueryParams {
+  limit?: number;
+  offset?: number;
+  entityType?: string;
+  onlyDenies?: boolean;
+  q?: string;
+}
+
+export interface AuditPageResponse {
+  items: AuditEvent[];
+  total: number;
+  offset: number;
+  limit: number;
+  hasMore: boolean;
+}
+
+export interface ActivitySessionsPageResponse {
+  sessions: ActivityRecentSession[];
+  total: number;
+  offset: number;
+  limit: number;
+  hasMore: boolean;
+}
+

@@ -1,11 +1,15 @@
-import { useMemo, useState } from 'react';
-import { Download, Search } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Download, Loader2, RefreshCw, Search } from 'lucide-react';
+import { api } from '../lib/api.ts';
 import type { AuditEvent } from '../types.ts';
+import { ListAutoLoadFooter } from './ListAutoLoad.tsx';
 
 interface AuditSectionProps {
   events: AuditEvent[];
   auditAppendOnly: boolean;
 }
+
+const PAGE_SIZE = 50;
 
 const ENTITY_LABELS: Record<string, string> = {
   user: 'Пользователи',
@@ -41,52 +45,131 @@ function formatDateTime(iso: string) {
   }
 }
 
-function escapeCsvCell(value: string): string {
-  const safe = value.replace(/"/g, '""');
-  return `"${safe}"`;
-}
-
 export function AuditSection({ events, auditAppendOnly }: AuditSectionProps) {
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [entityFilter, setEntityFilter] = useState<string>('all');
   const [onlyDenies, setOnlyDenies] = useState(false);
 
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return events.filter((e) => {
-      if (entityFilter !== 'all' && e.entityType !== entityFilter) return false;
-      if (onlyDenies && e.action !== 'deny') return false;
-      if (!q) return true;
-      return (
-        e.summary.toLowerCase().includes(q) ||
-        e.actorEmail.toLowerCase().includes(q)
-      );
-    });
-  }, [events, search, entityFilter, onlyDenies]);
+  const [items, setItems] = useState<AuditEvent[]>(() => events.slice(0, PAGE_SIZE));
+  const [total, setTotal] = useState<number>(events.length);
+  const [hasMore, setHasMore] = useState<boolean>(events.length > PAGE_SIZE);
+  const [loading, setLoading] = useState<boolean>(true);
+  const [loadingMore, setLoadingMore] = useState<boolean>(false);
+  const [exporting, setExporting] = useState<boolean>(false);
+  const [error, setError] = useState<string | null>(null);
 
-  function handleExportCsv() {
-    const header = ['Дата и время', 'Объект', 'Действие', 'Событие', 'Инициатор'];
-    const rows = filtered.map((evt) => [
-      formatDateTime(evt.createdAt),
-      ENTITY_LABELS[evt.entityType] ?? evt.entityType,
-      ACTION_LABELS[evt.action]?.label ?? evt.action,
-      evt.summary,
-      evt.actorEmail,
-    ]);
-    const csvBody = [header, ...rows]
-      .map((line) => line.map(escapeCsvCell).join(';'))
-      .join('\r\n');
-    const blob = new Blob(['\uFEFF' + csvBody], {
-      type: 'text/csv;charset=utf-8',
-    });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `deskport-audit-${new Date().toISOString().slice(0, 10)}.csv`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
+  const requestSeqRef = useRef(0);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const sentinelRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedSearch(search.trim());
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [search]);
+
+  const fetchPage = useCallback(
+    async (offset: number, append: boolean) => {
+      const seq = ++requestSeqRef.current;
+      if (append) {
+        setLoadingMore(true);
+      } else {
+        setLoading(true);
+        setError(null);
+      }
+      try {
+        const res = await api.getAuditEvents({
+          limit: PAGE_SIZE,
+          offset,
+          entityType: entityFilter,
+          onlyDenies,
+          q: debouncedSearch,
+        });
+        if (seq !== requestSeqRef.current) return;
+        setItems((prev) => {
+          if (!append) return res.items;
+          const seen = new Set(prev.map((e) => e.id));
+          return [...prev, ...res.items.filter((e) => !seen.has(e.id))];
+        });
+        setTotal(res.total);
+        setHasMore(res.hasMore);
+      } catch (err) {
+        if (seq !== requestSeqRef.current) return;
+        setError(
+          err instanceof Error
+            ? err.message
+            : 'Не удалось загрузить журнал аудита.'
+        );
+      } finally {
+        if (seq === requestSeqRef.current) {
+          setLoading(false);
+          setLoadingMore(false);
+        }
+      }
+    },
+    [entityFilter, onlyDenies, debouncedSearch]
+  );
+
+  useEffect(() => {
+    if (scrollContainerRef.current) {
+      scrollContainerRef.current.scrollTop = 0;
+    }
+    void fetchPage(0, false);
+  }, [fetchPage, events.length]);
+
+  const handleLoadMore = useCallback(() => {
+    if (loading || loadingMore || !hasMore) return;
+    void fetchPage(items.length, true);
+  }, [loading, loadingMore, hasMore, fetchPage, items.length]);
+
+  useEffect(() => {
+    const sentinel = sentinelRef.current;
+    const root = scrollContainerRef.current;
+    if (!sentinel || !hasMore || loading || loadingMore) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          handleLoadMore();
+        }
+      },
+      {
+        root: root ?? null,
+        rootMargin: '160px 0px',
+        threshold: 0,
+      }
+    );
+
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [hasMore, loading, loadingMore, handleLoadMore]);
+
+  async function handleExportCsv() {
+    setExporting(true);
+    setError(null);
+    try {
+      const { blob, filename } = await api.downloadAuditCsv({
+        entityType: entityFilter,
+        onlyDenies,
+        q: debouncedSearch,
+      });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Не удалось выгрузить журнал аудита.'
+      );
+    } finally {
+      setExporting(false);
+    }
   }
 
   return (
@@ -158,25 +241,44 @@ export function AuditSection({ events, auditAppendOnly }: AuditSectionProps) {
           </span>
           <span aria-hidden="true">·</span>
           <span className="tabular-nums whitespace-nowrap">
-            Записей: {filtered.length}
+            Записей: {total}
           </span>
           <button
             type="button"
-            onClick={handleExportCsv}
-            disabled={filtered.length === 0}
+            onClick={() => void fetchPage(0, false)}
+            disabled={loading}
+            title="Обновить журнал"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition-colors hover:bg-slate-50 disabled:opacity-50 shrink-0"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleExportCsv()}
+            disabled={total === 0 || exporting}
             className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0"
           >
-            <Download className="h-3.5 w-3.5" />
+            {exporting ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Download className="h-3.5 w-3.5" />
+            )}
             Экспорт CSV
           </button>
         </div>
       </div>
 
+      {error && (
+        <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-700">
+          {error}
+        </div>
+      )}
+
       <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-        <div className="overflow-x-auto">
+        <div ref={scrollContainerRef} className="max-h-[65vh] overflow-auto">
           <table className="w-full text-left text-sm">
-            <thead>
-              <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-medium text-slate-500">
+            <thead className="sticky top-0 z-10 bg-slate-50 shadow-[0_1px_0_0_rgb(226_232_240)]">
+              <tr className="text-xs font-medium text-slate-500">
                 <th className="px-5 py-3">Дата и время</th>
                 <th className="px-4 py-3">Объект</th>
                 <th className="px-4 py-3">Действие</th>
@@ -185,7 +287,7 @@ export function AuditSection({ events, auditAppendOnly }: AuditSectionProps) {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {filtered.map((evt) => {
+              {items.map((evt) => {
                 const actionMeta = ACTION_LABELS[evt.action] ?? {
                   label: evt.action,
                   className: 'text-slate-700',
@@ -213,7 +315,7 @@ export function AuditSection({ events, auditAppendOnly }: AuditSectionProps) {
                 );
               })}
 
-              {filtered.length === 0 && (
+              {!loading && items.length === 0 && (
                 <tr>
                   <td
                     colSpan={5}
@@ -225,7 +327,17 @@ export function AuditSection({ events, auditAppendOnly }: AuditSectionProps) {
               )}
             </tbody>
           </table>
+          <div ref={sentinelRef} className="h-1 w-full" aria-hidden="true" />
         </div>
+
+        <ListAutoLoadFooter
+          shown={items.length}
+          total={total}
+          hasMore={hasMore}
+          loadingMore={loading || loadingMore}
+          onLoadMore={handleLoadMore}
+          nounLabel="событий"
+        />
       </div>
     </div>
   );

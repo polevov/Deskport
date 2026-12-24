@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Clock,
   Download,
@@ -9,11 +9,13 @@ import { api } from '../lib/api.ts';
 import type {
   ActivityGranularity,
   ActivityRange,
+  ActivityRecentSession,
   ActivityResponse,
   ActivityScope,
   ActivityTransportFilter,
   SessionUser,
 } from '../types.ts';
+import { ListAutoLoadFooter } from './ListAutoLoad.tsx';
 import {
   HourlyStripChart,
   RankedBarList,
@@ -97,11 +99,20 @@ export function ActivityDashboard({ user, initialScope }: ActivityDashboardProps
   const [metric, setMetric] = useState<TimelineMetric>('sessions');
 
   const [data, setData] = useState<ActivityResponse | null>(null);
+  const [sessionsList, setSessionsList] = useState<ActivityRecentSession[]>([]);
+  const [sessionsTotal, setSessionsTotal] = useState(0);
+  const [sessionsHasMore, setSessionsHasMore] = useState(false);
+  const [sessionsLoadingMore, setSessionsLoadingMore] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
 
+  const sessionsScrollRef = useRef<HTMLDivElement | null>(null);
+  const sessionsSentinelRef = useRef<HTMLDivElement | null>(null);
+  const sessionsSeqRef = useRef(0);
+
   const loadActivity = useCallback(async () => {
+    const seq = ++sessionsSeqRef.current;
     setLoading(true);
     setError(null);
     try {
@@ -113,21 +124,99 @@ export function ActivityDashboard({ user, initialScope }: ActivityDashboardProps
         device: deviceFilter || undefined,
         operator: isAdmin && scope === 'all' && operatorFilter ? operatorFilter : undefined,
       });
+      if (seq !== sessionsSeqRef.current) return;
       setData(response);
+      setSessionsList(response.recentSessions);
+      setSessionsTotal(response.summary.totalSessions);
+      setSessionsHasMore(response.recentSessions.length < response.summary.totalSessions);
+      if (sessionsScrollRef.current) {
+        sessionsScrollRef.current.scrollTop = 0;
+      }
     } catch (err) {
+      if (seq !== sessionsSeqRef.current) return;
       setError(
         err instanceof Error
           ? err.message
           : 'Не удалось загрузить статистику активности.'
       );
     } finally {
-      setLoading(false);
+      if (seq === sessionsSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, [isAdmin, scope, granularity, range, transport, deviceFilter, operatorFilter]);
 
   useEffect(() => {
     loadActivity();
   }, [loadActivity]);
+
+  const loadMoreSessions = useCallback(async () => {
+    if (loading || sessionsLoadingMore || !sessionsHasMore) return;
+    const seq = sessionsSeqRef.current;
+    setSessionsLoadingMore(true);
+    try {
+      const page = await api.getActivitySessions({
+        scope: isAdmin ? scope : 'self',
+        range,
+        transport,
+        device: deviceFilter || undefined,
+        operator: isAdmin && scope === 'all' && operatorFilter ? operatorFilter : undefined,
+        limit: 50,
+        offset: sessionsList.length,
+      });
+      if (seq !== sessionsSeqRef.current) return;
+      setSessionsList((prev) => {
+        const seen = new Set(prev.map((s) => s.sessionId));
+        return [...prev, ...page.sessions.filter((s) => !seen.has(s.sessionId))];
+      });
+      setSessionsTotal(page.total);
+      setSessionsHasMore(page.hasMore);
+    } catch (err) {
+      if (seq !== sessionsSeqRef.current) return;
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Не удалось догрузить историю сеансов.'
+      );
+    } finally {
+      if (seq === sessionsSeqRef.current) {
+        setSessionsLoadingMore(false);
+      }
+    }
+  }, [
+    loading,
+    sessionsLoadingMore,
+    sessionsHasMore,
+    sessionsList.length,
+    isAdmin,
+    scope,
+    range,
+    transport,
+    deviceFilter,
+    operatorFilter,
+  ]);
+
+  useEffect(() => {
+    const sentinel = sessionsSentinelRef.current;
+    const root = sessionsScrollRef.current;
+    if (!sentinel || !sessionsHasMore || loading || sessionsLoadingMore) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          void loadMoreSessions();
+        }
+      },
+      {
+        root: root ?? null,
+        rootMargin: '160px 0px',
+        threshold: 0,
+      }
+    );
+
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [sessionsHasMore, loading, sessionsLoadingMore, loadMoreSessions]);
 
   function handleScopeChange(nextScope: ActivityScope) {
     if (!isAdmin || nextScope === scope) return;
@@ -721,22 +810,21 @@ export function ActivityDashboard({ user, initialScope }: ActivityDashboardProps
           </div>
 
           {/* Detailed Recent Sessions Table */}
-          <section className="rounded-xl border border-slate-200 bg-white">
+          <section className="overflow-hidden rounded-xl border border-slate-200 bg-white">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-5 py-4">
               <div>
                 <h3 className="text-sm font-semibold text-slate-900">
                   История сеансов
                 </h3>
                 <p className="mt-0.5 text-xs text-slate-500">
-                  Последние {Math.min(60, data.recentSessions.length)} из{' '}
-                  {summary.totalSessions} записей по выбранным фильтрам
+                  Показано {sessionsList.length} из {sessionsTotal} записей · прокрутите вниз для подзагрузки
                 </p>
               </div>
             </div>
-            <div className="overflow-x-auto">
+            <div ref={sessionsScrollRef} className="max-h-[520px] overflow-auto">
               <table className="w-full text-left text-sm">
-                <thead>
-                  <tr className="border-b border-slate-100 text-xs font-medium text-slate-500">
+                <thead className="sticky top-0 z-10 bg-slate-50 shadow-[0_1px_0_0_rgb(241_245_249)]">
+                  <tr className="text-xs font-medium text-slate-500">
                     <th className="py-2.5 pl-4 pr-2.5 xl:pl-5 whitespace-nowrap">Начало</th>
                     {effectiveScope === 'all' && (
                       <th className="px-2.5 py-2.5 xl:px-3.5 whitespace-nowrap">Пользователь</th>
@@ -750,7 +838,7 @@ export function ActivityDashboard({ user, initialScope }: ActivityDashboardProps
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {data.recentSessions.map((sess) => {
+                  {sessionsList.map((sess) => {
                     const st = STATUS_META[sess.status] ?? {
                       label: sess.status,
                       className: 'text-slate-600',
@@ -798,7 +886,7 @@ export function ActivityDashboard({ user, initialScope }: ActivityDashboardProps
                       </tr>
                     );
                   })}
-                  {data.recentSessions.length === 0 && (
+                  {sessionsList.length === 0 && (
                     <tr>
                       <td
                         colSpan={effectiveScope === 'all' ? 8 : 7}
@@ -812,7 +900,16 @@ export function ActivityDashboard({ user, initialScope }: ActivityDashboardProps
                   )}
                 </tbody>
               </table>
+              <div ref={sessionsSentinelRef} className="h-1 w-full" aria-hidden="true" />
             </div>
+            <ListAutoLoadFooter
+              shown={sessionsList.length}
+              total={sessionsTotal}
+              hasMore={sessionsHasMore}
+              loadingMore={sessionsLoadingMore}
+              onLoadMore={() => void loadMoreSessions()}
+              nounLabel="сеансов"
+            />
           </section>
         </div>
       ) : null}

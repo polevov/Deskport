@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { api } from '../lib/api.ts';
 import type { Device, DeviceStatus, VncPeerSummary } from '../types.ts';
+import { ListAutoLoadFooter, useAutoLoadList } from './ListAutoLoad.tsx';
 
 interface UserPeersSectionProps {
   onConnectPeer: (device: Device) => void;
@@ -162,6 +163,11 @@ export function UserPeersSection({
     return list;
   }, [peers, search, filter]);
 
+  const peersList = useAutoLoadList(filteredPeers, {
+    pageSize: 50,
+    resetKey: `${search}|${filter}`,
+  });
+
   const onlineCount = useMemo(
     () => peers.filter((p) => p.status === 'online').length,
     [peers]
@@ -284,10 +290,10 @@ export function UserPeersSection({
           </div>
         )}
 
-        <div className="overflow-x-auto">
+        <div ref={peersList.scrollContainerRef} className="max-h-[65vh] overflow-auto">
           <table className="w-full text-left text-sm">
-            <thead>
-              <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-medium text-slate-500">
+            <thead className="sticky top-0 z-10 bg-slate-50 shadow-[0_1px_0_0_rgb(226_232_240)]">
+              <tr className="text-xs font-medium text-slate-500">
                 <th className="px-4 py-3">Компьютер / Инв. №</th>
                 <th className="px-4 py-3">ID устройства</th>
                 <th className="px-4 py-3">ОС / IP</th>
@@ -307,7 +313,7 @@ export function UserPeersSection({
               )}
 
               {!loading &&
-                filteredPeers.map((peer) => {
+                peersList.visibleItems.map((peer) => {
                   const statusMeta = STATUS_META[peer.status] ?? {
                     label: peer.status || 'Не в сети',
                     className: 'text-slate-500',
@@ -462,7 +468,18 @@ export function UserPeersSection({
               )}
             </tbody>
           </table>
+          <div ref={peersList.sentinelRef} className="h-1 w-full" aria-hidden="true" />
         </div>
+        {!loading && (
+          <ListAutoLoadFooter
+            shown={peersList.visibleCount}
+            total={peersList.totalCount}
+            hasMore={peersList.hasMore}
+            onLoadMore={peersList.loadMore}
+            onShowAll={peersList.showAll}
+            nounLabel="компьютеров"
+          />
+        )}
       </div>
     </div>
   );

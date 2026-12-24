@@ -572,7 +572,7 @@ async function queryAndAggregateActivity(params: {
     durations.length > 0 ? Math.round(totalDurationSec / durations.length) : 0;
   const medianDurationSec = resolveMedian(durations);
 
-  const recentSessions = rows.slice(0, 60).map((r) => ({
+  const recentSessions = rows.slice(0, 50).map((r) => ({
     sessionId: r.sessionId,
     operatorUsername: r.operatorUsername,
     operatorDisplayName: r.operatorDisplayName || r.operatorUsername,
@@ -704,6 +704,125 @@ export function createActivityRouter() {
     } catch (error) {
       console.error('GET /api/activity error:', error);
       res.status(500).json({ error: 'Не удалось сформировать дашборд активности.' });
+    }
+  });
+
+  router.get('/sessions', requireAuth, async (req: AuthRequest, res: Response) => {
+    try {
+      const s = req.session!;
+      const canViewAll = isAdminSession(s);
+      const rawScope = req.query.scope;
+      const requestedScope: ActivityScope =
+        rawScope === undefined ? (canViewAll ? 'all' : 'self') : parseScope(rawScope);
+
+      if (requestedScope === 'all' && !canViewAll) {
+        res.status(403).json({
+          error: 'Общая история сеансов доступна только администраторам.',
+        });
+        return;
+      }
+
+      const rawLimit = Number(req.query.limit);
+      const rawOffset = Number(req.query.offset);
+      const limit = Number.isFinite(rawLimit)
+        ? Math.max(1, Math.min(200, Math.floor(rawLimit)))
+        : 50;
+      const offset = Number.isFinite(rawOffset)
+        ? Math.max(0, Math.floor(rawOffset))
+        : 0;
+
+      const now = new Date();
+      const nowMs = now.getTime();
+      const effectiveScope: ActivityScope =
+        canViewAll && requestedScope === 'all' ? 'all' : 'self';
+      const range = parseRange(req.query.range);
+      const fromDate = getRangeStart(range, now);
+      const operatorFilter =
+        effectiveScope === 'all' ? cleanStr(req.query.operator, 64).toLowerCase() : '';
+      const deviceFilter = cleanStr(req.query.device, 80).toLowerCase();
+      const transportFilter = parseTransport(req.query.transport);
+
+      const conditions = [eq(remoteSessions.ownerUid, s.ownerUid)];
+      if (fromDate) {
+        conditions.push(gte(remoteSessions.createdAt, fromDate));
+      }
+      if (effectiveScope === 'self') {
+        conditions.push(
+          sql`lower(${remoteSessions.operatorUsername}) = ${s.username.toLowerCase()}`
+        );
+      }
+      if (operatorFilter) {
+        conditions.push(sql`lower(${remoteSessions.operatorUsername}) = ${operatorFilter}`);
+      }
+      if (deviceFilter) {
+        conditions.push(
+          sql`(lower(${remoteSessions.deviceCode}) = ${deviceFilter} OR lower(${remoteSessions.hostname}) = ${deviceFilter})`
+        );
+      }
+      if (transportFilter !== 'all') {
+        conditions.push(eq(remoteSessions.transport, transportFilter));
+      }
+
+      const whereClause = and(...conditions);
+
+      const [pageRows, countRows] = await Promise.all([
+        db
+          .select({
+            sessionId: remoteSessions.sessionId,
+            operatorUsername: remoteSessions.operatorUsername,
+            operatorDisplayName: remoteSessions.operatorDisplayName,
+            deviceCode: remoteSessions.deviceCode,
+            hostname: remoteSessions.hostname,
+            ipAddress: remoteSessions.ipAddress,
+            transport: remoteSessions.transport,
+            status: remoteSessions.status,
+            canControl: remoteSessions.canControl,
+            bytesTransferred: remoteSessions.bytesTransferred,
+            endReason: remoteSessions.endReason,
+            startedAt: remoteSessions.startedAt,
+            endedAt: remoteSessions.endedAt,
+            createdAt: remoteSessions.createdAt,
+          })
+          .from(remoteSessions)
+          .where(whereClause)
+          .orderBy(desc(remoteSessions.createdAt), desc(remoteSessions.id))
+          .limit(limit)
+          .offset(offset),
+        db
+          .select({ count: sql<number>`count(*)::int` })
+          .from(remoteSessions)
+          .where(whereClause),
+      ]);
+
+      const total = Number(countRows[0]?.count ?? 0);
+      const sessions = pageRows.map((r) => ({
+        sessionId: r.sessionId,
+        operatorUsername: r.operatorUsername,
+        operatorDisplayName: r.operatorDisplayName || r.operatorUsername,
+        deviceCode: r.deviceCode,
+        hostname: r.hostname || r.deviceCode,
+        ipAddress: r.ipAddress,
+        transport: r.transport as 'web' | 'desktop',
+        status: r.status,
+        canControl: r.canControl,
+        durationSec: computeSessionDurationSec(r, nowMs),
+        bytesTransferred: Math.max(0, Number(r.bytesTransferred) || 0),
+        startedAt: r.startedAt ? r.startedAt.toISOString() : null,
+        endedAt: r.endedAt ? r.endedAt.toISOString() : null,
+        createdAt: r.createdAt.toISOString(),
+        endReason: r.endReason,
+      }));
+
+      res.json({
+        sessions,
+        total,
+        offset,
+        limit,
+        hasMore: offset + sessions.length < total,
+      });
+    } catch (error) {
+      console.error('GET /api/activity/sessions error:', error);
+      res.status(500).json({ error: 'Не удалось загрузить историю сеансов.' });
     }
   });
 

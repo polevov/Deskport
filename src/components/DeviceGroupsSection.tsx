@@ -24,6 +24,7 @@ import type {
   ManagedUser,
 } from '../types.ts';
 import { ConfirmDialog, Modal } from './Modal.tsx';
+import { ListAutoLoadFooter, useAutoLoadList } from './ListAutoLoad.tsx';
 
 interface DeviceGroupsSectionProps {
   deviceGroups: DeviceGroup[];
@@ -354,6 +355,11 @@ export function DeviceGroupsSection({
     search,
     userMap,
   ]);
+
+  const devicesList = useAutoLoadList(filteredDevices, {
+    pageSize: 50,
+    resetKey: `${String(selectedGroupId)}|${statusFilter}|${search}`,
+  });
 
   function formatVisitedAt(iso: string | null | undefined): string {
     if (!iso) return '';
@@ -761,7 +767,7 @@ export function DeviceGroupsSection({
             </button>
           </div>
 
-          <div className="divide-y divide-slate-100">
+          <div className="max-h-[65vh] overflow-y-auto divide-y divide-slate-100">
             {!allDevicesGroup && (
               <button
                 type="button"
@@ -1031,10 +1037,10 @@ export function DeviceGroupsSection({
           )}
 
           {/* Devices Table */}
-          <div className="overflow-x-auto">
+          <div ref={devicesList.scrollContainerRef} className="max-h-[65vh] overflow-auto">
             <table className="w-full text-left text-sm">
-              <thead>
-                <tr className="border-b border-slate-200 bg-slate-50/60 text-xs font-medium text-slate-500">
+              <thead className="sticky top-0 z-10 bg-slate-50 shadow-[0_1px_0_0_rgb(226_232_240)]">
+                <tr className="text-xs font-medium text-slate-500">
                   <th className="w-10 px-4 py-3">
                     <input
                       type="checkbox"
@@ -1053,7 +1059,7 @@ export function DeviceGroupsSection({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {filteredDevices.map((device) => {
+                {devicesList.visibleItems.map((device) => {
                   const dg = device.deviceGroupId
                     ? groupMap.get(device.deviceGroupId)
                     : undefined;
@@ -1267,7 +1273,16 @@ export function DeviceGroupsSection({
                 )}
               </tbody>
             </table>
+            <div ref={devicesList.sentinelRef} className="h-1 w-full" aria-hidden="true" />
           </div>
+          <ListAutoLoadFooter
+            shown={devicesList.visibleCount}
+            total={devicesList.totalCount}
+            hasMore={devicesList.hasMore}
+            onLoadMore={devicesList.loadMore}
+            onShowAll={devicesList.showAll}
+            nounLabel="компьютеров"
+          />
         </div>
       </div>
 

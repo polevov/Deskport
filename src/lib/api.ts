@@ -4,6 +4,9 @@ import type {
   AccessPolicy,
   ActivityQueryParams,
   ActivityResponse,
+  ActivitySessionsPageResponse,
+  AuditPageResponse,
+  AuditQueryParams,
   Device,
   DeviceGroup,
   ManagedUser,
@@ -557,6 +560,85 @@ export const api = {
     const disposition = response.headers.get('Content-Disposition') || '';
     const match = disposition.match(/filename="([^"]+)"/);
     const filename = match ? match[1] : `deskport-activity-${params.range ?? '30d'}.csv`;
+    return { blob, filename };
+  },
+
+  getActivitySessions: (
+    params: ActivityQueryParams & { limit?: number; offset?: number }
+  ) => {
+    const qs = new URLSearchParams();
+    if (params.scope) qs.set('scope', params.scope);
+    if (params.range) qs.set('range', params.range);
+    if (params.operator) qs.set('operator', params.operator);
+    if (params.device) qs.set('device', params.device);
+    if (params.transport && params.transport !== 'all') {
+      qs.set('transport', params.transport);
+    }
+    if (params.limit !== undefined) qs.set('limit', String(params.limit));
+    if (params.offset !== undefined) qs.set('offset', String(params.offset));
+    const query = qs.toString();
+    return apiRequest<ActivitySessionsPageResponse>(
+      `/api/activity/sessions${query ? `?${query}` : ''}`,
+      { method: 'GET' }
+    );
+  },
+
+  // Audit Log Pagination & Export
+  getAuditEvents: (params: AuditQueryParams = {}) => {
+    const qs = new URLSearchParams();
+    if (params.limit !== undefined) qs.set('limit', String(params.limit));
+    if (params.offset !== undefined) qs.set('offset', String(params.offset));
+    if (params.entityType && params.entityType !== 'all') {
+      qs.set('entityType', params.entityType);
+    }
+    if (params.onlyDenies) qs.set('onlyDenies', '1');
+    if (params.q && params.q.trim()) qs.set('q', params.q.trim());
+    const query = qs.toString();
+    return apiRequest<AuditPageResponse>(
+      `/api/audit${query ? `?${query}` : ''}`,
+      { method: 'GET' }
+    );
+  },
+
+  downloadAuditCsv: async (params: AuditQueryParams = {}) => {
+    const qs = new URLSearchParams();
+    if (params.entityType && params.entityType !== 'all') {
+      qs.set('entityType', params.entityType);
+    }
+    if (params.onlyDenies) qs.set('onlyDenies', '1');
+    if (params.q && params.q.trim()) qs.set('q', params.q.trim());
+    const headers = new Headers();
+    headers.set('X-Requested-With', 'XMLHttpRequest');
+    if (memorySessionToken) {
+      headers.set('Authorization', `Bearer ${memorySessionToken}`);
+    }
+    const query = qs.toString();
+    const response = await fetch(`/api/audit/export${query ? `?${query}` : ''}`, {
+      method: 'GET',
+      credentials: 'same-origin',
+      headers,
+    });
+    if (!response.ok) {
+      if (response.status === 401 && unauthorizedHandler) {
+        unauthorizedHandler();
+      }
+      let message = `Ошибка выгрузки CSV (${response.status})`;
+      try {
+        const errBody = await response.json();
+        if (errBody && typeof errBody.error === 'string') {
+          message = errBody.error;
+        }
+      } catch {
+        // ignore json parse error
+      }
+      throw new Error(message);
+    }
+    const blob = await response.blob();
+    const disposition = response.headers.get('Content-Disposition') || '';
+    const match = disposition.match(/filename="([^"]+)"/);
+    const filename = match
+      ? match[1]
+      : `deskport-audit-${new Date().toISOString().slice(0, 10)}.csv`;
     return { blob, filename };
   },
 

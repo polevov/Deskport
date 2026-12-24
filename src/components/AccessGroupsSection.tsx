@@ -19,6 +19,7 @@ import type {
   ManagedUser,
 } from '../types.ts';
 import { ConfirmDialog, Modal } from './Modal.tsx';
+import { ListAutoLoadFooter, useAutoLoadList } from './ListAutoLoad.tsx';
 
 interface AccessGroupsSectionProps {
   accessGroups: AccessGroup[];
@@ -132,6 +133,11 @@ export function AccessGroupsSection({
     );
   }, [accessGroups, search]);
 
+  const groupsList = useAutoLoadList(filteredGroups, {
+    pageSize: 40,
+    resetKey: search,
+  });
+
   const selectedGroup = useMemo(
     () => accessGroups.find((g) => g.id === selectedId) ?? null,
     [accessGroups, selectedId]
@@ -141,6 +147,11 @@ export function AccessGroupsSection({
     if (!selectedGroup) return [];
     return users.filter((u) => u.accessGroupId === selectedGroup.id);
   }, [users, selectedGroup]);
+
+  const membersList = useAutoLoadList(groupMembers, {
+    pageSize: 40,
+    resetKey: String(selectedGroup?.id ?? 'none'),
+  });
 
   const availableUsersToAdd = useMemo(() => {
     if (!selectedGroup) return [];
@@ -319,8 +330,8 @@ export function AccessGroupsSection({
             </button>
           </div>
 
-          <div className="divide-y divide-slate-100">
-            {filteredGroups.map((group) => {
+          <div ref={groupsList.scrollContainerRef} className="max-h-[65vh] overflow-y-auto divide-y divide-slate-100">
+            {groupsList.visibleItems.map((group) => {
               const isSelected = group.id === selectedId;
               const membersCount = users.filter(
                 (u) => u.accessGroupId === group.id
@@ -409,7 +420,17 @@ export function AccessGroupsSection({
                 </p>
               </div>
             )}
+            <div ref={groupsList.sentinelRef} className="h-1 w-full" aria-hidden="true" />
           </div>
+          <ListAutoLoadFooter
+            shown={groupsList.visibleCount}
+            total={groupsList.totalCount}
+            hasMore={groupsList.hasMore}
+            onLoadMore={groupsList.loadMore}
+            onShowAll={groupsList.showAll}
+            nounLabel="групп"
+            compact
+          />
         </div>
 
         {/* Right: Selected Access Group Inspector */}
@@ -601,35 +622,50 @@ export function AccessGroupsSection({
                 </div>
 
                 {groupMembers.length > 0 ? (
-                  <div className="mt-3 divide-y divide-slate-100 border-t border-slate-100">
-                    {groupMembers.map((member) => (
-                      <div
-                        key={member.id}
-                        className="flex items-center justify-between gap-3 py-2.5 text-xs"
-                      >
-                        <div className="min-w-0">
-                          <span className="font-medium text-slate-900">
-                            {member.fullName}
-                          </span>
-                          <span className="ml-2 font-mono text-slate-500">
-                            {member.username}
-                          </span>
-                          <span className="ml-2 text-slate-400">
-                            · {member.email}
-                          </span>
-                        </div>
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => handleRemoveMember(member)}
-                          title="Исключить из группы"
-                          className="inline-flex items-center gap-1 text-xs text-slate-500 hover:text-red-600 whitespace-nowrap shrink-0"
+                  <div className="mt-3 overflow-hidden rounded-lg border border-slate-100">
+                    <div
+                      ref={membersList.scrollContainerRef}
+                      className="max-h-[320px] overflow-y-auto divide-y divide-slate-100 px-3"
+                    >
+                      {membersList.visibleItems.map((member) => (
+                        <div
+                          key={member.id}
+                          className="flex items-center justify-between gap-3 py-2.5 text-xs"
                         >
-                          <UserMinus className="h-3.5 w-3.5" />
-                          Исключить
-                        </button>
-                      </div>
-                    ))}
+                          <div className="min-w-0">
+                            <span className="font-medium text-slate-900">
+                              {member.fullName}
+                            </span>
+                            <span className="ml-2 font-mono text-slate-500">
+                              {member.username}
+                            </span>
+                            <span className="ml-2 text-slate-400">
+                              · {member.email}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => handleRemoveMember(member)}
+                            title="Исключить из группы"
+                            className="inline-flex items-center gap-1 text-xs text-slate-500 hover:text-red-600 whitespace-nowrap shrink-0"
+                          >
+                            <UserMinus className="h-3.5 w-3.5" />
+                            Исключить
+                          </button>
+                        </div>
+                      ))}
+                      <div ref={membersList.sentinelRef} className="h-1 w-full" aria-hidden="true" />
+                    </div>
+                    <ListAutoLoadFooter
+                      shown={membersList.visibleCount}
+                      total={membersList.totalCount}
+                      hasMore={membersList.hasMore}
+                      onLoadMore={membersList.loadMore}
+                      onShowAll={membersList.showAll}
+                      nounLabel="участников"
+                      compact
+                    />
                   </div>
                 ) : (
                   <p className="mt-2 text-xs text-slate-500">

@@ -224,8 +224,8 @@ function ConsoleWorkspace() {
   return (
     <div className="min-h-screen bg-[#f1f6fb] flex">
       {/* Desktop Sidebar — ОАО «Уралтрубпром» deep navy */}
-      <aside className="hidden lg:flex lg:w-64 lg:shrink-0 lg:flex-col border-r border-[#0e3a6d] bg-[#04254a] text-slate-200">
-        <div className="flex h-15 items-center gap-2.5 border-b border-[#143963] px-5">
+      <aside className="hidden lg:sticky lg:top-0 lg:flex lg:h-screen lg:w-64 lg:shrink-0 lg:flex-col lg:overflow-hidden border-r border-[#0e3a6d] bg-[#04254a] text-slate-200">
+        <div className="flex h-15 shrink-0 items-center gap-2.5 border-b border-[#143963] px-5">
           <BrandMark className="h-6.5 w-6.5 shrink-0" variant="dark" />
           <div className="min-w-0">
             <div className="truncate text-base font-bold tracking-tight text-white">
@@ -237,7 +237,7 @@ function ConsoleWorkspace() {
           </div>
         </div>
 
-        <nav className="flex-1 space-y-1 px-3 py-4" aria-label="Основная навигация">
+        <nav className="flex-1 overflow-y-auto space-y-1 px-3 py-4" aria-label="Основная навигация">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const isActive = activeSection === item.id;
@@ -275,7 +275,7 @@ function ConsoleWorkspace() {
           })}
         </nav>
 
-        <div className="border-t border-[#143963] p-4">
+        <div className="shrink-0 border-t border-[#143963] p-4">
           <div className="truncate text-xs font-semibold text-white">
             {user?.displayName || 'Администратор'}
           </div>
@@ -330,10 +330,10 @@ function ConsoleWorkspace() {
           onClick={() => setMobileMenuOpen(false)}
         >
           <div
-            className="flex w-64 flex-col bg-[#04254a] text-slate-100 shadow-xl"
+            className="flex h-full w-64 flex-col overflow-hidden bg-[#04254a] text-slate-100 shadow-xl"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex h-14 items-center justify-between border-b border-[#143963] px-4">
+            <div className="flex h-14 shrink-0 items-center justify-between border-b border-[#143963] px-4">
               <div className="flex items-center gap-2">
                 <BrandMark className="h-6 w-6" variant="dark" />
                 <span className="text-base font-bold tracking-tight text-white">
@@ -349,7 +349,7 @@ function ConsoleWorkspace() {
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <nav className="flex-1 space-y-1 p-3">
+            <nav className="flex-1 overflow-y-auto space-y-1 p-3">
               {NAV_ITEMS.map((item) => {
                 const Icon = item.icon;
                 const isActive = activeSection === item.id;
@@ -370,7 +370,7 @@ function ConsoleWorkspace() {
                 );
               })}
             </nav>
-            <div className="border-t border-[#143963] p-4 space-y-2">
+            <div className="shrink-0 border-t border-[#143963] p-4 space-y-2">
               <div className="truncate font-mono text-xs text-[#9fd4f5]">
                 {user?.username}
               </div>
