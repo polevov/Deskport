@@ -913,7 +913,10 @@ export function createVncBrokerRouter(): Router {
           return;
         }
 
-        if (!isAdminSession(s) && existing.operatorUsername !== s.username) {
+        if (
+          !isAdminSession(s) &&
+          existing.operatorUsername.trim().toLowerCase() !== s.username.trim().toLowerCase()
+        ) {
           res.status(403).json({ error: 'Недостаточно прав для обновления этой сессии.' });
           return;
         }

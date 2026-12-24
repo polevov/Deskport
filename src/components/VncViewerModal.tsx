@@ -58,6 +58,18 @@ export function VncViewerModal({
   const reconnectTickRef = useRef<number | null>(null);
   const everConnectedRef = useRef<boolean>(false);
   const isAutoRetryRef = useRef<boolean>(false);
+  const lastDeviceIdRef = useRef<number | null>(null);
+  const onSessionChangedRef = useRef(onSessionChanged);
+  const onFavoriteChangedRef = useRef(onFavoriteChanged);
+  const deviceId = device?.id ?? null;
+
+  useEffect(() => {
+    onSessionChangedRef.current = onSessionChanged;
+  }, [onSessionChanged]);
+
+  useEffect(() => {
+    onFavoriteChangedRef.current = onFavoriteChanged;
+  }, [onFavoriteChanged]);
 
   const [state, setState] = useState<ConnectionState>('authorizing');
   const [statusMessage, setStatusMessage] = useState('Проверка прав в матрице доступа...');
@@ -86,6 +98,14 @@ export function VncViewerModal({
     }
     return 'medium';
   });
+  const scaleModeRef = useRef(scaleMode);
+  const qualityPresetRef = useRef(qualityPreset);
+  useEffect(() => {
+    scaleModeRef.current = scaleMode;
+  }, [scaleMode]);
+  useEffect(() => {
+    qualityPresetRef.current = qualityPreset;
+  }, [qualityPreset]);
   const [liveStats, setLiveStats] = useState<{
     fps: number;
     kbps: number;
@@ -121,7 +141,7 @@ export function VncViewerModal({
   const [favBusy, setFavBusy] = useState(false);
 
   useEffect(() => {
-    if (!device) {
+    if (!deviceId) {
       setIsFavorite(false);
       return;
     }
@@ -130,7 +150,7 @@ export function VncViewerModal({
       .getVncPeers()
       .then((res) => {
         if (cancelled) return;
-        const match = (res.peers || []).find((p) => p.id === device.id);
+        const match = (res.peers || []).find((p) => p.id === deviceId);
         setIsFavorite(Boolean(match?.isFavorite));
       })
       .catch(() => {
@@ -139,7 +159,7 @@ export function VncViewerModal({
     return () => {
       cancelled = true;
     };
-  }, [device]);
+  }, [deviceId]);
 
   async function handleToggleFavorite() {
     if (!device || favBusy) return;
@@ -150,7 +170,7 @@ export function VncViewerModal({
     try {
       const res = await api.setPeerFavorite({ deviceId: device.id, favorite: next });
       setIsFavorite(res.isFavorite);
-      onFavoriteChanged?.();
+      onFavoriteChangedRef.current?.();
       showActionNotice(
         res.isFavorite ? 'Добавлено в избранное' : 'Убрано из избранного',
         true
@@ -235,9 +255,18 @@ export function VncViewerModal({
 
   // Authorize session ticket & connect via WebSocket RFB proxy
   useEffect(() => {
-    if (!device) return;
+    if (!deviceId) {
+      lastDeviceIdRef.current = null;
+      everConnectedRef.current = false;
+      return;
+    }
+    const switchedDevice = lastDeviceIdRef.current !== deviceId;
+    if (switchedDevice) {
+      lastDeviceIdRef.current = deviceId;
+      everConnectedRef.current = false;
+    }
     let cancelled = false;
-    const isAutoRetry = isAutoRetryRef.current;
+    const isAutoRetry = !switchedDevice && isAutoRetryRef.current;
     isAutoRetryRef.current = false;
 
     const scheduleReconnect = (finalErrorMsg: string) => {
@@ -298,7 +327,7 @@ export function VncViewerModal({
     (async () => {
       try {
         const ticketRes = await api.createVncSession({
-          deviceId: device.id,
+          deviceId,
           transport: 'web',
         });
         if (cancelled) return;
@@ -322,14 +351,15 @@ export function VncViewerModal({
         const rfb = new RFB(targetEl, wsUrl, {
           shared: true,
         });
-        rfb.scaleViewport = scaleMode === 'fit';
+        rfb.scaleViewport = scaleModeRef.current === 'fit';
         rfb.resizeSession = false;
         rfb.viewOnly = !ticketRes.capabilities.canControl || manualViewOnly;
         const rfbAny = rfb as unknown as { qualityLevel?: number; compressionLevel?: number };
-        if (qualityPreset === 'high') {
+        const initialQuality = qualityPresetRef.current;
+        if (initialQuality === 'high') {
           rfbAny.qualityLevel = 9;
           rfbAny.compressionLevel = 0;
-        } else if (qualityPreset === 'medium') {
+        } else if (initialQuality === 'medium') {
           rfbAny.qualityLevel = 5;
           rfbAny.compressionLevel = 4;
         } else {
@@ -360,7 +390,7 @@ export function VncViewerModal({
           clearReconnectTimers();
           setState('connected');
           setStatusMessage('');
-          onSessionChanged?.();
+          onSessionChangedRef.current?.();
         });
 
         rfb.addEventListener('disconnect', (evt: Event) => {
@@ -378,7 +408,7 @@ export function VncViewerModal({
               : `Не удалось установить RFB-сеанс с ${ticketRes.target.hostname} (${ticketRes.target.ipAddress}:${ticketRes.target.vncPort}). Убедитесь, что сервер Дескпорт находится в одной локальной сети с ПК и хост-агент запущен.`;
             if (everConnectedRef.current || isAutoRetry) {
               scheduleReconnect(fallbackMsg);
-              onSessionChanged?.();
+              onSessionChangedRef.current?.();
               return;
             }
             setState('error');
@@ -410,7 +440,7 @@ export function VncViewerModal({
                 });
             }, 300);
           }
-          onSessionChanged?.();
+          onSessionChangedRef.current?.();
         });
 
         rfb.addEventListener('securityfailure', (evt: Event) => {
@@ -461,7 +491,7 @@ export function VncViewerModal({
       clearReconnectTimers();
       cleanupRfb();
     };
-  }, [device, attempt, cleanupRfb, clearReconnectTimers, onSessionChanged]);
+  }, [deviceId, attempt, cleanupRfb, clearReconnectTimers]);
 
   // Apply live scaling mode (fit / height / actual) with accurate noVNC coordinate scale
   const applyScaleMode = useCallback((mode: 'fit' | 'height' | 'actual') => {
@@ -509,7 +539,7 @@ export function VncViewerModal({
   useEffect(() => {
     try {
       localStorage.setItem('dp_web_scale_mode', scaleMode);
-      if (device) localStorage.setItem(`dp_web_s_${device.id}`, scaleMode);
+      if (deviceId) localStorage.setItem(`dp_web_s_${deviceId}`, scaleMode);
     } catch {
       // ignore storage errors
     }
@@ -520,7 +550,7 @@ export function VncViewerModal({
     const ro = new ResizeObserver(() => applyScaleMode(scaleMode));
     ro.observe(stage);
     return () => ro.disconnect();
-  }, [scaleMode, state, applyScaleMode, device]);
+  }, [scaleMode, state, applyScaleMode, deviceId]);
 
   // Query remote monitors once connected (bridged via server WS proxy so noVNC never receives RFB 249)
   useEffect(() => {
@@ -593,7 +623,7 @@ export function VncViewerModal({
   useEffect(() => {
     try {
       localStorage.setItem('dp_web_quality', qualityPreset);
-      if (device) localStorage.setItem(`dp_web_q_${device.id}`, qualityPreset);
+      if (deviceId) localStorage.setItem(`dp_web_q_${deviceId}`, qualityPreset);
     } catch {
       // ignore storage errors
     }
@@ -609,7 +639,7 @@ export function VncViewerModal({
       rfbAny.qualityLevel = 2;
       rfbAny.compressionLevel = 8;
     }
-  }, [qualityPreset, device]);
+  }, [qualityPreset, deviceId]);
 
   if (!device) return null;
 
@@ -629,7 +659,7 @@ export function VncViewerModal({
         })
         .catch(() => {});
     }
-    onSessionChanged?.();
+    onSessionChangedRef.current?.();
     onClose();
   }
 

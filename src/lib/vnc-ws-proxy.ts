@@ -153,7 +153,11 @@ export function getWebSessionStats(
 ): VncSessionStats | null {
   const entry = activeWebProxySessions.get(sessionId);
   if (!entry || entry.ownerUid !== ownerUid) return null;
-  if (!isAdmin && operatorUsername && entry.operatorUsername !== operatorUsername) {
+  if (
+    !isAdmin &&
+    operatorUsername &&
+    entry.operatorUsername.trim().toLowerCase() !== operatorUsername.trim().toLowerCase()
+  ) {
     return null;
   }
   return entry.getStats();
@@ -171,7 +175,11 @@ export function sendWebSessionAction(
   if (!entry || entry.ownerUid !== ownerUid) {
     return Promise.reject(new Error('Активный веб-сеанс не найден.'));
   }
-  if (!isAdmin && operatorUsername && entry.operatorUsername !== operatorUsername) {
+  if (
+    !isAdmin &&
+    operatorUsername &&
+    entry.operatorUsername.trim().toLowerCase() !== operatorUsername.trim().toLowerCase()
+  ) {
     return Promise.reject(new Error('Недостаточно прав для этой сессии.'));
   }
 
@@ -226,7 +234,11 @@ export function requestWebSessionMonitors(
   if (!entry || entry.ownerUid !== ownerUid) {
     return Promise.reject(new Error('Активный веб-сеанс не найден.'));
   }
-  if (!isAdmin && operatorUsername && entry.operatorUsername !== operatorUsername) {
+  if (
+    !isAdmin &&
+    operatorUsername &&
+    entry.operatorUsername.trim().toLowerCase() !== operatorUsername.trim().toLowerCase()
+  ) {
     return Promise.reject(new Error('Недостаточно прав для этой сессии.'));
   }
 

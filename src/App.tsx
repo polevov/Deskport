@@ -138,6 +138,23 @@ function ConsoleWorkspace() {
     loadWorkspace();
   }, [loadWorkspace]);
 
+  const handleConnectDevice = useCallback((dev: Device) => {
+    setActiveVncDevice(dev);
+  }, []);
+
+  const handleCloseVnc = useCallback(() => {
+    setActiveVncDevice(null);
+  }, []);
+
+  const handleVncSessionChanged = useCallback(() => {
+    void loadWorkspace();
+    setPeerStatsVersion((v) => v + 1);
+  }, [loadWorkspace]);
+
+  const handleVncFavoriteChanged = useCallback(() => {
+    setPeerStatsVersion((v) => v + 1);
+  }, []);
+
   function handlePrimaryAction() {
     if (
       activeSection === 'users' ||
@@ -559,7 +576,7 @@ function ConsoleWorkspace() {
                   policies={workspace.policies}
                   onRefresh={loadWorkspace}
                   onNotify={showToast}
-                  onConnectDevice={(dev) => setActiveVncDevice(dev)}
+                  onConnectDevice={handleConnectDevice}
                   externalCreateTrigger={createTriggers['device-groups']}
                   peerStatsVersion={peerStatsVersion}
                 />
@@ -692,12 +709,9 @@ function ConsoleWorkspace() {
       {/* Fullscreen Web VNC/RFB Session Viewer */}
       <VncViewerModal
         device={activeVncDevice}
-        onClose={() => setActiveVncDevice(null)}
-        onSessionChanged={() => {
-          void loadWorkspace();
-          setPeerStatsVersion((v) => v + 1);
-        }}
-        onFavoriteChanged={() => setPeerStatsVersion((v) => v + 1)}
+        onClose={handleCloseVnc}
+        onSessionChanged={handleVncSessionChanged}
+        onFavoriteChanged={handleVncFavoriteChanged}
       />
 
       {/* Transient toast notification */}
@@ -731,6 +745,26 @@ function UserActivityPortal() {
     const timer = setTimeout(() => setToast(null), 3200);
     return () => clearTimeout(timer);
   }, [toast]);
+
+  const handleConnectPeer = useCallback((device: Device) => {
+    setActiveVncDevice(device);
+  }, []);
+
+  const handleCloseVnc = useCallback(() => {
+    setActiveVncDevice(null);
+  }, []);
+
+  const handleVncSessionChanged = useCallback(() => {
+    setPeerStatsVersion((v) => v + 1);
+  }, []);
+
+  const handleVncFavoriteChanged = useCallback(() => {
+    setPeerStatsVersion((v) => v + 1);
+  }, []);
+
+  const handleNotify = useCallback((msg: string) => {
+    setToast(msg);
+  }, []);
 
   if (!user) return null;
 
@@ -848,8 +882,8 @@ function UserActivityPortal() {
       <main className="corp-workspace mx-auto w-full max-w-[1440px] flex-1 px-4 py-6 sm:px-6">
         {activeTab === 'devices' ? (
           <UserPeersSection
-            onConnectPeer={(device) => setActiveVncDevice(device)}
-            onNotify={(msg) => setToast(msg)}
+            onConnectPeer={handleConnectPeer}
+            onNotify={handleNotify}
             refreshTrigger={peerStatsVersion}
           />
         ) : (
@@ -859,9 +893,9 @@ function UserActivityPortal() {
 
       <VncViewerModal
         device={activeVncDevice}
-        onClose={() => setActiveVncDevice(null)}
-        onSessionChanged={() => setPeerStatsVersion((v) => v + 1)}
-        onFavoriteChanged={() => setPeerStatsVersion((v) => v + 1)}
+        onClose={handleCloseVnc}
+        onSessionChanged={handleVncSessionChanged}
+        onFavoriteChanged={handleVncFavoriteChanged}
       />
 
       <Modal
