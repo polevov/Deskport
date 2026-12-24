@@ -859,14 +859,22 @@ func disableBrowserPasswordManager(profileDir string) {
 	}
 	root["credentials_enable_service"] = false
 	root["credentials_enable_autosignin"] = false
+	root["credentials_enable_passkeys"] = false
 	profile := ensureMap(root, "profile")
 	profile["password_manager_enabled"] = false
 	profile["password_manager_leak_detection"] = false
 	autofill := ensureMap(root, "autofill")
+	autofill["enabled"] = false
 	autofill["profile_enabled"] = false
 	autofill["credit_card_enabled"] = false
 	pm := ensureMap(root, "password_manager")
+	pm["enable_password_manager"] = false
 	pm["offer_save_passwords"] = false
+	pm["leak_detection"] = false
+	pm["password_generation_enabled"] = false
+	pm["auto_signin"] = false
+	edgeWallet := ensureMap(root, "edge_wallet")
+	edgeWallet["enabled"] = false
 	if out, err := json.Marshal(root); err == nil {
 		_ = os.WriteFile(prefsPath, out, 0o600)
 	}
@@ -915,8 +923,11 @@ func launchAppWindow(appURL string) (*exec.Cmd, bool) {
 				"--no-first-run",
 				"--no-default-browser-check",
 				"--password-store=basic",
+				"--disable-sync",
+				"--disable-extensions",
+				"--disable-background-mode",
 				"--disable-save-password-bubble",
-				"--disable-features=Translate,PasswordManagerOnboarding,PasswordLeakDetection,AutofillServerCommunication",
+				"--disable-features=Translate,PasswordManager,PasswordManagerOnboarding,PasswordLeakDetection,PasswordGeneration,SavePasswordBubble,AutofillServerCommunication,AutofillEnableAccountWalletStorage,msEdgeWallet,msWalletPasswordImport",
 			)
 			if err := cmd.Start(); err == nil {
 				return cmd, true

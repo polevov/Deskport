@@ -105,6 +105,7 @@
     }
     .input:focus { border-color: var(--cta-1); box-shadow: 0 0 0 3px rgba(17, 135, 212, 0.16); }
     .pwd-wrap { position: relative; }
+    .pwd-masked { -webkit-text-security: disc; text-security: disc; }
     .pwd-toggle {
       position: absolute; right: 6px; top: 50%; transform: translateY(-50%);
       border: 0; background: transparent; color: #546e8a; cursor: pointer; font-size: 12px; padding: 4px 6px;
@@ -455,12 +456,12 @@
           </div>
           <div class="field">
             <label for="username">Логин оператора</label>
-            <input id="username" class="input" type="text" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" placeholder="operator" required />
+            <input id="username" name="dp_operator_id" class="input" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" placeholder="operator" required />
           </div>
           <div class="field">
             <label for="password">Пароль</label>
             <div class="pwd-wrap">
-              <input id="password" class="input" type="password" autocomplete="new-password" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" style="padding-right: 72px;" />
+              <input id="password" name="dp_secret_token" class="input pwd-masked" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" style="padding-right: 72px;" />
               <button type="button" id="togglePwd" class="pwd-toggle">Показать</button>
             </div>
             <p id="savedPwdHint" class="saved-hint hidden">Пароль сохранён на этом компьютере. Нажмите «ВХОД» или введите новый.</p>
@@ -2331,9 +2332,23 @@
   };
   $('actRefreshBtn').onclick = () => loadActivity();
   $('actExportBtn').onclick = () => exportActivityCsv();
+  const SUPPORTS_TEXT_SECURITY = !!(window.CSS && CSS.supports && (CSS.supports('-webkit-text-security', 'disc') || CSS.supports('text-security', 'disc')));
+  if (!SUPPORTS_TEXT_SECURITY) {
+    const inp = $('password');
+    inp.classList.remove('pwd-masked');
+    inp.type = 'password';
+    inp.setAttribute('autocomplete', 'new-password');
+  }
   $('togglePwd').onclick = () => {
-    const inp = $('password'); const isPwd = inp.type === 'password';
-    inp.type = isPwd ? 'text' : 'password'; $('togglePwd').textContent = isPwd ? 'Скрыть' : 'Показать';
+    const inp = $('password');
+    if (SUPPORTS_TEXT_SECURITY) {
+      const masked = inp.classList.toggle('pwd-masked');
+      $('togglePwd').textContent = masked ? 'Показать' : 'Скрыть';
+    } else {
+      const isPwd = inp.type === 'password';
+      inp.type = isPwd ? 'text' : 'password';
+      $('togglePwd').textContent = isPwd ? 'Скрыть' : 'Показать';
+    }
   };
   $('forgetPwdBtn').onclick = async () => {
     try {
