@@ -403,6 +403,15 @@ export interface VncPeerSummary {
   isFavorite: boolean;
   visitCount: number;
   lastVisitedAt: string | null;
+  capabilities?: {
+    canControl: boolean;
+    canClipboard: boolean;
+    canFileTransfer: boolean;
+    canAudio: boolean;
+    canRestart: boolean;
+    requireApproval: boolean;
+    accessMode: 'full' | 'view' | 'custom';
+  };
 }
 
 export interface VncFavoriteResponse {

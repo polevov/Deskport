@@ -33,6 +33,7 @@ import { ClientsSection } from './components/ClientsSection.tsx';
 import { AuditSection } from './components/AuditSection.tsx';
 import { SettingsSection } from './components/SettingsSection.tsx';
 import { ActivityDashboard } from './components/ActivityDashboard.tsx';
+import { UserPeersSection } from './components/UserPeersSection.tsx';
 
 const NAV_ITEMS: Array<{
   id: NavSection;
@@ -714,6 +715,9 @@ function ConsoleWorkspace() {
 
 function UserActivityPortal() {
   const { user, logout } = useAuth();
+  const [activeTab, setActiveTab] = useState<'devices' | 'activity'>('devices');
+  const [activeVncDevice, setActiveVncDevice] = useState<Device | null>(null);
+  const [peerStatsVersion, setPeerStatsVersion] = useState(0);
   const [pwdModalOpen, setPwdModalOpen] = useState(false);
   const [currentPwd, setCurrentPwd] = useState('');
   const [newPwd, setNewPwd] = useState('');
@@ -770,7 +774,9 @@ function UserActivityPortal() {
           <BrandMark className="h-6.5 w-6.5 shrink-0" variant="dark" />
           <div className="min-w-0 leading-tight">
             <h1 className="truncate text-[16px] sm:text-[17px] font-bold tracking-tight text-white">
-              Дескпорт · Моя активность
+              {activeTab === 'devices'
+                ? 'Дескпорт · Компьютеры'
+                : 'Дескпорт · Моя активность'}
             </h1>
             <div className="hidden truncate text-[11px] text-[#b9d4ee] sm:block">
               Личный кабинет · ОАО «Уралтрубпром»
@@ -810,9 +816,53 @@ function UserActivityPortal() {
         </div>
       </header>
 
+      <div className="border-b border-slate-200 bg-white">
+        <div className="mx-auto flex w-full max-w-[1440px] items-center gap-2 px-4 sm:px-6">
+          <button
+            type="button"
+            onClick={() => setActiveTab('devices')}
+            className={`inline-flex items-center gap-2 border-b-2 px-3 py-3 text-sm font-medium transition-colors whitespace-nowrap ${
+              activeTab === 'devices'
+                ? 'border-[#0052a5] text-[#0052a5]'
+                : 'border-transparent text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <Monitor className="h-4 w-4" />
+            Доступные компьютеры
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('activity')}
+            className={`inline-flex items-center gap-2 border-b-2 px-3 py-3 text-sm font-medium transition-colors whitespace-nowrap ${
+              activeTab === 'activity'
+                ? 'border-[#0052a5] text-[#0052a5]'
+                : 'border-transparent text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <BarChart3 className="h-4 w-4" />
+            Моя активность
+          </button>
+        </div>
+      </div>
+
       <main className="corp-workspace mx-auto w-full max-w-[1440px] flex-1 px-4 py-6 sm:px-6">
-        <ActivityDashboard user={user} initialScope="self" />
+        {activeTab === 'devices' ? (
+          <UserPeersSection
+            onConnectPeer={(device) => setActiveVncDevice(device)}
+            onNotify={(msg) => setToast(msg)}
+            refreshTrigger={peerStatsVersion}
+          />
+        ) : (
+          <ActivityDashboard user={user} initialScope="self" />
+        )}
       </main>
+
+      <VncViewerModal
+        device={activeVncDevice}
+        onClose={() => setActiveVncDevice(null)}
+        onSessionChanged={() => setPeerStatsVersion((v) => v + 1)}
+        onFavoriteChanged={() => setPeerStatsVersion((v) => v + 1)}
+      />
 
       <Modal
         open={pwdModalOpen}
