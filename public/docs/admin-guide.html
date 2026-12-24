@@ -677,11 +677,12 @@
     <div class="topbar-brand">
       <div class="topbar-logo">Д</div>
       <div>
-        <div class="topbar-title">Дескпорт — Руководство администратора</div>
+        <div class="topbar-title">Дескпорт v2.0.0 — Руководство администратора</div>
         <div class="topbar-sub">ОАО «Уральский трубный завод» · Полное описание интерфейса и настроек</div>
       </div>
     </div>
     <div class="topbar-actions">
+      <a href="/docs/user-guide.html" class="btn btn-ghost">Инструкция пользователя</a>
       <a href="/" class="btn btn-ghost">← В консоль</a>
       <button type="button" class="btn btn-primary" onclick="window.print()">Печать / PDF</button>
     </div>
@@ -708,14 +709,15 @@
 
     <main>
       <div class="hero corp-ribbed">
-        <h1>Администрирование и настройка «Дескпорт»</h1>
-        <p>Наглядное руководство по каждому разделу веб-консоли, настольного клиента и хост-агента. Все схемы интерфейса соответствуют актуальной версии без устаревших модулей — с пронумерованными пояснениями для каждой настройки, чекбокса и переменной окружения.</p>
+        <h1>Администрирование и настройка «Дескпорт» v2.0.0</h1>
+        <p>Наглядное руководство по каждому разделу веб-консоли, настольного клиента и хост-агента. Все схемы интерфейса соответствуют актуальной версии v2.0.0 — с поддержкой двух мониторов, адаптивного сжатия, телеметрии потока, автопереподключения (60 с), быстрых действий и подробными пояснениями настроек.</p>
         <div class="hero-meta">
+          <span class="hero-tag">Дескпорт v2.0.0</span>
           <span class="hero-tag">RFB 3.8 + TLS 1.3</span>
           <span class="hero-tag">Порт агента: TCP 5950</span>
           <span class="hero-tag">Тикеты: HMAC TTL 60 с</span>
           <span class="hero-tag">PostgreSQL Append-Only Audit</span>
-          <span class="hero-tag">Буфер файлов (RFB 249)</span>
+          <span class="hero-tag">Tight / JPEG / Zlib + RFB 249</span>
         </div>
       </div>
 
@@ -788,10 +790,10 @@
           <table class="exp-tbl">
             <thead><tr><th style="width:220px">Компонент</th><th>За что отвечает</th></tr></thead>
             <tbody>
-              <tr><td><strong>Сервер «Дескпорт»</strong></td><td>Хранит пользователей, компьютеры, группы, политики и аудит в PostgreSQL. Выдаёт одноразовые тикеты и проксирует веб-сессии через <code>/ws/vnc</code>.</td></tr>
-              <tr><td><strong>Хост-агент</strong></td><td>Лёгкая служба (Go, без внешних зависимостей), устанавливается на управляемые ПК. Раз в минуту шлёт <code>heartbeat</code> на сервер и принимает VNC-сессии по TLS 1.3 на порту <code>5950</code>.</td></tr>
-              <tr><td><strong>Настольный клиент</strong></td><td>Программа оператора под Windows/Linux. Даёт вкладки сессий, выбор мониторов, сжатие JPEG для медленных каналов и двустороннюю передачу файлов через буфер обмена.</td></tr>
-              <tr><td><strong>Веб-консоль</strong></td><td>Администрирование прав и подключение из браузера (<code>noVNC</code>) без установки клиента. Поддерживает текстовый буфер, выбор качества и режим «Только просмотр».</td></tr>
+              <tr><td><strong>Сервер «Дескпорт»</strong></td><td>Хранит пользователей, компьютеры, группы, политики и аудит в PostgreSQL. Выдаёт одноразовые тикеты (HMAC-SHA256, 60 с), отправляет Wake-on-LAN и проксирует веб-сессии через <code>/ws/vnc</code> (с контролем прав и фильтрацией RFB <code>249</code>).</td></tr>
+              <tr><td><strong>Хост-агент</strong></td><td>Лёгкая служба (Go, без внешних зависимостей), устанавливается на управляемые ПК. Раз в минуту шлёт <code>heartbeat</code> на сервер, принимает VNC-сессии по TLS 1.3 на порту <code>5950</code>, использует Tight Solid Fill (<code>0x80</code>), Tight JPEG (<code>0x90</code>), <code>dpEncJPEG</code> (<code>-1000</code>), <code>dpEncZlib</code> (<code>-1001</code>) и пропуск неизменившихся кадров (Win32 diff-capture).</td></tr>
+              <tr><td><strong>Настольный клиент</strong></td><td>Программа оператора под Windows/Linux. Работает напрямую с хост-агентом по TLS 1.3 (получая от сервера только тикет авторизации): вкладки сессий, избранное (<code>★</code>), недавние, поиск <code>Ctrl+K</code>, выбор мониторов и «Все мониторы», 3 режима масштабирования с панорамированием за курсором, телеметрия (<code>FPS · КБ/с · кодек · RTT</code>), быстрые действия, ввод Unicode, снимок PNG, автопереподключение 60 с и двусторонний буфер файлов.</td></tr>
+              <tr><td><strong>Веб-консоль</strong></td><td>Администрирование прав и подключение из браузера (<code>noVNC</code>) без установки клиента: компактная адаптивная панель (<code>1024px+</code>), выбор мониторов и «Все мониторы», пресеты качества, 3 режима масштаба с панорамированием, быстрые действия (блокировка, приватность на Windows, перезагрузка по праву <code>canRestart</code>), ввод текста, горячие клавиши, снимок PNG, телеметрия потока, текстовый буфер и автопереподключение 60 с.</td></tr>
             </tbody>
           </table>
         </div>
@@ -1077,7 +1079,7 @@
               <tr><td><span class="pin">10</span></td><td><strong>Отпечаток TLS (SHA-256)</strong></td><td><strong>Pinning сертификата:</strong> если заполнен, сервер и клиент при каждом подключении строго сверяют отпечаток TLS-сертификата хост-агента и отклоняют соединение при несовпадении (защита от подмены узла в сети).</td></tr>
             </tbody>
           </table>
-          <div class="tip"><strong>Кнопка «Подключиться»</strong> в строке таблицы открывает веб-сессию через <code>/ws/vnc</code>. Для передачи файлов через буфер обмена и переключения нескольких мониторов используйте настольный клиент «Дескпорт».</div>
+          <div class="tip"><strong>Кнопка «Подключиться»</strong> открывает веб-сессию через <code>/ws/vnc</code> (с поддержкой выбора мониторов, режима «Все мониторы», масштаба «По высоте» и быстрых действий). Кнопка <strong>«Разбудить» (Wake-on-LAN)</strong> отправляет magic-пакет на MAC-адрес выключенного ПК. Для прямого канала TLS 1.3 и двусторонней передачи файлов через буфер обмена используйте настольный клиент «Дескпорт».</div>
         </div>
       </section>
 
@@ -1294,7 +1296,7 @@
           <span class="sec-path">dist-clients/* · /ws/vnc</span>
         </div>
         <div class="sec-body">
-          <p class="sec-lead">Настольный клиент открывается единым окном с вкладками в корпоративном стиле ОАО «Уралтрубпром». При входе можно сохранить пароль (шифруется AES-256-GCM локально) для автоматического входа сразу в список компьютеров.</p>
+          <p class="sec-lead">Настольный клиент открывается единым окном с вкладками и подключается к хост-агенту <strong>напрямую по TLS 1.3</strong> (получая от сервера только одноразовый тикет на 60 с). При входе можно сохранить пароль (шифруется AES-256-GCM локально) для автоматического входа сразу в список компьютеров.</p>
           <div class="mock-frame">
             <div class="viewer-tabbar corp-ribbed">
               <div class="viewer-tabs">
@@ -1307,26 +1309,30 @@
               </div>
             </div>
             <div class="viewer-toolbar">
-              <div style="display:flex;align-items:center;gap:8px">
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
                 <span class="badge b-ok">Подключено (1920×1080)</span>
+                <span class="badge b-blue" style="font-family:ui-monospace,monospace">18.4 FPS · 245 КБ/с · jpeg</span>
                 <span class="vtool-btn"><span class="pin">2</span> Все мониторы ▾</span>
-                <span class="vtool-btn"><span class="pin">3</span> JPEG (среднее) ▾</span>
+                <span class="vtool-btn"><span class="pin">3</span> Среднее (JPEG 75) ▾</span>
               </div>
-              <div style="display:flex;align-items:center;gap:6px">
-                <span class="vtool-btn"><span class="pin">4</span> Просмотр</span>
-                <span class="vtool-btn"><span class="pin">5</span> Вписать</span>
-                <span class="vtool-btn"><span class="pin">6</span> Ctrl+Alt+Del</span>
-                <span class="vtool-btn active"><span class="pin">7</span> Буфер файлов <span style="background:#fff;color:#04254a;padding:0 5px;border-radius:10px;font-size:9.5px">2</span></span>
+              <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
+                <span class="vtool-btn"><span class="pin">4</span> Режим: Управление</span>
+                <span class="vtool-btn"><span class="pin">5</span> По высоте ▾</span>
+                <span class="vtool-btn"><span class="pin">6</span> Текст</span>
+                <span class="vtool-btn"><span class="pin">6</span> Клавиши… ▾</span>
+                <span class="vtool-btn"><span class="pin">7</span> Действия</span>
+                <span class="vtool-btn">Снимок</span>
+                <span class="vtool-btn active"><span class="pin">8</span> Файлы <span style="background:#fff;color:#04254a;padding:0 5px;border-radius:10px;font-size:9.5px">2</span></span>
               </div>
             </div>
             <div class="viewer-stage">
               <div style="text-align:center;opacity:0.8">
-                Удалённый рабочий стол (RFB 3.8 поверх TLS 1.3)<br/>
-                <span style="font-size:10.5px;color:#5ec2f2">Перетащите файлы прямо в это окно или нажмите Ctrl+V, чтобы скопировать их в буфер обмена удалённого ПК</span>
+                Удалённый рабочий стол (RFB 3.8 поверх прямого TLS 1.3)<br/>
+                <span style="font-size:10.5px;color:#5ec2f2">В режимах «По высоте» и «1:1» экран плавно двигается за курсором без полос прокрутки · При обрыве связи — автоповтор 60 с</span>
               </div>
               <div class="viewer-popover">
                 <div style="font-weight:700;color:#fff;margin-bottom:6px;display:flex;justify-content:space-between">
-                  <span>Буфер файлов (ПК)</span><span style="color:#5ec2f2">2 файла</span>
+                  <span>Файлы через буфер обмена</span><span style="color:#5ec2f2">2 файла</span>
                 </div>
                 <div style="display:flex;gap:4px;margin-bottom:7px">
                   <span class="vtool-btn active" style="flex:1;justify-content:center">Отправить</span>
@@ -1341,18 +1347,20 @@
             </div>
           </div>
           <table class="exp-tbl">
-            <thead><tr><th style="width:42px">№</th><th style="width:220px">Элемент управления</th><th>За что отвечает</th></tr></thead>
+            <thead><tr><th style="width:42px">№</th><th style="width:225px">Элемент управления</th><th>За что отвечает</th></tr></thead>
             <tbody>
-              <tr><td><span class="pin">1</span></td><td><strong>Вкладка «Компьютеры» и вкладки сессий</strong></td><td>Позволяет держать открытыми несколько удалённых ПК одновременно. Поиск в списке работает по ФИО, IP, имени хоста, ID и инвентарному номеру.</td></tr>
-              <tr><td><span class="pin">2</span></td><td><strong>Выбор монитора</strong></td><td>Появляется, если на удалённом ПК подключено 2+ экрана: можно смотреть все сразу (<em>Все мониторы</em>) или переключиться на конкретный дисплей.</td></tr>
-              <tr><td><span class="pin">3</span></td><td><strong>Качество изображения</strong></td><td><code>Raw (максимум)</code> — без потерь для быстрой LAN; режимы <code>JPEG</code> (высокое / среднее / эконом) снижают трафик в 5–15 раз на медленных каналах и VPN.</td></tr>
-              <tr><td><span class="pin">4</span></td><td><strong>Просмотр / Управление</strong></td><td>Временно блокирует отправку мыши и клавиатуры (режим наблюдения). Если право управления запрещено матрицей, кнопка заблокирована в режиме просмотра.</td></tr>
-              <tr><td><span class="pin">5</span></td><td><strong>Вписать / Масштаб 1:1</strong></td><td>Подгоняет удалённый экран под размер окна или показывает в оригинальном разрешении с прокруткой.</td></tr>
-              <tr><td><span class="pin">6</span></td><td><strong>Ctrl+Alt+Del</strong></td><td>Отправляет системную комбинацию на удалённый ПК (доступна только в режиме управления).</td></tr>
-              <tr><td><span class="pin">7</span></td><td><strong>Буфер файлов (RFB 249)</strong></td><td>Двусторонняя передача файлов через буфер обмена ОС (до 512 МБ/файл, до 50 файлов за раз):<br/>• <strong>На ПК:</strong> кнопка <em>«Отправить»</em>, перетаскивание мышью (Drag &amp; Drop) на экран или вставка <code>Ctrl+V</code> — на удалённом ПК файлы сразу попадают в буфер обмена (нажмите <code>Ctrl+V</code> в Проводнике/папке).<br/>• <strong>С ПК:</strong> скопируйте файлы на удалённом ПК (<code>Ctrl+C</code>), счётчик на кнопке обновится автоматически — нажмите <em>«Скачать из буфера ПК»</em>.</td></tr>
+              <tr><td><span class="pin">1</span></td><td><strong>Вкладка «Компьютеры» и сессии</strong></td><td>Несколько одновременных вкладок ПК, фильтры <em>«Все» / «Избранные» (★) / «Недавние»</em>, мгновенный поиск по <code>Ctrl+K</code> (ФИО, IP, хост, ID, инв. №). На Linux доступна кнопка создания ярлыка в меню приложений.</td></tr>
+              <tr><td><span class="pin">2</span></td><td><strong>Выбор монитора (веб и десктоп)</strong></td><td>При 2+ дисплеях позволяет выбрать конкретный экран или режим <em>«Все мониторы»</em> (динамическая перестройка <code>DesktopSize -223</code> без обрыва сессии).</td></tr>
+              <tr><td><span class="pin">3</span></td><td><strong>Качество и телеметрия потока</strong></td><td>Десктоп: <em>Высокое (без потерь)</em>, <em>Среднее (JPEG 75)</em>, <em>Эконом (JPEG 45)</em>, <em>Мин. трафик (JPEG 22)</em>. Веб: <em>Высокое</em>, <em>Среднее</em>, <em>Эконом</em>. Настройки качества и масштаба запоминаются для каждого ПК. При перегрузке канала включается автоподстройка (янтарный бейдж <code>adaptive</code>).</td></tr>
+              <tr><td><span class="pin">4</span></td><td><strong>Режим: Управление / Просмотр</strong></td><td>Локальное переключение в режим наблюдения без отправки ввода. Если право управления запрещено матрицей, кнопка заблокирована в режиме просмотра.</td></tr>
+              <tr><td><span class="pin">5</span></td><td><strong>Масштаб (По окну / По высоте / 1:1)</strong></td><td>В режимах <em>«По высоте»</em> и <em>«1:1»</em> экран плавно смещается вслед за движением курсора без полос прокрутки (удобно на двухмониторных ПК).</td></tr>
+              <tr><td><span class="pin">6</span></td><td><strong>Текст (Unicode) и «Клавиши…»</strong></td><td><em>«Текст»</em> безопасно вводит кириллицу и пароли до 1024 символов (в том числе на экране входа и UAC). Меню <em>«Клавиши…»</em>: <code>Ctrl+Alt+Del</code>, <code>Alt+Tab</code>, <code>Ctrl+Shift+Esc</code>, <code>Win</code>, <code>Win+R</code>, <code>Win+D</code>.</td></tr>
+              <tr><td><span class="pin">7</span></td><td><strong>Быстрые действия и снимок PNG</strong></td><td><em>«Заблокировать экран»</em>, <em>«Режим приватности»</em> (блокировка локального ввода — только Windows), <em>«Перезагрузить ПК»</em> (с двойным подтверждением, требует права <code>canRestart</code>). Кнопка <em>«Снимок»</em> сохраняет текущий кадр в PNG.</td></tr>
+              <tr><td><span class="pin">8</span></td><td><strong>Файлы через буфер (RFB 249)</strong></td><td>Двусторонняя передача файлов в настольном клиенте (до 512 МБ/файл, до 50 файлов за раз): кнопка <em>«Отправить»</em>, Drag &amp; Drop в окно, <code>Ctrl+V</code> или скачивание скопированных на ПК файлов (<code>Ctrl+C</code> → <em>«Скачать из буфера ПК»</em>).</td></tr>
             </tbody>
           </table>
-          <div class="tip warn"><strong>Требования для буфера файлов на удалённом ПК:</strong><br/>• <strong>Windows:</strong> работает штатно через <code>CF_HDROP</code> и общий каталог <code>%PUBLIC%\DeskportClipboard</code> (чтобы файлы из службы Session 0 были доступны пользователю Session 1+).<br/>• <strong>Linux:</strong> должен быть установлен пакет <code>xclip</code> (для X11) или <code>wl-clipboard</code> (для Wayland).<br/>• <strong>Права:</strong> в матрице доступа для пары «оператор → группа ПК» должны быть включены оба флажка — <em>«Передача файлов»</em> и <em>«Общий буфер обмена»</em>.</div>
+          <div class="tip"><strong>Автопереподключение (60 с):</strong> при неожиданном обрыве сети или перезагрузке агента оба клиента (веб и десктоп) автоматически пытаются восстановить сессию в течение 1 минуты с обратным отсчётом и кнопкой немедленного повтора.</div>
+          <div class="tip warn"><strong>Особенности платформ (Windows / Linux):</strong><br/>• <strong>Windows:</strong> полный функционал — захват экрана Win32/GDI с пропуском неизменившихся кадров, несколько мониторов, блокировка локального ввода (режим приватности), UAC/Winlogon, передача файлов через <code>CF_HDROP</code> и <code>%PUBLIC%\DeskportClipboard</code>.<br/>• <strong>Linux:</strong> системные команды <code>loginctl</code>/<code>xdg-screensaver</code> (блокировка), <code>systemctl</code>/<code>shutdown</code> (перезагрузка), <code>zenity</code>/<code>kdialog</code>/<code>xmessage</code> (запрос подтверждения) и <code>wl-copy</code>/<code>xclip</code> (буфер файлов) уже подключены; встроенный захват экрана и ввод на Linux-агенте (<code>desktop_other.go</code>) в текущей версии работает как заглушка, а блокировка локального ввода поддерживается только на Windows.</div>
         </div>
       </section>
 
@@ -1383,9 +1391,12 @@ docker compose -f server-build/docker-compose.prod.yml logs --tail=50 deskport-s
               <tr><td><strong>«Отпечаток TLS-сертификата не совпал»</strong></td><td>Агент переустанавливался и сгенерировал новый сертификат. Обновите поле SHA-256 в карточке ПК или очистите его.</td></tr>
               <tr><td><strong>«Тикет недействителен или срок истёк»</strong></td><td>Время жизни тикета 60 с; проверьте, что на сервере задан постоянный <code>DESKPORT_TICKET_SECRET</code> (при пустом значении он меняется при каждом рестарте сервера).</td></tr>
               <tr><td><strong>Вместо подключения всплывает запрос на ПК</strong></td><td>В настройках группы ПК снята галочка <em>«Тихий режим»</em> либо в ячейке матрицы включено <em>«Требовать подтверждение»</em>.</td></tr>
+              <tr><td><strong>Кнопка перезагрузки скрыта или возвращает 403</strong></td><td>Включите право <em>«Удалённая перезагрузка»</em> (<code>canRestart</code>) для нужной ячейки в «Матрице доступа».</td></tr>
+              <tr><td><strong>На Linux не срабатывает режим приватности</strong></td><td>Блокировка локального ввода пользователя поддерживается только на Windows.</td></tr>
               <tr><td><strong>На Linux не вставляются файлы из буфера</strong></td><td>Установите <code>xclip</code> (X11) или <code>wl-clipboard</code> (Wayland) на удалённом Linux-ПК и проверьте права в матрице (<em>Передача файлов</em> + <em>Буфер обмена</em>).</td></tr>
             </tbody>
           </table>
+          <div class="tip"><strong>Инструкция для операторов:</strong> отдельную краткую памятку по подключению, горячим клавишам, обмену файлами и режимам экрана можно передать пользователям по адресу <code>/docs/user-guide.html</code>.</div>
         </div>
       </section>
     </main>

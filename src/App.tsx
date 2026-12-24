@@ -261,13 +261,22 @@ function ConsoleWorkspace() {
           </div>
           <div className="mt-3 flex flex-col gap-1.5">
             <a
-              href="/docs/admin-guide.html"
+              href="/docs/user-guide.html"
               target="_blank"
               rel="noopener noreferrer"
               className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-[#234e80] bg-[#072b54] px-3 py-1.5 text-xs font-medium text-[#cfe6fc] transition-colors hover:bg-[#11427b] hover:text-white whitespace-nowrap"
             >
               <BookOpen className="h-3.5 w-3.5" />
-              Инструкция
+              Инструкция пользователя
+            </a>
+            <a
+              href="/docs/admin-guide.html"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-[#234e80] bg-[#072b54]/70 px-3 py-1.5 text-xs font-medium text-[#b9d4ee] transition-colors hover:bg-[#11427b] hover:text-white whitespace-nowrap"
+            >
+              <FileText className="h-3.5 w-3.5" />
+              Руководство админа
             </a>
             {user?.accountType !== 'env_admin' && (
               <button
@@ -343,14 +352,24 @@ function ConsoleWorkspace() {
                 {user?.username}
               </div>
               <a
-                href="/docs/admin-guide.html"
+                href="/docs/user-guide.html"
                 target="_blank"
                 rel="noopener noreferrer"
                 onClick={() => setMobileMenuOpen(false)}
                 className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-[#234e80] bg-[#072b54] px-3 py-2 text-xs font-medium text-[#cfe6fc]"
               >
                 <BookOpen className="h-3.5 w-3.5" />
-                Инструкция
+                Инструкция пользователя
+              </a>
+              <a
+                href="/docs/admin-guide.html"
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => setMobileMenuOpen(false)}
+                className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-[#234e80] bg-[#072b54]/70 px-3 py-2 text-xs font-medium text-[#b9d4ee]"
+              >
+                <FileText className="h-3.5 w-3.5" />
+                Руководство админа
               </a>
               {user?.accountType !== 'env_admin' && (
                 <button

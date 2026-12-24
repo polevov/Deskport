@@ -332,6 +332,25 @@ export function LoginScreen() {
         <p className="mt-5 text-center text-xs text-[#64809e]">
           ОАО «Уралтрубпром» · Уральский трубный завод
         </p>
+        <div className="mt-2 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs">
+          <a
+            href="/docs/user-guide.html"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="font-medium text-[#0b66b8] hover:underline"
+          >
+            Инструкция пользователя
+          </a>
+          <span className="text-[#b8cce0]" aria-hidden="true">·</span>
+          <a
+            href="/docs/admin-guide.html"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="font-medium text-[#546e8a] hover:text-[#0b66b8] hover:underline"
+          >
+            Руководство администратора
+          </a>
+        </div>
       </main>
 
       <div className="h-6" aria-hidden="true" />

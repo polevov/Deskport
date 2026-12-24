@@ -1,0 +1,602 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Дескпорт — Инструкция пользователя</title>
+  <link rel="icon" href="/favicon.ico" />
+  <style>
+    :root {
+      --navy-deep: #07182f;
+      --navy: #04254a;
+      --navy-mid: #0a4c8d;
+      --blue: #1187d4;
+      --blue-dark: #0c72b8;
+      --accent: #0052a5;
+      --sky: #5ec2f2;
+      --bg: #f1f6fb;
+      --card: #ffffff;
+      --line: #d4e2f0;
+      --line-soft: #e6eef7;
+      --text: #0f243d;
+      --muted: #526982;
+      --ok: #047857;
+      --ok-bg: #ecfdf5;
+      --warn: #b45309;
+      --warn-bg: #fffbeb;
+      --err: #b91c1c;
+      --err-bg: #fef2f2;
+      --pin: #dc2626;
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.55;
+      font-size: 14px;
+    }
+
+    .corp-ribbed {
+      background:
+        repeating-linear-gradient(
+          90deg,
+          rgba(255,255,255,0.03) 0px,
+          rgba(255,255,255,0.03) 2px,
+          rgba(0,0,0,0.06) 2px,
+          rgba(0,0,0,0.06) 5px
+        ),
+        linear-gradient(120deg, #07182f 0%, #052c57 48%, #0a4c8d 100%);
+    }
+
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      height: 58px;
+      color: #fff;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 24px;
+      border-bottom: 1px solid rgba(94,194,242,0.22);
+      box-shadow: 0 2px 12px rgba(4,37,74,0.25);
+    }
+    .topbar-brand { display: flex; align-items: center; gap: 12px; }
+    .topbar-logo {
+      width: 30px;
+      height: 30px;
+      border-radius: 7px;
+      background: linear-gradient(135deg, #1187d4, #0c72b8);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 800;
+      font-size: 15px;
+      color: #fff;
+      box-shadow: inset 0 1px 0 rgba(255,255,255,0.3);
+    }
+    .topbar-title { font-size: 16px; font-weight: 700; letter-spacing: -0.01em; line-height: 1.15; }
+    .topbar-sub { font-size: 11px; color: var(--sky); }
+    .topbar-actions { display: flex; align-items: center; gap: 10px; }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 34px;
+      padding: 0 14px;
+      border-radius: 7px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      text-decoration: none;
+      border: 1px solid transparent;
+      white-space: nowrap;
+    }
+    .btn-primary { background: linear-gradient(180deg, var(--blue), var(--blue-dark)); color: #fff; border-color: #0b66a8; }
+    .btn-ghost { background: rgba(255,255,255,0.1); color: #e8f3fd; border-color: rgba(255,255,255,0.22); }
+    .btn:hover { filter: brightness(1.06); }
+
+    .layout {
+      max-width: 1360px;
+      margin: 0 auto;
+      display: grid;
+      grid-template-columns: 260px minmax(0, 1fr);
+      gap: 24px;
+      padding: 24px;
+    }
+
+    .toc {
+      position: sticky;
+      top: 82px;
+      align-self: start;
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      overflow: hidden;
+      box-shadow: 0 2px 8px rgba(4,37,74,0.05);
+    }
+    .toc-head {
+      background: var(--navy);
+      color: #fff;
+      padding: 12px 16px;
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.03em;
+      text-transform: uppercase;
+    }
+    .toc-list { list-style: none; margin: 0; padding: 8px; }
+    .toc-list a {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 10px;
+      border-radius: 7px;
+      color: var(--text);
+      text-decoration: none;
+      font-size: 12.5px;
+      font-weight: 500;
+      transition: background 0.15s;
+    }
+    .toc-list a:hover { background: #e9f2fc; color: var(--accent); }
+    .toc-num {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 20px;
+      height: 20px;
+      border-radius: 50%;
+      background: #e6eff9;
+      color: var(--navy);
+      font-size: 10.5px;
+      font-weight: 700;
+      flex-shrink: 0;
+    }
+
+    main { display: flex; flex-direction: column; gap: 22px; min-width: 0; }
+
+    .hero {
+      border-radius: 14px;
+      color: #fff;
+      padding: 28px 32px;
+      box-shadow: 0 6px 24px rgba(4,37,74,0.16);
+    }
+    .hero h1 { margin: 0 0 8px; font-size: 26px; font-weight: 800; letter-spacing: -0.02em; }
+    .hero p { margin: 0; max-width: 780px; color: #d6e9fb; font-size: 14px; }
+    .hero-meta { margin-top: 16px; display: flex; flex-wrap: wrap; gap: 10px; }
+    .hero-tag {
+      background: rgba(255,255,255,0.12);
+      border: 1px solid rgba(94,194,242,0.3);
+      padding: 4px 10px;
+      border-radius: 6px;
+      font-size: 11.5px;
+      color: #e8f4ff;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+
+    section.guide-sec {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      overflow: hidden;
+      box-shadow: 0 2px 10px rgba(4,37,74,0.04);
+      scroll-margin-top: 78px;
+    }
+    .sec-head {
+      background: var(--navy);
+      color: #fff;
+      padding: 13px 22px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .sec-head h2 { margin: 0; font-size: 16px; font-weight: 700; display: flex; align-items: center; gap: 10px; }
+    .sec-idx {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 24px;
+      height: 24px;
+      border-radius: 6px;
+      background: var(--blue);
+      font-size: 12px;
+      font-weight: 800;
+    }
+    .sec-sub { font-size: 11.5px; color: var(--sky); }
+    .sec-body { padding: 20px 22px 24px; }
+    .sec-lead { margin: 0 0 14px; color: var(--muted); font-size: 13.5px; }
+
+    .pin {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 20px;
+      height: 20px;
+      border-radius: 50%;
+      background: var(--pin);
+      color: #fff;
+      font-size: 11px;
+      font-weight: 800;
+      box-shadow: 0 2px 6px rgba(185,28,28,0.45), 0 0 0 2px #fff;
+      vertical-align: middle;
+      flex-shrink: 0;
+    }
+
+    .steps {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 12px;
+      margin: 12px 0 6px;
+    }
+    .step-card {
+      background: #f8fbff;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 14px;
+    }
+    .step-card-num {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 22px;
+      height: 22px;
+      border-radius: 6px;
+      background: var(--accent);
+      color: #fff;
+      font-size: 11px;
+      font-weight: 800;
+      margin-bottom: 8px;
+    }
+    .step-card h3 { margin: 0 0 4px; font-size: 13.5px; color: var(--navy); }
+    .step-card p { margin: 0; font-size: 12.5px; color: var(--muted); }
+
+    .exp-tbl {
+      width: 100%;
+      border-collapse: collapse;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      overflow: hidden;
+      font-size: 12.5px;
+    }
+    .exp-tbl th {
+      background: #eef4fb;
+      color: var(--navy);
+      padding: 9px 12px;
+      text-align: left;
+      font-size: 11.5px;
+      font-weight: 700;
+      border-bottom: 1px solid var(--line);
+    }
+    .exp-tbl td {
+      padding: 9px 12px;
+      border-bottom: 1px solid var(--line-soft);
+      vertical-align: top;
+    }
+    .exp-tbl tr:last-child td { border-bottom: none; }
+    code, kbd {
+      background: #eef3f8;
+      border: 1px solid #d4e0ec;
+      padding: 1px 6px;
+      border-radius: 4px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 11.5px;
+      color: var(--navy);
+      white-space: nowrap;
+    }
+
+    .badge { display: inline-block; padding: 2px 7px; border-radius: 4px; font-size: 10.5px; font-weight: 700; white-space: nowrap; }
+    .b-ok { background: var(--ok-bg); color: var(--ok); }
+    .b-warn { background: var(--warn-bg); color: var(--warn); }
+    .b-blue { background: #e8f3fd; color: var(--accent); }
+    .b-gray { background: #f1f5f9; color: #475569; }
+
+    .mock-frame {
+      border: 1px solid #b9cde2;
+      border-radius: 10px;
+      overflow: hidden;
+      background: #0b1626;
+      box-shadow: 0 6px 18px rgba(4,37,74,0.1);
+      margin: 0 0 16px;
+      font-size: 12px;
+    }
+    .mock-bar {
+      background: var(--navy);
+      color: #fff;
+      padding: 9px 12px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      border-bottom: 1px solid #163b64;
+    }
+    .vtool {
+      padding: 4px 9px;
+      border-radius: 5px;
+      border: 1px solid #2b5482;
+      background: #0b335f;
+      color: #e6f2ff;
+      font-size: 11px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      white-space: nowrap;
+    }
+    .vtool.active { background: var(--blue); border-color: #46a8ea; color: #fff; }
+    .vtool.danger { background: #dc2626; border-color: #b91c1c; color: #fff; }
+
+    .tip {
+      margin-top: 14px;
+      padding: 11px 14px;
+      border-radius: 8px;
+      border-left: 4px solid var(--blue);
+      background: #edf5fd;
+      font-size: 12.5px;
+      color: #163759;
+    }
+    .tip.warn { border-left-color: #d97706; background: #fffbeb; color: #78350f; }
+
+    .faq-item { border-bottom: 1px solid var(--line-soft); padding: 11px 0; }
+    .faq-item:last-child { border-bottom: none; padding-bottom: 0; }
+    .faq-q { font-weight: 700; color: var(--navy); margin-bottom: 4px; }
+    .faq-a { color: var(--muted); font-size: 13px; }
+
+    @media (max-width: 1024px) {
+      .layout { grid-template-columns: 1fr; }
+      .toc { position: static; }
+    }
+    @media print {
+      .topbar, .toc { display: none !important; }
+      .layout { display: block; padding: 0; max-width: none; }
+      body { background: #fff; }
+      section.guide-sec { break-inside: avoid; box-shadow: none; margin-bottom: 14px; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar corp-ribbed">
+    <div class="topbar-brand">
+      <div class="topbar-logo">Д</div>
+      <div>
+        <div class="topbar-title">Дескпорт v2.0.0 — Инструкция пользователя</div>
+        <div class="topbar-sub">ОАО «Уральский трубный завод» · Памятка оператора удалённого доступа</div>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <a href="/docs/admin-guide.html" class="btn btn-ghost">Руководство админа</a>
+      <a href="/" class="btn btn-ghost">← В консоль</a>
+      <button type="button" class="btn btn-primary" onclick="window.print()">Печать / PDF</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <nav class="toc" aria-label="Содержание инструкции">
+      <div class="toc-head">Содержание</div>
+      <ul class="toc-list">
+        <li><a href="#start"><span class="toc-num">1</span>Быстрый старт и вход</a></li>
+        <li><a href="#list"><span class="toc-num">2</span>Список ПК и поиск</a></li>
+        <li><a href="#screen"><span class="toc-num">3</span>Мониторы и масштаб</a></li>
+        <li><a href="#quality"><span class="toc-num">4</span>Качество и скорость</a></li>
+        <li><a href="#input"><span class="toc-num">5</span>Управление, текст и клавиши</a></li>
+        <li><a href="#actions"><span class="toc-num">6</span>Действия с удалённым ПК</a></li>
+        <li><a href="#files"><span class="toc-num">7</span>Файлы и буфер обмена</a></li>
+        <li><a href="#reconnect"><span class="toc-num">8</span>Обрыв связи и FAQ</a></li>
+      </ul>
+    </nav>
+
+    <main>
+      <div class="hero corp-ribbed">
+        <h1>Работа в системе удалённого доступа «Дескпорт»</h1>
+        <p>Пошаговая инструкция для сотрудников техподдержки, инженеров и операторов. Подходит как для настольного клиента «Дескпорт» (Windows / Linux), так и для подключения через браузер.</p>
+        <div class="hero-meta">
+          <span class="hero-tag">Дескпорт v2.0.0</span>
+          <span class="hero-tag">Два монитора и «Все мониторы»</span>
+          <span class="hero-tag">Автопереподключение 60 с</span>
+          <span class="hero-tag">Файлы до 512 МБ (десктоп)</span>
+        </div>
+      </div>
+
+      <!-- 1. START -->
+      <section id="start" class="guide-sec">
+        <div class="sec-head">
+          <h2><span class="sec-idx">1</span>Быстрый старт и вход</h2>
+          <span class="sec-sub">Веб и настольный клиент</span>
+        </div>
+        <div class="sec-body">
+          <p class="sec-lead">Получите адрес сервера, логин и пароль у администратора. Выберите удобный способ работы:</p>
+          <div class="steps">
+            <div class="step-card">
+              <div class="step-card-num">A</div>
+              <h3>Настольный клиент (рекомендуется)</h3>
+              <p>Запустите <strong>Дескпорт</strong> на своём ПК. Работает быстрее за счёт прямого шифрованного подключения к компьютеру (TLS 1.3), поддерживает вкладки нескольких сессий, избранное и передачу файлов через буфер обмена.</p>
+            </div>
+            <div class="step-card">
+              <div class="step-card-num">B</div>
+              <h3>Веб-консоль в браузере</h3>
+              <p>Откройте адрес сервера в современном браузере, войдите под своей учётной записью, выберите компьютер и нажмите <strong>«Подключиться»</strong>. Ничего устанавливать не нужно.</p>
+            </div>
+          </div>
+          <div class="tip"><strong>Удобный вход в настольном клиенте:</strong> включите флажок <em>«Запомнить пароль»</em> — при следующем запуске клиент войдёт автоматически (пароль хранится в зашифрованном виде). Чтобы удалить сохранённый пароль, нажмите ссылку <em>«Забыть»</em> на форме входа. На <strong>Linux</strong> в шапке доступна кнопка добавления ярлыка программы в меню приложений.</div>
+        </div>
+      </section>
+
+      <!-- 2. COMPUTER LIST -->
+      <section id="list" class="guide-sec">
+        <div class="sec-head">
+          <h2><span class="sec-idx">2</span>Список компьютеров и быстрый поиск</h2>
+          <span class="sec-sub">Настольный клиент</span>
+        </div>
+        <div class="sec-body">
+          <p class="sec-lead">В списке отображаются только те компьютеры, к которым вам разрешён доступ. Несколько ПК можно открыть одновременно в разных вкладках.</p>
+          <table class="exp-tbl">
+            <thead><tr><th style="width:210px">Функция</th><th>Как пользоваться</th></tr></thead>
+            <tbody>
+              <tr><td><strong>Быстрый поиск <kbd>Ctrl+K</kbd></strong></td><td>Нажмите <kbd>Ctrl+K</kbd>, чтобы сразу перейти в строку поиска. Фильтрует по имени хоста, IP-адресу, ID, ФИО сотрудника и инвентарному номеру.</td></tr>
+              <tr><td><strong>Избранное (<code>★</code>)</strong></td><td>Нажмите на звёздочку рядом с компьютером, чтобы закрепить его. Переключайтесь между фильтрами <strong>«Все»</strong>, <strong>«Избранные»</strong> и <strong>«Недавние»</strong>.</td></tr>
+              <tr><td><strong>Статус ПК</strong></td><td><span class="badge b-ok">Онлайн</span> — агент на связи, можно подключаться. <span class="badge b-gray">Офлайн</span> — компьютер выключен или недоступен.</td></tr>
+              <tr><td><strong>Открытие сессии</strong></td><td>Нажмите кнопку <strong>«Экран»</strong> или дважды кликните по строке — откроется отдельная вкладка. Рядом с уже открытым ПК появится метка <strong>«Открыт»</strong>.</td></tr>
+            </tbody>
+          </table>
+          <div class="tip warn"><strong>Если на экране пользователя всплыло окно подтверждения:</strong> для некоторых групп ПК (например, «Бухгалтерия») включён вход по согласию — сессия откроется сразу после того, как пользователь нажмёт <em>«Разрешить»</em> (ожидание до 30 секунд).</div>
+        </div>
+      </section>
+
+      <!-- 3. MONITORS & SCALE -->
+      <section id="screen" class="guide-sec">
+        <div class="sec-head">
+          <h2><span class="sec-idx">3</span>Мониторы и режимы масштабирования</h2>
+          <span class="sec-sub">Веб и настольный клиент</span>
+        </div>
+        <div class="sec-body">
+          <p class="sec-lead">И настольный, и веб-клиент полностью поддерживают работу с несколькими мониторами и плавную навигацию по широкому экрану без полос прокрутки.</p>
+          <div class="mock-frame">
+            <div class="mock-bar">
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                <span class="badge b-ok">Подключено (2304×768)</span>
+                <span class="badge b-blue" style="font-family:ui-monospace,monospace">18.4 FPS · 245 КБ/с · jpeg</span>
+              </div>
+              <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
+                <span class="vtool"><span class="pin">1</span> Все мониторы ▾</span>
+                <span class="vtool"><span class="pin">2</span> По высоте ▾</span>
+                <span class="vtool">Полный экран</span>
+                <span class="vtool danger">Отключиться</span>
+              </div>
+            </div>
+          </div>
+          <table class="exp-tbl">
+            <thead><tr><th style="width:42px">№</th><th style="width:210px">Режим</th><th>Когда удобно использовать</th></tr></thead>
+            <tbody>
+              <tr><td><span class="pin">1</span></td><td><strong>Выбор монитора</strong></td><td>Список появляется автоматически, если у ПК подключено 2 и более экрана. Выберите нужный дисплей (основной отмечен <code>★</code>) или режим <strong>«Все мониторы»</strong>, чтобы видеть оба экрана рядом.</td></tr>
+              <tr><td><span class="pin">2</span></td><td><strong>По окну</strong></td><td>Весь удалённый рабочий стол полностью помещается в окно клиента — удобно для общего обзора.</td></tr>
+              <tr><td><span class="pin">2</span></td><td><strong>По высоте</strong></td><td>Экран растягивается на всю высоту окна с чётким крупным текстом. Двигайте курсор к левому или правому краю — изображение плавно прокрутится само без полос прокрутки.</td></tr>
+              <tr><td><span class="pin">2</span></td><td><strong>1:1 (исходный размер)</strong></td><td>Показывает каждый пиксель без искажений. Перемещение курсора к краям окна плавно сдвигает обзор по горизонтали и вертикали.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- 4. QUALITY -->
+      <section id="quality" class="guide-sec">
+        <div class="sec-head">
+          <h2><span class="sec-idx">4</span>Качество изображения и скорость канала</h2>
+          <span class="sec-sub">Телеметрия в реальном времени</span>
+        </div>
+        <div class="sec-body">
+          <p class="sec-lead">На медленных VPN-каналах или в филиалах снизьте качество — изображение станет намного отзывчивее. Выбранный режим запоминается отдельно для каждого компьютера.</p>
+          <table class="exp-tbl">
+            <thead><tr><th style="width:220px">Режим качества</th><th style="width:130px">Где доступно</th><th>Описание</th></tr></thead>
+            <tbody>
+              <tr><td><strong>Высокое (без потерь)</strong></td><td>Веб и десктоп</td><td>Максимальная чёткость текста и мелких деталей, оптимально для быстрой локальной сети.</td></tr>
+              <tr><td><strong>Среднее (JPEG / JPEG 75)</strong></td><td>Веб и десктоп</td><td>Хороший баланс скорости и качества для большинства офисных подключений и VPN.</td></tr>
+              <tr><td><strong>Эконом (JPEG / JPEG 45)</strong></td><td>Веб и десктоп</td><td>Снижает нагрузку на сеть в несколько раз при слабом или нестабильном канале.</td></tr>
+              <tr><td><strong>Мин. трафик (JPEG 22)</strong></td><td>Десктоп</td><td>Экстренный режим для очень медленных линий связи.</td></tr>
+            </tbody>
+          </table>
+          <div class="tip"><strong>Строка телеметрии</strong> (например, <code>18.4 FPS · 245 КБ/с · jpeg</code>) показывает частоту кадров, скорость потока и кодек. Если на настольном клиенте индикатор окрасился в жёлтый (<span class="badge b-warn">adaptive</span>), система автоматически временно упростила передачу, чтобы не было задержек.</div>
+        </div>
+      </section>
+
+      <!-- 5. INPUT & HOTKEYS -->
+      <section id="input" class="guide-sec">
+        <div class="sec-head">
+          <h2><span class="sec-idx">5</span>Управление, ввод текста и горячие клавиши</h2>
+          <span class="sec-sub">Клавиатура и мышь</span>
+        </div>
+        <div class="sec-body">
+          <table class="exp-tbl">
+            <thead><tr><th style="width:220px">Кнопка / меню</th><th>Как работает</th></tr></thead>
+            <tbody>
+              <tr><td><strong>Режим: Управление / Просмотр</strong></td><td>Временно отключает отправку ваших кликов и нажатий клавиш, чтобы случайно не помешать пользователю. Если у вашей учётной записи только право просмотра, кнопка будет недоступна (рядом отображается бейдж <em>«Только просмотр»</em>).</td></tr>
+              <tr><td><strong>Текст (ввод Unicode)</strong></td><td>Открывает окно ввода текста (до 1024 символов) с галочкой <em>«Нажать Enter после ввода»</em>. Надёжно передаёт кириллицу и сложные пароли — работает даже на экране входа Windows и в окнах контроля учётных записей (UAC).</td></tr>
+              <tr><td><strong>Меню «Клавиши…»</strong></td><td>Отправляет системные комбинации прямо на удалённый ПК: <code>Ctrl+Alt+Del</code>, <code>Alt+Tab</code>, <code>Ctrl+Shift+Esc</code>, <code>Win</code>, <code>Win+R</code>, <code>Win+D</code>.</td></tr>
+              <tr><td><strong>Снимок экрана</strong></td><td>Сохраняет текущий кадр удалённого экрана в файл формата <strong>PNG</strong> на ваш компьютер.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- 6. QUICK ACTIONS -->
+      <section id="actions" class="guide-sec">
+        <div class="sec-head">
+          <h2><span class="sec-idx">6</span>Быстрые действия с удалённым ПК</h2>
+          <span class="sec-sub">Меню «Действия»</span>
+        </div>
+        <div class="sec-body">
+          <table class="exp-tbl">
+            <thead><tr><th style="width:220px">Действие</th><th style="width:130px">Платформа</th><th>Назначение</th></tr></thead>
+            <tbody>
+              <tr><td><strong>Заблокировать экран</strong></td><td>Windows / Linux</td><td>Мгновенно блокирует экран удалённого компьютера по окончании работы.</td></tr>
+              <tr><td><strong>Режим приватности</strong></td><td>Только Windows</td><td>Блокирует локальную клавиатуру и мышь пользователя на время настройки; при закрытии сессии ввод разблокируется автоматически. На Linux при нажатии появится уведомление об ограничении.</td></tr>
+              <tr><td><strong>Перезагрузить ПК</strong></td><td>Windows / Linux</td><td>Появляется только если вам выдано право перезагрузки. Для защиты от случайного клика требует <strong>двойного подтверждения</strong> (первый клик активирует кнопку, второй — отправляет команду перезагрузки через 5 с).</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- 7. FILES & CLIPBOARD -->
+      <section id="files" class="guide-sec">
+        <div class="sec-head">
+          <h2><span class="sec-idx">7</span>Буфер обмена и передача файлов</h2>
+          <span class="sec-sub">Зависит от ваших прав доступа</span>
+        </div>
+        <div class="sec-body">
+          <div class="steps">
+            <div class="step-card">
+              <div class="step-card-num">1</div>
+              <h3>Отправка файлов на ПК (десктоп)</h3>
+              <p>Перетащите файлы мышью прямо в окно сессии, нажмите <strong>«Файлы → Отправить»</strong> или вставьте через <kbd>Ctrl+V</kbd>. На удалённом ПК файлы появятся в буфере обмена — нажмите <kbd>Ctrl+V</kbd> в нужной папке.</p>
+            </div>
+            <div class="step-card">
+              <div class="step-card-num">2</div>
+              <h3>Скачивание файлов с ПК (десктоп)</h3>
+              <p>Скопируйте файлы на удалённом ПК (<kbd>Ctrl+C</kbd>). На кнопке <strong>«Файлы»</strong> появится счётчик — откройте панель и нажмите <strong>«Скачать из буфера ПК»</strong> (до 512 МБ на файл, до 50 файлов за раз).</p>
+            </div>
+            <div class="step-card">
+              <div class="step-card-num">3</div>
+              <h3>Текстовый буфер (веб-клиент)</h3>
+              <p>Нажмите кнопку <strong>«Буфер»</strong> в верхней панели веб-сессии, чтобы прочитать текст с удалённого ПК или отправить скопированный текст со своего компьютера.</p>
+            </div>
+          </div>
+          <div class="tip warn"><strong>Если кнопка «Файлы» или «Буфер» скрыта:</strong> обратитесь к администратору для включения прав «Передача файлов» и «Общий буфер обмена» для вашей группы доступа. На удалённом <strong>Linux</strong> для буфера файлов должен быть установлен пакет <code>xclip</code> (X11) или <code>wl-clipboard</code> (Wayland).</div>
+        </div>
+      </section>
+
+      <!-- 8. RECONNECT & FAQ -->
+      <section id="reconnect" class="guide-sec">
+        <div class="sec-head">
+          <h2><span class="sec-idx">8</span>Автопереподключение и частые вопросы</h2>
+          <span class="sec-sub">Поддержка Windows и Linux</span>
+        </div>
+        <div class="sec-body">
+          <div class="faq-item">
+            <div class="faq-q">Что происходит при обрыве сети или перезагрузке компьютера?</div>
+            <div class="faq-a">Оба клиента (веб и настольный) не закрывают сессию сразу, а в течение <strong>1 минуты</strong> автоматически пытаются восстановить связь с обратным отсчётом. Можно нажать <em>«Повторить сейчас»</em> или <em>«Отменить / Закрыть вкладку»</em>.</div>
+          </div>
+          <div class="faq-item">
+            <div class="faq-q">Почему в окне не видно кнопки «Завершить» на маленьком экране?</div>
+            <div class="faq-a">В актуальной версии панель инструментов автоматически подстраивается под ширину окна от <code>1024px</code> и выше (на узких экранах текст второстепенных кнопок заменяется иконками с подсказками при наведении).</div>
+          </div>
+          <div class="faq-item">
+            <div class="faq-q">Как завершить сессию правильно?</div>
+            <div class="faq-a">Нажмите красную кнопку <strong>«Отключиться»</strong> (десктоп) или <strong>«Завершить»</strong> (веб) — если был включён режим приватности, локальный ввод пользователя автоматически вернётся в нормальное состояние.</div>
+          </div>
+          <div class="faq-item">
+            <div class="faq-q">Чем отличается работа с Windows и Linux?</div>
+            <div class="faq-a">На <strong>Windows</strong> доступны все возможности (захват нескольких мониторов, UAC/экран входа, режим приватности, буфер файлов). На <strong>Linux</strong> работают блокировка экрана, перезагрузка, диалог подтверждения и буфер файлов (при наличии <code>xclip</code>/<code>wl-copy</code>), а режим приватности доступен только на Windows.</div>
+          </div>
+          <div class="faq-item">
+            <div class="faq-q">Доступ запрещён или нет нужного компьютера в списке</div>
+            <div class="faq-a">Уточните у администратора, включена ли ваша учётная запись в нужную группу доступа и выдано ли правило в матрице прав для требуемого ПК.</div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+</body>
+</html>
