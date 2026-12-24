@@ -632,6 +632,10 @@ func (s *viewerServer) handler() http.Handler {
 		proxyActivity(w, r, "/api/activity", false)
 	})
 
+	mux.HandleFunc("/api/activity/sessions", func(w http.ResponseWriter, r *http.Request) {
+		proxyActivity(w, r, "/api/activity/sessions", false)
+	})
+
 	mux.HandleFunc("/api/activity/export", func(w http.ResponseWriter, r *http.Request) {
 		proxyActivity(w, r, "/api/activity/export", true)
 	})

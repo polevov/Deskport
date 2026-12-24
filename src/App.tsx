@@ -850,7 +850,7 @@ function UserActivityPortal() {
         </div>
       </header>
 
-      <div className="border-b border-slate-200 bg-white">
+      <div className="sticky top-15 z-10 border-b border-slate-200 bg-white">
         <div className="mx-auto flex w-full max-w-[1440px] items-center gap-2 px-4 sm:px-6">
           <button
             type="button"

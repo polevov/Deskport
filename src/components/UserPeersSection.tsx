@@ -81,6 +81,7 @@ export function UserPeersSection({
   const [filter, setFilter] = useState<
     'all' | 'fav' | 'recent' | 'frequent' | DeviceStatus
   >('all');
+  const [groupFilter, setGroupFilter] = useState<string>('all');
   const [favBusyIds, setFavBusyIds] = useState<Set<number>>(new Set());
   const [copiedId, setCopiedId] = useState<number | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
@@ -117,10 +118,27 @@ export function UserPeersSection({
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
+  const groupOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const p of peers) {
+      const key = p.groupId !== null ? String(p.groupId) : 'none';
+      if (!map.has(key)) {
+        map.set(key, p.groupName || 'Без группы');
+      }
+    }
+    return Array.from(map.entries())
+      .map(([value, label]) => ({ value, label }))
+      .sort((a, b) => a.label.localeCompare(b.label, 'ru'));
+  }, [peers]);
+
   const filteredPeers = useMemo(() => {
     const q = search.trim().toLowerCase();
     const qCompact = q.replace(/\s+/g, '');
     const list = peers.filter((p) => {
+      if (groupFilter !== 'all') {
+        const key = p.groupId !== null ? String(p.groupId) : 'none';
+        if (key !== groupFilter) return false;
+      }
       if (filter === 'fav') {
         if (!p.isFavorite) return false;
       } else if (filter === 'recent') {
@@ -161,16 +179,16 @@ export function UserPeersSection({
     }
 
     return list;
-  }, [peers, search, filter]);
+  }, [peers, search, filter, groupFilter]);
 
   const peersList = useAutoLoadList(filteredPeers, {
     pageSize: 50,
-    resetKey: `${search}|${filter}`,
+    resetKey: `${search}|${filter}|${groupFilter}`,
   });
 
   const onlineCount = useMemo(
-    () => peers.filter((p) => p.status === 'online').length,
-    [peers]
+    () => filteredPeers.filter((p) => p.status === 'online').length,
+    [filteredPeers]
   );
 
   async function handleToggleFavorite(peer: VncPeerSummary) {
@@ -263,6 +281,21 @@ export function UserPeersSection({
                 </button>
               ))}
             </div>
+            {groupOptions.length > 1 && (
+              <select
+                value={groupFilter}
+                onChange={(e) => setGroupFilter(e.target.value)}
+                aria-label="Фильтр по группе компьютеров"
+                className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 focus:border-[#0052a5] focus:outline-none"
+              >
+                <option value="all">Все группы</option>
+                {groupOptions.map((g) => (
+                  <option key={g.value} value={g.value}>
+                    {g.label}
+                  </option>
+                ))}
+              </select>
+            )}
           </div>
 
           <div className="flex items-center gap-3">

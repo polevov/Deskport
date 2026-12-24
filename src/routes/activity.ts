@@ -216,7 +216,7 @@ async function queryAndAggregateActivity(params: {
     })
     .from(remoteSessions)
     .where(and(...baseConditions))
-    .orderBy(desc(remoteSessions.createdAt))
+    .orderBy(desc(remoteSessions.createdAt), desc(remoteSessions.id))
     .limit(10000);
 
   // Collect filter options from base scope
