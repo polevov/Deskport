@@ -52,6 +52,7 @@ export interface ManagedUser {
   accessGroupId: number | null;
   mfaEnabled: boolean;
   hasPassword: boolean;
+  isSystemAdmin?: boolean;
   note: string;
   lastActiveAt: string | null;
   createdAt: string;

@@ -90,6 +90,27 @@ export function UsersSection({
     return map;
   }, [accessGroups]);
 
+  const activeAdminCount = useMemo(
+    () =>
+      users.filter((u) => u.role === 'admin' && u.status === 'active').length,
+    [users]
+  );
+
+  function getUserProtection(user: ManagedUser) {
+    const isLastActiveAdmin =
+      user.role === 'admin' &&
+      user.status === 'active' &&
+      activeAdminCount <= 1;
+    const isSystemAdmin = Boolean(user.isSystemAdmin);
+    const cannotDelete = isLastActiveAdmin || isSystemAdmin;
+    const reason = isLastActiveAdmin
+      ? 'Нельзя удалить или отключить последнего активного администратора'
+      : isSystemAdmin
+        ? 'Основная учётная запись администратора консоли защищена от удаления'
+        : '';
+    return { isLastActiveAdmin, isSystemAdmin, cannotDelete, reason };
+  }
+
   const filteredUsers = useMemo(() => {
     const q = search.trim().toLowerCase();
     return users.filter((u) => {
@@ -400,6 +421,7 @@ export function UsersSection({
                   label: user.status,
                   className: 'text-slate-600',
                 };
+                const prot = getUserProtection(user);
                 return (
                   <tr
                     key={user.id}
@@ -415,8 +437,18 @@ export function UsersSection({
                       />
                     </td>
                     <td className="px-4 py-3">
-                      <div className="font-medium text-slate-900">
-                        {user.fullName}
+                      <div className="flex flex-wrap items-center gap-1.5 font-medium text-slate-900">
+                        <span>{user.fullName}</span>
+                        {prot.isSystemAdmin && (
+                          <span className="text-[11px] font-medium text-[#0052a5]">
+                            (основной админ)
+                          </span>
+                        )}
+                        {!prot.isSystemAdmin && prot.isLastActiveAdmin && (
+                          <span className="text-[11px] font-medium text-amber-700">
+                            (последний админ)
+                          </span>
+                        )}
                       </div>
                       <div className="font-mono text-xs text-slate-500">
                         {user.username}
@@ -472,19 +504,21 @@ export function UsersSection({
                         </button>
                         <button
                           type="button"
-                          disabled={busy}
+                          disabled={busy || prot.cannotDelete}
                           onClick={() => handleToggleStatus(user)}
                           title={
-                            user.status === 'active'
-                              ? 'Отключить учётную запись'
-                              : 'Активировать учётную запись'
+                            prot.cannotDelete
+                              ? prot.reason
+                              : user.status === 'active'
+                                ? 'Отключить учётную запись'
+                                : 'Активировать учётную запись'
                           }
                           aria-label={
                             user.status === 'active'
                               ? `Отключить ${user.fullName}`
                               : `Активировать ${user.fullName}`
                           }
-                          className="flex h-8 w-8 items-center justify-center rounded-md text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900"
+                          className="flex h-8 w-8 items-center justify-center rounded-md text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-transparent"
                         >
                           {user.status === 'active' ? (
                             <UserX className="h-3.5 w-3.5" />
@@ -494,10 +528,15 @@ export function UsersSection({
                         </button>
                         <button
                           type="button"
+                          disabled={busy || prot.cannotDelete}
                           onClick={() => setDeletingUser(user)}
-                          title="Удалить пользователя"
+                          title={
+                            prot.cannotDelete
+                              ? prot.reason
+                              : 'Удалить пользователя'
+                          }
                           aria-label={`Удалить ${user.fullName}`}
-                          className="flex h-8 w-8 items-center justify-center rounded-md text-slate-500 transition-colors hover:bg-red-50 hover:text-red-600"
+                          className="flex h-8 w-8 items-center justify-center rounded-md text-slate-500 transition-colors hover:bg-red-50 hover:text-red-600 disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-transparent disabled:hover:text-slate-500"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>
@@ -574,12 +613,13 @@ export function UsersSection({
               <input
                 type="text"
                 required
+                disabled={Boolean(editingUser?.isSystemAdmin)}
                 value={form.username}
                 onChange={(e) =>
                   setForm((f) => ({ ...f, username: e.target.value }))
                 }
                 placeholder="i.smirnov"
-                className="mt-1 h-9 w-full rounded-lg border border-slate-200 px-3 font-mono text-sm text-slate-900 focus:border-[#0052a5] focus:outline-none"
+                className="mt-1 h-9 w-full rounded-lg border border-slate-200 px-3 font-mono text-sm text-slate-900 disabled:bg-slate-50 disabled:text-slate-500 focus:border-[#0052a5] focus:outline-none"
               />
             </div>
           </div>
@@ -607,10 +647,13 @@ export function UsersSection({
               </label>
               <select
                 value={form.role}
+                disabled={
+                  editingUser ? getUserProtection(editingUser).cannotDelete : false
+                }
                 onChange={(e) =>
                   setForm((f) => ({ ...f, role: e.target.value as UserRole }))
                 }
-                className="mt-1 h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-[#0052a5] focus:outline-none"
+                className="mt-1 h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 disabled:bg-slate-50 disabled:text-slate-500 focus:border-[#0052a5] focus:outline-none"
               >
                 <option value="admin">Администратор</option>
                 <option value="manager">Менеджер</option>
@@ -624,13 +667,16 @@ export function UsersSection({
               </label>
               <select
                 value={form.status}
+                disabled={
+                  editingUser ? getUserProtection(editingUser).cannotDelete : false
+                }
                 onChange={(e) =>
                   setForm((f) => ({
                     ...f,
                     status: e.target.value as UserStatus,
                   }))
                 }
-                className="mt-1 h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-[#0052a5] focus:outline-none"
+                className="mt-1 h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 disabled:bg-slate-50 disabled:text-slate-500 focus:border-[#0052a5] focus:outline-none"
               >
                 <option value="active">Активен</option>
                 <option value="invited">Приглашён</option>
@@ -638,6 +684,12 @@ export function UsersSection({
               </select>
             </div>
           </div>
+
+          {editingUser && getUserProtection(editingUser).cannotDelete && (
+            <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+              {getUserProtection(editingUser).reason}.
+            </p>
+          )}
 
           <div>
             <label className="block text-xs font-medium text-slate-700">
@@ -696,7 +748,7 @@ export function UsersSection({
               Активные пользователи с ролью «Администратор» или «Менеджер» и
               заданным паролем могут входить в эту консоль.
             </p>
-            {editingUser?.hasPassword && (
+            {editingUser?.hasPassword && !editingUser.isSystemAdmin && (
               <label className="mt-2 flex items-center gap-2 text-xs text-red-700 cursor-pointer">
                 <input
                   type="checkbox"

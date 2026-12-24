@@ -218,12 +218,89 @@ export async function ensurePocGatesSeeded(ownerUid: string) {
     });
 }
 
-function sanitizeUser(row: typeof managedUsers.$inferSelect) {
+function sanitizeUser(
+  row: typeof managedUsers.$inferSelect,
+  options?: { isSystemAdmin?: boolean }
+) {
   const { passwordHash, ...rest } = row;
+  const isSystemAdmin = Boolean(options?.isSystemAdmin);
   return {
     ...rest,
-    hasPassword: Boolean(passwordHash),
+    hasPassword: Boolean(passwordHash) || isSystemAdmin,
+    ...(isSystemAdmin ? { isSystemAdmin: true } : {}),
   };
+}
+
+async function getConsoleAdminAccount(ownerUid: string) {
+  const rows = await db
+    .select()
+    .from(consoleAccounts)
+    .where(eq(consoleAccounts.uid, ownerUid))
+    .limit(1);
+  return rows[0] ?? null;
+}
+
+export async function ensureConsoleAdminInUsers(ownerUid: string): Promise<void> {
+  await db.transaction(async (tx) => {
+    await tx.execute(
+      sql`SELECT pg_advisory_xact_lock(hashtext(${'deskport_admin_' + ownerUid}))`
+    );
+
+    const [acc] = await tx
+      .select()
+      .from(consoleAccounts)
+      .where(eq(consoleAccounts.uid, ownerUid))
+      .limit(1);
+    if (!acc) return;
+
+    const adminUsername = (acc.username || process.env.ADMIN_USERNAME || 'admin')
+      .trim()
+      .toLowerCase();
+    if (!adminUsername) return;
+
+    const existing = await tx
+      .select({ id: managedUsers.id })
+      .from(managedUsers)
+      .where(
+        and(
+          eq(managedUsers.ownerUid, ownerUid),
+          sql`lower(${managedUsers.username}) = ${adminUsername}`
+        )
+      )
+      .limit(1);
+
+    if (existing.length > 0) {
+      return;
+    }
+
+    const fullGroups = await tx
+      .select({ id: accessGroups.id })
+      .from(accessGroups)
+      .where(
+        and(
+          eq(accessGroups.ownerUid, ownerUid),
+          eq(accessGroups.accessType, 'full')
+        )
+      )
+      .orderBy(asc(accessGroups.id))
+      .limit(1);
+
+    const displayName = (acc.displayName || 'Администратор консоли').trim();
+    const email = (acc.email || `${adminUsername}@corp.local`).trim();
+
+    await tx.insert(managedUsers).values({
+      ownerUid,
+      username: adminUsername,
+      fullName: displayName,
+      email,
+      passwordHash: acc.passwordHash ?? null,
+      role: 'admin',
+      status: 'active',
+      accessGroupId: fullGroups[0]?.id ?? null,
+      mfaEnabled: false,
+      note: 'Учётная запись администратора консоли',
+    });
+  });
 }
 
 function wrapDbError(context: string, error: unknown): never {
@@ -928,7 +1005,14 @@ export async function getWorkspaceData(ownerUid: string) {
     await Promise.all([
       ensurePocGatesSeeded(ownerUid),
       ensureAllDevicesGroup(ownerUid),
+      ensureConsoleAdminInUsers(ownerUid),
     ]);
+    const consoleAdmin = await getConsoleAdminAccount(ownerUid);
+    const consoleAdminUsername = consoleAdmin
+      ? (consoleAdmin.username || process.env.ADMIN_USERNAME || 'admin')
+          .trim()
+          .toLowerCase()
+      : '';
 
     const [
       groupRows,
@@ -1019,10 +1103,25 @@ export async function getWorkspaceData(ownerUid: string) {
       return a.id - b.id;
     });
 
+    const users = userRows
+      .map((row) =>
+        sanitizeUser(row, {
+          isSystemAdmin:
+            consoleAdminUsername.length > 0 &&
+            row.username.trim().toLowerCase() === consoleAdminUsername,
+        })
+      )
+      .sort((a, b) => {
+        const aSys = a.isSystemAdmin ? 0 : 1;
+        const bSys = b.isSystemAdmin ? 0 : 1;
+        if (aSys !== bSys) return aSys - bSys;
+        return a.id - b.id;
+      });
+
     return {
       accessGroups: groupRows,
       deviceGroups: sortedDeviceGroups.map(sanitizeDeviceGroup),
-      users: userRows.map(sanitizeUser),
+      users,
       devices: deviceRows.map(sanitizeDevice),
       policies: policyRows,
       auditEvents: auditRows,
@@ -1149,31 +1248,127 @@ export async function updateManagedUser(
     }
 
     const { password, clearPassword, ...dbFields } = input;
-    const setValues: Record<string, unknown> = { ...dbFields };
-    if (clearPassword) {
-      setValues.passwordHash = null;
-    } else if (password && password.length >= 8) {
-      setValues.passwordHash = hashPassword(password);
-    }
+    const result = await db.transaction(async (tx) => {
+      const [existing] = await tx
+        .select()
+        .from(managedUsers)
+        .where(and(eq(managedUsers.id, id), eq(managedUsers.ownerUid, ownerUid)))
+        .limit(1);
 
-    const [updated] = await db
-      .update(managedUsers)
-      .set(setValues)
-      .where(and(eq(managedUsers.id, id), eq(managedUsers.ownerUid, ownerUid)))
-      .returning();
+      if (!existing) return null;
 
-    if (!updated) return null;
+      const [consoleAcc] = await tx
+        .select()
+        .from(consoleAccounts)
+        .where(eq(consoleAccounts.uid, ownerUid))
+        .limit(1);
+      const consoleAdminUsername = consoleAcc
+        ? (consoleAcc.username || process.env.ADMIN_USERNAME || 'admin')
+            .trim()
+            .toLowerCase()
+        : '';
+      const isSystemAdmin =
+        consoleAdminUsername.length > 0 &&
+        existing.username.trim().toLowerCase() === consoleAdminUsername;
+
+      const nextRole = dbFields.role ?? existing.role;
+      const nextStatus = dbFields.status ?? existing.status;
+
+      if (isSystemAdmin && dbFields.username !== undefined) {
+        if (dbFields.username.trim().toLowerCase() !== consoleAdminUsername) {
+          throw new Error(
+            'Нельзя изменить логин основной учётной записи администратора консоли.'
+          );
+        }
+      }
+
+      if (isSystemAdmin && clearPassword) {
+        throw new Error(
+          'Нельзя удалить пароль основной учётной записи администратора консоли.'
+        );
+      }
+
+      if (
+        existing.role === 'admin' &&
+        existing.status === 'active' &&
+        (nextRole !== 'admin' || nextStatus !== 'active')
+      ) {
+        const activeAdmins = await tx
+          .select({ id: managedUsers.id })
+          .from(managedUsers)
+          .where(
+            and(
+              eq(managedUsers.ownerUid, ownerUid),
+              eq(managedUsers.role, 'admin'),
+              eq(managedUsers.status, 'active')
+            )
+          );
+        if (activeAdmins.length <= 1) {
+          throw new Error(
+            'Нельзя отключить или понизить роль последнего активного администратора системы.'
+          );
+        }
+        if (isSystemAdmin) {
+          throw new Error(
+            'Нельзя отключить или понизить роль основной учётной записи администратора консоли.'
+          );
+        }
+      }
+
+      const setValues: Record<string, unknown> = { ...dbFields };
+      let newPasswordHash: string | null = null;
+      if (clearPassword) {
+        setValues.passwordHash = null;
+      } else if (password && password.length >= 8) {
+        newPasswordHash = hashPassword(password);
+        setValues.passwordHash = newPasswordHash;
+      }
+
+      const [updated] = await tx
+        .update(managedUsers)
+        .set(setValues)
+        .where(and(eq(managedUsers.id, id), eq(managedUsers.ownerUid, ownerUid)))
+        .returning();
+
+      if (isSystemAdmin && consoleAcc) {
+        const accPatch: Record<string, unknown> = {};
+        if (dbFields.fullName !== undefined && dbFields.fullName.trim()) {
+          accPatch.displayName = dbFields.fullName.trim();
+        }
+        if (dbFields.email !== undefined && dbFields.email.trim()) {
+          accPatch.email = dbFields.email.trim();
+        }
+        if (newPasswordHash && consoleAcc.passwordHash) {
+          accPatch.passwordHash = newPasswordHash;
+        }
+        if (Object.keys(accPatch).length > 0) {
+          await tx
+            .update(consoleAccounts)
+            .set(accPatch)
+            .where(eq(consoleAccounts.id, consoleAcc.id));
+        }
+      }
+
+      return { updated, isSystemAdmin };
+    });
+
+    if (!result) return null;
 
     await logAudit(
       ownerUid,
       actorEmail,
       'user',
       'update',
-      `Обновлён пользователь ${updated.fullName} (${updated.username})`
+      `Обновлён пользователь ${result.updated.fullName} (${result.updated.username})`
     );
-    return sanitizeUser(updated);
+    return sanitizeUser(result.updated, { isSystemAdmin: result.isSystemAdmin });
   } catch (error) {
-    if (error instanceof Error && error.message.startsWith('Указанная')) throw error;
+    if (
+      error instanceof Error &&
+      (error.message.startsWith('Указанная') || error.message.startsWith('Нельзя '))
+    ) {
+      throw error;
+    }
     wrapDbError('updateManagedUser', error);
   }
 }
@@ -1184,10 +1379,59 @@ export async function deleteManagedUser(
   id: number
 ) {
   try {
-    const [deleted] = await db
-      .delete(managedUsers)
-      .where(and(eq(managedUsers.id, id), eq(managedUsers.ownerUid, ownerUid)))
-      .returning();
+    const deleted = await db.transaction(async (tx) => {
+      const [existing] = await tx
+        .select()
+        .from(managedUsers)
+        .where(and(eq(managedUsers.id, id), eq(managedUsers.ownerUid, ownerUid)))
+        .limit(1);
+
+      if (!existing) return null;
+
+      const [consoleAcc] = await tx
+        .select({ username: consoleAccounts.username })
+        .from(consoleAccounts)
+        .where(eq(consoleAccounts.uid, ownerUid))
+        .limit(1);
+      const consoleAdminUsername = consoleAcc
+        ? (consoleAcc.username || process.env.ADMIN_USERNAME || 'admin')
+            .trim()
+            .toLowerCase()
+        : '';
+      const isSystemAdmin =
+        consoleAdminUsername.length > 0 &&
+        existing.username.trim().toLowerCase() === consoleAdminUsername;
+
+      if (existing.role === 'admin' && existing.status === 'active') {
+        const activeAdmins = await tx
+          .select({ id: managedUsers.id })
+          .from(managedUsers)
+          .where(
+            and(
+              eq(managedUsers.ownerUid, ownerUid),
+              eq(managedUsers.role, 'admin'),
+              eq(managedUsers.status, 'active')
+            )
+          );
+        if (activeAdmins.length <= 1) {
+          throw new Error(
+            'Нельзя удалить последнего активного администратора системы.'
+          );
+        }
+      }
+
+      if (isSystemAdmin) {
+        throw new Error(
+          'Нельзя удалить основную учётную запись администратора консоли.'
+        );
+      }
+
+      const [row] = await tx
+        .delete(managedUsers)
+        .where(and(eq(managedUsers.id, id), eq(managedUsers.ownerUid, ownerUid)))
+        .returning();
+      return row ?? null;
+    });
 
     if (!deleted) return null;
 
@@ -1200,6 +1444,9 @@ export async function deleteManagedUser(
     );
     return deleted;
   } catch (error) {
+    if (error instanceof Error && error.message.startsWith('Нельзя ')) {
+      throw error;
+    }
     wrapDbError('deleteManagedUser', error);
   }
 }

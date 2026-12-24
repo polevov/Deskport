@@ -150,12 +150,13 @@ function isValidUsername(username: string): boolean {
 function sendRouteError(res: Response, error: unknown, fallback: string) {
   const message =
     error instanceof Error && error.message ? error.message : fallback;
-  const status =
-    message.startsWith('Указан') ||
-    message.startsWith('Текущий пароль') ||
-    message.startsWith('Пароль') ||
-    message.startsWith('Первичная') ||
-    message.startsWith('Администратор задан')
+  const status = message.startsWith('Нельзя ')
+    ? 409
+    : message.startsWith('Указан') ||
+        message.startsWith('Текущий пароль') ||
+        message.startsWith('Пароль') ||
+        message.startsWith('Первичная') ||
+        message.startsWith('Администратор задан')
       ? 400
       : 500;
   res.status(status).json({ error: message });
