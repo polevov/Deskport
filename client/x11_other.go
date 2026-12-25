@@ -57,6 +57,8 @@ type x11Client struct {
 	hasXTest    bool
 	randrMajor  byte
 	hasRANDR    bool
+	xfixesMajor byte
+	hasXFixes   bool
 	minKeycode  byte
 	maxKeycode  byte
 	keyMap      map[uint32]x11KeyMapping
@@ -423,6 +425,7 @@ func handshakeX11(conn net.Conn, display, xauthPath, authName string, authData [
 		c.randrMajor = major
 		c.refreshMonitorsLocked()
 	}
+	c.initXFixesLocked()
 	if len(c.monitors) == 0 {
 		c.monitors = []dpMonitorInfo{
 			{Index: 0, Label: "Монитор 1", X: 0, Y: 0, Width: rootW, Height: rootH, Primary: true},
@@ -453,7 +456,7 @@ func (c *x11Client) readReplyLocked(wantSeq uint16) ([32]byte, []byte, error) {
 				// Игнорируем ошибку от более ранней void-команды (например, FakeInput)
 				continue
 			}
-			return hdr, nil, fmt.Errorf("ошибка X11: code=%d major=%d minor=%d", errCode, major, minor)
+			return hdr, nil, &x11ProtocolError{code: errCode, major: major, minor: minor}
 		}
 		if typ == 1 {
 			extraUnits := binary.LittleEndian.Uint32(hdr[4:8])
@@ -496,6 +499,221 @@ func (c *x11Client) queryExtensionLocked(name string) (bool, byte) {
 		return false, 0
 	}
 	return hdr[8] != 0, hdr[9]
+}
+
+type x11ProtocolError struct {
+	code  byte
+	major byte
+	minor uint16
+}
+
+func (e *x11ProtocolError) Error() string {
+	return fmt.Sprintf("ошибка X11: code=%d major=%d minor=%d", e.code, e.major, e.minor)
+}
+
+func (c *x11Client) initXFixesLocked() {
+	ok, major := c.queryExtensionLocked("XFIXES")
+	if !ok {
+		return
+	}
+	// XFixesQueryVersion (minor 0): запрашиваем версию 4.0 (GetCursorImage доступен с 2.0+)
+	var req [12]byte
+	req[0] = major
+	req[1] = 0
+	binary.LittleEndian.PutUint16(req[2:4], 3)
+	binary.LittleEndian.PutUint32(req[4:8], 4)
+	binary.LittleEndian.PutUint32(req[8:12], 0)
+
+	_ = c.conn.SetDeadline(time.Now().Add(2 * time.Second))
+	defer func() { _ = c.conn.SetDeadline(time.Time{}) }()
+	if _, err := c.conn.Write(req[:]); err != nil {
+		return
+	}
+	hdr, _, err := c.readReplyLocked(c.nextSeq())
+	if err != nil {
+		return
+	}
+	serverMajor := binary.LittleEndian.Uint32(hdr[8:12])
+	if serverMajor < 2 {
+		return
+	}
+	c.xfixesMajor = major
+	c.hasXFixes = true
+}
+
+func blendPremulARGBCursorBGRA(dst []byte, dstW, dstH, drawX, drawY int, src []byte, srcW, srcH int) {
+	dstStride := dstW * 4
+	for sy := 0; sy < srcH; sy++ {
+		dy := drawY + sy
+		if dy < 0 {
+			continue
+		}
+		if dy >= dstH {
+			break
+		}
+		sRowOff := sy * srcW * 4
+		dRowOff := dy * dstStride
+		for sx := 0; sx < srcW; sx++ {
+			dx := drawX + sx
+			if dx < 0 {
+				continue
+			}
+			if dx >= dstW {
+				break
+			}
+			sp := sRowOff + sx*4
+			// X11 LSBFirst CARD32 premultiplied ARGB лежит в памяти как [B, G, R, A]
+			b := uint32(src[sp+0])
+			g := uint32(src[sp+1])
+			r := uint32(src[sp+2])
+			a := uint32(src[sp+3])
+			if a == 0 {
+				continue
+			}
+			dp := dRowOff + dx*4
+			if a == 255 {
+				dst[dp+0] = byte(b)
+				dst[dp+1] = byte(g)
+				dst[dp+2] = byte(r)
+				dst[dp+3] = 0xFF
+				continue
+			}
+			invA := 255 - a
+			nb := b + (uint32(dst[dp+0])*invA+127)/255
+			ng := g + (uint32(dst[dp+1])*invA+127)/255
+			nr := r + (uint32(dst[dp+2])*invA+127)/255
+			if nb > 255 {
+				nb = 255
+			}
+			if ng > 255 {
+				ng = 255
+			}
+			if nr > 255 {
+				nr = 255
+			}
+			dst[dp+0] = byte(nb)
+			dst[dp+1] = byte(ng)
+			dst[dp+2] = byte(nr)
+			dst[dp+3] = 0xFF
+		}
+	}
+}
+
+var fallbackArrowCursor = []string{
+	"B           ",
+	"BB          ",
+	"BWB         ",
+	"BWWB        ",
+	"BWWWB       ",
+	"BWWWWB      ",
+	"BWWWWWB     ",
+	"BWWWWWWB    ",
+	"BWWWWWWWB   ",
+	"BWWWWWWWWB  ",
+	"BWWWWWWWWWB ",
+	"BWWWWWWBBBB ",
+	"BWWBWWB     ",
+	"BWBBWWB     ",
+	"BB  BWWB    ",
+	"B   BWWB    ",
+	"     BWB    ",
+	"     BBB    ",
+}
+
+func blendFallbackCursorBGRA(dst []byte, dstW, dstH, curX, curY int) {
+	dstStride := dstW * 4
+	for sy, row := range fallbackArrowCursor {
+		dy := curY + sy
+		if dy < 0 {
+			continue
+		}
+		if dy >= dstH {
+			break
+		}
+		dRowOff := dy * dstStride
+		for sx := 0; sx < len(row); sx++ {
+			ch := row[sx]
+			if ch == ' ' {
+				continue
+			}
+			dx := curX + sx
+			if dx < 0 {
+				continue
+			}
+			if dx >= dstW {
+				break
+			}
+			dp := dRowOff + dx*4
+			if ch == 'W' {
+				dst[dp+0] = 0xFF
+				dst[dp+1] = 0xFF
+				dst[dp+2] = 0xFF
+				dst[dp+3] = 0xFF
+			} else {
+				dst[dp+0] = 0x00
+				dst[dp+1] = 0x00
+				dst[dp+2] = 0x00
+				dst[dp+3] = 0xFF
+			}
+		}
+	}
+}
+
+func (c *x11Client) drawCursorOverlayLocked(dst []byte, x0, y0, w, h int) {
+	if c.closed || w <= 0 || h <= 0 {
+		return
+	}
+	if c.hasXFixes {
+		// XFixesGetCursorImage (minor 4, xXFixesGetCursorImageReq = 4 байта)
+		var req [4]byte
+		req[0] = c.xfixesMajor
+		req[1] = 4
+		binary.LittleEndian.PutUint16(req[2:4], 1)
+		if _, err := c.conn.Write(req[:]); err == nil {
+			hdr, extra, rErr := c.readReplyLocked(c.nextSeq())
+			if rErr == nil {
+				cx := int(int16(binary.LittleEndian.Uint16(hdr[8:10])))
+				cy := int(int16(binary.LittleEndian.Uint16(hdr[10:12])))
+				cw := int(binary.LittleEndian.Uint16(hdr[12:14]))
+				ch := int(binary.LittleEndian.Uint16(hdr[14:16]))
+				xhot := int(binary.LittleEndian.Uint16(hdr[16:18]))
+				yhot := int(binary.LittleEndian.Uint16(hdr[18:20]))
+				if cw > 0 && ch > 0 && cw <= 512 && ch <= 512 && len(extra) >= cw*ch*4 {
+					blendPremulARGBCursorBGRA(dst, w, h, cx-xhot-x0, cy-yhot-y0, extra, cw, ch)
+					return
+				}
+			} else {
+				var pe *x11ProtocolError
+				if errors.As(rErr, &pe) {
+					if pe.code == 1 || pe.code == 17 { // BadRequest / BadImplementation
+						c.hasXFixes = false
+					}
+					// BadCursor и прочие ошибки протокола игнорируем и переходим на QueryPointer
+				} else {
+					// Ошибка сокета — не ломаем уже захваченный кадр, следующий GetImage обнаружит обрыв
+					return
+				}
+			}
+		} else {
+			return
+		}
+	}
+
+	// Резервный путь: QueryPointer (opcode 38) + встроенный курсор-стрелка
+	var qp [8]byte
+	qp[0] = 38
+	binary.LittleEndian.PutUint16(qp[2:4], 2)
+	binary.LittleEndian.PutUint32(qp[4:8], c.root)
+	if _, err := c.conn.Write(qp[:]); err != nil {
+		return
+	}
+	hdr, _, err := c.readReplyLocked(c.nextSeq())
+	if err != nil || hdr[1] == 0 {
+		return
+	}
+	cx := int(int16(binary.LittleEndian.Uint16(hdr[16:18])))
+	cy := int(int16(binary.LittleEndian.Uint16(hdr[18:20])))
+	blendFallbackCursorBGRA(dst, w, h, cx-x0, cy-y0)
 }
 
 func (c *x11Client) refreshMonitorsLocked() {
@@ -901,6 +1119,8 @@ func (c *x11Client) CaptureBGRA(dst []byte) ([]byte, int, int, error) {
 			}
 		}
 	}
+
+	c.drawCursorOverlayLocked(dst, x0, y0, w, h)
 
 	return dst, w, h, nil
 }

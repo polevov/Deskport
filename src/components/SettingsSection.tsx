@@ -9,6 +9,7 @@ import {
   Server,
 } from 'lucide-react';
 import { api } from '../lib/api.ts';
+import { getDeviceGroupIds } from '../lib/policy-engine.ts';
 import type { Device, DeviceGroup, WorkspaceSettings } from '../types.ts';
 import type { NavSection } from './OverviewSection.tsx';
 
@@ -16,7 +17,6 @@ interface SettingsSectionProps {
   settings: WorkspaceSettings;
   deviceGroups: DeviceGroup[];
   devices: Device[];
-  agentEnrollmentConfigured: boolean;
   onRefresh: () => Promise<void>;
   onNotify: (message: string) => void;
   onNavigate: (section: NavSection) => void;
@@ -26,7 +26,6 @@ export function SettingsSection({
   settings,
   deviceGroups,
   devices,
-  agentEnrollmentConfigured,
   onRefresh,
   onNotify,
   onNavigate,
@@ -62,7 +61,7 @@ export function SettingsSection({
     ignoreAgentGroupCode !== settings.ignoreAgentGroupCode;
 
   const unassignedDevices = useMemo(
-    () => devices.filter((d) => d.deviceGroupId === null),
+    () => devices.filter((d) => getDeviceGroupIds(d).length === 0),
     [devices]
   );
 
@@ -344,14 +343,8 @@ export function SettingsSection({
                 </button>
               </div>
               <div className="flex items-center justify-between gap-2">
-                <span className="text-slate-500">Токен AGENT_ENROLLMENT_TOKEN</span>
-                <span
-                  className={`font-medium ${
-                    agentEnrollmentConfigured ? 'text-emerald-700' : 'text-amber-700'
-                  }`}
-                >
-                  {agentEnrollmentConfigured ? 'Задан' : 'Не задан'}
-                </span>
+                <span className="text-slate-500">Авторизация агентов</span>
+                <span className="font-medium text-emerald-700">По адресу сервера</span>
               </div>
               <div className="flex items-center justify-between gap-2">
                 <span className="text-slate-500">Компьютеров без группы</span>

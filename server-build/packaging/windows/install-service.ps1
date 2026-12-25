@@ -4,7 +4,6 @@ param(
     [string]$SqlDbName = "",
     [string]$SqlUser = "",
     [string]$SqlPassword = "",
-    [string]$AgentToken = "",
     [string]$RelayPublicHost = "",
     [int]$Port = 3000
 )
@@ -43,7 +42,7 @@ if (-not (Test-Path $EnvPath)) {
     Copy-Item (Join-Path $InstallDir "server.env.example") $EnvPath
 }
 
-if ($SqlHost -or $SqlDbName -or $SqlUser -or $SqlPassword -or $AgentToken -or $RelayPublicHost -or $Port -ne 3000) {
+if ($SqlHost -or $SqlDbName -or $SqlUser -or $SqlPassword -or $RelayPublicHost -or $Port -ne 3000) {
     $lines = Get-Content -Encoding UTF8 $EnvPath
     $updates = @{
         "PORT" = "$Port"
@@ -52,7 +51,6 @@ if ($SqlHost -or $SqlDbName -or $SqlUser -or $SqlPassword -or $AgentToken -or $R
     if ($SqlDbName)       { $updates["SQL_DB_NAME"] = $SqlDbName }
     if ($SqlUser)         { $updates["SQL_USER"] = $SqlUser }
     if ($SqlPassword)     { $updates["SQL_PASSWORD"] = $SqlPassword }
-    if ($AgentToken)      { $updates["AGENT_ENROLLMENT_TOKEN"] = $AgentToken }
     if ($RelayPublicHost) { $updates["RELAY_PUBLIC_HOST"] = $RelayPublicHost }
 
     $newLines = foreach ($line in $lines) {

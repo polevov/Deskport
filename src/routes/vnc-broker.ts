@@ -6,6 +6,7 @@ import {
   accessGroups,
   accessPolicies,
   auditEvents,
+  deviceGroupMemberships,
   deviceGroups,
   devices,
   managedUsers,
@@ -136,11 +137,6 @@ function resolveVncPort(
   return 5950;
 }
 
-function extractBearer(req: Request): string {
-  const header = req.headers.authorization || '';
-  return header.toLowerCase().startsWith('bearer ') ? header.slice(7).trim() : '';
-}
-
 export function createVncBrokerRouter(): Router {
   const router = Router();
 
@@ -151,8 +147,16 @@ export function createVncBrokerRouter(): Router {
       await ensureAllDevicesGroup(s.ownerUid);
 
       const normalizedUser = s.username.trim().toLowerCase();
-      const [allAccessGroups, allDeviceGroups, allPolicies, allDevices, allUsers, favRows, visitRows] =
-        await Promise.all([
+      const [
+        allAccessGroups,
+        allDeviceGroups,
+        allPolicies,
+        allDevices,
+        allUsers,
+        membershipRows,
+        favRows,
+        visitRows,
+      ] = await Promise.all([
           db
             .select()
             .from(accessGroups)
@@ -176,6 +180,14 @@ export function createVncBrokerRouter(): Router {
             .select()
             .from(managedUsers)
             .where(eq(managedUsers.ownerUid, s.ownerUid)),
+          db
+            .select({
+              deviceId: deviceGroupMemberships.deviceId,
+              deviceGroupId: deviceGroupMemberships.deviceGroupId,
+            })
+            .from(deviceGroupMemberships)
+            .where(eq(deviceGroupMemberships.ownerUid, s.ownerUid))
+            .orderBy(asc(deviceGroupMemberships.id)),
           db
             .select({ deviceDbId: userDeviceFavorites.deviceDbId })
             .from(userDeviceFavorites)
@@ -202,6 +214,13 @@ export function createVncBrokerRouter(): Router {
             )
             .groupBy(remoteSessions.deviceDbId, remoteSessions.deviceCode),
         ]);
+
+      const membershipMap = new Map<number, number[]>();
+      for (const m of membershipRows) {
+        const arr = membershipMap.get(m.deviceId);
+        if (!arr) membershipMap.set(m.deviceId, [m.deviceGroupId]);
+        else if (!arr.includes(m.deviceGroupId)) arr.push(m.deviceGroupId);
+      }
 
       const favoriteSet = new Set<number>(favRows.map((r) => r.deviceDbId));
       const statsByDbId = new Map<number, { count: number; lastMs: number }>();
@@ -253,7 +272,11 @@ export function createVncBrokerRouter(): Router {
           ? allUsers.find((u) => u.id === s.accountId) ?? null
           : null;
 
-      const matchesSearch = (dev: typeof devices.$inferSelect, displayUser: string): boolean => {
+      const matchesSearch = (
+        dev: typeof devices.$inferSelect,
+        displayUser: string,
+        groupNames: string[]
+      ): boolean => {
         if (!searchQuery) return true;
         return (
           displayUser.toLowerCase().includes(searchQuery) ||
@@ -264,20 +287,39 @@ export function createVncBrokerRouter(): Router {
           (searchCompact.length > 0 &&
             dev.deviceId.replace(/\s+/g, '').toLowerCase().includes(searchCompact)) ||
           (dev.tags || '').toLowerCase().includes(searchQuery) ||
-          (dev.os || '').toLowerCase().includes(searchQuery)
+          (dev.os || '').toLowerCase().includes(searchQuery) ||
+          (dev.clientVersion || '').toLowerCase().includes(searchQuery) ||
+          groupNames.some((n) => n.toLowerCase().includes(searchQuery))
         );
       };
 
       const peers = [];
       for (const dev of allDevices) {
-        const grp = dev.deviceGroupId ? groupById.get(dev.deviceGroupId) ?? null : null;
+        const joinIds = membershipMap.get(dev.id) ?? [];
+        const orderedGroupIds =
+          joinIds.length > 0
+            ? dev.deviceGroupId !== null && joinIds.includes(dev.deviceGroupId)
+              ? [dev.deviceGroupId, ...joinIds.filter((id) => id !== dev.deviceGroupId)]
+              : joinIds
+            : dev.deviceGroupId !== null
+              ? [dev.deviceGroupId]
+              : [];
+        const memberGroups = orderedGroupIds
+          .map((gid) => groupById.get(gid) ?? null)
+          .filter((g): g is typeof deviceGroups.$inferSelect => Boolean(g) && !isAllDevicesGroup(g));
+        const grp = memberGroups[0] ?? null;
+        const groupIds = memberGroups.map((g) => g.id);
+        const groupNames = memberGroups.map((g) => g.name);
+
         const assignedUser = dev.assignedUserId ? userById.get(dev.assignedUserId) ?? null : null;
         const userFullName = (dev.userFullName || '').trim() || assignedUser?.fullName || '';
         const inventoryNumber = (dev.inventoryNumber || '').trim();
-        if (!matchesSearch(dev, userFullName)) continue;
+        if (!matchesSearch(dev, userFullName, groupNames)) continue;
 
         const vncPort = resolveVncPort(dev, grp);
-        const silentMode = grp ? grp.silentMode : true;
+        // Require user approval if enabled on this specific computer or if any member group disables silent mode
+        const groupSilent = memberGroups.length > 0 ? memberGroups.every((g) => g.silentMode) : true;
+        const silentMode = !Boolean(dev.requireApproval) && groupSilent;
         const stats = getPeerStats(dev);
 
         if (admin) {
@@ -286,6 +328,7 @@ export function createVncBrokerRouter(): Router {
             deviceId: dev.deviceId,
             hostname: dev.hostname,
             os: dev.os,
+            clientVersion: dev.clientVersion || '',
             ipAddress: dev.ipAddress,
             userFullName,
             inventoryNumber,
@@ -294,6 +337,8 @@ export function createVncBrokerRouter(): Router {
             groupId: grp?.id ?? null,
             groupName: grp?.name ?? 'Без группы',
             groupCode: grp?.code ?? '',
+            groupIds,
+            groupNames,
             silentMode,
             certFingerprint: dev.agentCertFingerprint || '',
             isFavorite: stats.isFavorite,
@@ -315,7 +360,7 @@ export function createVncBrokerRouter(): Router {
         if (!userRecord) continue;
         const evalResult = evaluateEffectiveAccess({
           user: userRecord,
-          device: dev,
+          device: { ...dev, deviceGroupIds: groupIds },
           accessGroups: allAccessGroups,
           deviceGroups: allDeviceGroups,
           policies: allPolicies,
@@ -329,6 +374,7 @@ export function createVncBrokerRouter(): Router {
           deviceId: dev.deviceId,
           hostname: dev.hostname,
           os: dev.os,
+          clientVersion: dev.clientVersion || '',
           ipAddress: dev.ipAddress,
           userFullName,
           inventoryNumber,
@@ -337,6 +383,8 @@ export function createVncBrokerRouter(): Router {
           groupId: grp?.id ?? null,
           groupName: grp?.name ?? 'Без группы',
           groupCode: grp?.code ?? '',
+          groupIds,
+          groupNames,
           silentMode,
           certFingerprint: dev.agentCertFingerprint || '',
           isFavorite: stats.isFavorite,
@@ -387,13 +435,20 @@ export function createVncBrokerRouter(): Router {
       }
 
       await ensureAllDevicesGroup(s.ownerUid);
-      const [allAccessGroups, allDeviceGroups, allPolicies, allDevices, allUsers] =
+      const [allAccessGroups, allDeviceGroups, allPolicies, allDevices, allUsers, favMembershipRows] =
         await Promise.all([
           db.select().from(accessGroups).where(eq(accessGroups.ownerUid, s.ownerUid)),
           db.select().from(deviceGroups).where(eq(deviceGroups.ownerUid, s.ownerUid)),
           db.select().from(accessPolicies).where(eq(accessPolicies.ownerUid, s.ownerUid)),
           db.select().from(devices).where(eq(devices.ownerUid, s.ownerUid)),
           db.select().from(managedUsers).where(eq(managedUsers.ownerUid, s.ownerUid)),
+          db
+            .select({
+              deviceId: deviceGroupMemberships.deviceId,
+              deviceGroupId: deviceGroupMemberships.deviceGroupId,
+            })
+            .from(deviceGroupMemberships)
+            .where(eq(deviceGroupMemberships.ownerUid, s.ownerUid)),
         ]);
 
       const normalizedCode = rawPeerCode.replace(/\s+/g, '');
@@ -419,9 +474,18 @@ export function createVncBrokerRouter(): Router {
           res.status(403).json({ error: 'Доступ запрещён.' });
           return;
         }
+        const devGroupIds = favMembershipRows
+          .filter((r) => r.deviceId === device.id)
+          .map((r) => r.deviceGroupId);
+        const effectiveDevGroupIds =
+          devGroupIds.length > 0
+            ? devGroupIds
+            : device.deviceGroupId !== null
+              ? [device.deviceGroupId]
+              : [];
         const evalResult = evaluateEffectiveAccess({
           user: userRecord,
-          device,
+          device: { ...device, deviceGroupIds: effectiveDevGroupIds },
           accessGroups: allAccessGroups,
           deviceGroups: allDeviceGroups,
           policies: allPolicies,
@@ -499,8 +563,14 @@ export function createVncBrokerRouter(): Router {
 
       await ensureAllDevicesGroup(s.ownerUid);
 
-      const [allAccessGroups, allDeviceGroups, allPolicies, allDevices, allUsers] =
-        await Promise.all([
+      const [
+        allAccessGroups,
+        allDeviceGroups,
+        allPolicies,
+        allDevices,
+        allUsers,
+        sessionMemberships,
+      ] = await Promise.all([
           db
             .select()
             .from(accessGroups)
@@ -521,6 +591,13 @@ export function createVncBrokerRouter(): Router {
             .select()
             .from(managedUsers)
             .where(eq(managedUsers.ownerUid, s.ownerUid)),
+          db
+            .select({
+              deviceId: deviceGroupMemberships.deviceId,
+              deviceGroupId: deviceGroupMemberships.deviceGroupId,
+            })
+            .from(deviceGroupMemberships)
+            .where(eq(deviceGroupMemberships.ownerUid, s.ownerUid)),
         ]);
 
       const normalizedCode = rawPeerCode.replace(/\s+/g, '');
@@ -537,11 +614,29 @@ export function createVncBrokerRouter(): Router {
         return;
       }
 
-      const group = device.deviceGroupId
-        ? allDeviceGroups.find((g) => g.id === device.deviceGroupId) ?? null
-        : null;
+      const rawMemberIds = sessionMemberships
+        .filter((m) => m.deviceId === device.id)
+        .map((m) => m.deviceGroupId);
+      const orderedMemberIds =
+        rawMemberIds.length > 0
+          ? device.deviceGroupId !== null && rawMemberIds.includes(device.deviceGroupId)
+            ? [device.deviceGroupId, ...rawMemberIds.filter((id) => id !== device.deviceGroupId)]
+            : rawMemberIds
+          : device.deviceGroupId !== null
+            ? [device.deviceGroupId]
+            : [];
+      const memberGroups = orderedMemberIds
+        .map((gid) => allDeviceGroups.find((g) => g.id === gid) ?? null)
+        .filter((g): g is typeof deviceGroups.$inferSelect => Boolean(g) && !isAllDevicesGroup(g));
+      const group = memberGroups[0] ?? null;
       const allGroup = allDeviceGroups.find((g) => isAllDevicesGroup(g)) ?? null;
-      const silentMode = group ? group.silentMode : allGroup ? allGroup.silentMode : true;
+      const groupSilent =
+        memberGroups.length > 0
+          ? memberGroups.every((g) => g.silentMode)
+          : allGroup
+            ? allGroup.silentMode
+            : true;
+      const silentMode = !Boolean(device.requireApproval) && groupSilent;
       const vncPort = resolveVncPort(device, group);
 
       let capabilities = {
@@ -575,7 +670,7 @@ export function createVncBrokerRouter(): Router {
 
         const evalResult = evaluateEffectiveAccess({
           user: userRecord,
-          device,
+          device: { ...device, deviceGroupIds: memberGroups.map((g) => g.id) },
           accessGroups: allAccessGroups,
           deviceGroups: allDeviceGroups,
           policies: allPolicies,
@@ -678,6 +773,7 @@ export function createVncBrokerRouter(): Router {
           ipAddress: device.ipAddress,
           vncPort,
           os: device.os,
+          clientVersion: device.clientVersion || '',
           silentMode,
           certFingerprint: device.agentCertFingerprint || '',
         },
@@ -994,16 +1090,6 @@ export function createVncBrokerRouter(): Router {
   // 5. Host agent single-use ticket verification (for direct LAN desktop viewer connections)
   router.post('/tickets/verify', async (req: Request, res: Response) => {
     try {
-      const expectedToken = (process.env.AGENT_ENROLLMENT_TOKEN || '').trim();
-      const providedToken = extractBearer(req);
-      if (
-        expectedToken &&
-        (!providedToken || !timingSafeStringEqual(providedToken, expectedToken))
-      ) {
-        res.status(401).json({ valid: false, error: 'Недействительный токен агента.' });
-        return;
-      }
-
       const rawTicket = cleanStr(req.body?.ticket, 2048);
       if (!rawTicket) {
         res.status(400).json({ valid: false, error: 'Не передан тикет сессии.' });

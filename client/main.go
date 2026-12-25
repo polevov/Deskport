@@ -52,7 +52,6 @@ const rfbVersion = "RFB 003.008\n"
 
 type AgentConfig struct {
 	ServerURL                 string `json:"serverUrl"`
-	EnrollmentToken           string `json:"enrollmentToken"`
 	GroupCode                 string `json:"groupCode"`
 	VNCPort                   int    `json:"vncPort"`
 	SilentMode                bool   `json:"silentMode"`
@@ -88,11 +87,9 @@ type HeartbeatResponse struct {
 }
 
 type ServerPingResponse struct {
-	OK                   bool   `json:"ok"`
-	Service              string `json:"service"`
-	EnrollmentConfigured bool   `json:"enrollmentConfigured"`
-	TokenValid           *bool  `json:"tokenValid,omitempty"`
-	ServerTime           string `json:"serverTime"`
+	OK         bool   `json:"ok"`
+	Service    string `json:"service"`
+	ServerTime string `json:"serverTime"`
 }
 
 type TicketVerifyRequest struct {
@@ -506,9 +503,6 @@ func sendHeartbeat(
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", fmt.Sprintf("DeskportVNCAgent/%s (%s/%s)", Version, runtime.GOOS, runtime.GOARCH))
-	if cfg.EnrollmentToken != "" {
-		req.Header.Set("Authorization", "Bearer "+cfg.EnrollmentToken)
-	}
 
 	resp, err := client.Do(req)
 	if err != nil {
@@ -529,8 +523,8 @@ func sendHeartbeat(
 	return nil
 }
 
-// checkServerConnection проверяет доступность сервера Дескпорт (/api/client/ping) и, если задан токен, его валидность.
-// Возвращает код выхода: 0 — успешно, 1 — сервер недоступен/ошибка, 2 — сервер доступен, но токен неверный.
+// checkServerConnection проверяет доступность сервера Дескпорт (/api/client/ping).
+// Возвращает код выхода: 0 — успешно, 1 — сервер недоступен/ошибка.
 func checkServerConnection(ctx context.Context, client *http.Client, cfg AgentConfig) (int, string) {
 	rawURL := strings.TrimSpace(cfg.ServerURL)
 	if !strings.HasPrefix(rawURL, "http://") && !strings.HasPrefix(rawURL, "https://") {
@@ -542,9 +536,6 @@ func checkServerConnection(ctx context.Context, client *http.Client, cfg AgentCo
 		return 1, fmt.Sprintf("Ошибка формирования запроса: %v", err)
 	}
 	req.Header.Set("User-Agent", fmt.Sprintf("DeskportVNCAgent/%s (%s/%s)", Version, runtime.GOOS, runtime.GOARCH))
-	if cfg.EnrollmentToken != "" {
-		req.Header.Set("Authorization", "Bearer "+cfg.EnrollmentToken)
-	}
 
 	start := time.Now()
 	resp, err := client.Do(req)
@@ -564,19 +555,6 @@ func checkServerConnection(ctx context.Context, client *http.Client, cfg AgentCo
 		return 1, fmt.Sprintf("По адресу %s не найден совместимый сервер Дескпорт (неверный ответ /api/client/ping)", rawURL)
 	}
 
-	if ping.TokenValid != nil && !*ping.TokenValid {
-		if !ping.EnrollmentConfigured {
-			return 2, fmt.Sprintf("Сервер %s доступен (%s), но на сервере не задан AGENT_ENROLLMENT_TOKEN.", rawURL, elapsed)
-		}
-		return 2, fmt.Sprintf("Сервер %s доступен (%s), но указанный токен регистрации недействителен.", rawURL, elapsed)
-	}
-
-	if ping.TokenValid != nil && *ping.TokenValid {
-		return 0, fmt.Sprintf("OK: сервер %s доступен (%s), токен регистрации подтверждён.", rawURL, elapsed)
-	}
-	if !ping.EnrollmentConfigured {
-		return 0, fmt.Sprintf("OK: сервер %s доступен (%s). Внимание: на сервере не задан AGENT_ENROLLMENT_TOKEN.", rawURL, elapsed)
-	}
 	return 0, fmt.Sprintf("OK: сервер %s доступен (%s).", rawURL, elapsed)
 }
 
@@ -596,9 +574,6 @@ func verifyTicketWithBroker(
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	if cfg.EnrollmentToken != "" {
-		req.Header.Set("Authorization", "Bearer "+cfg.EnrollmentToken)
-	}
 
 	resp, err := client.Do(req)
 	if err != nil {
@@ -2088,7 +2063,6 @@ func startVNCListener(
 func main() {
 	configPath := flag.String("config", defaultConfigPath(), "Путь к agent.json")
 	serverURL := flag.String("server", "", "URL сервера Дескпорт")
-	token := flag.String("token", "", "Токен AGENT_ENROLLMENT_TOKEN")
 	groupCode := flag.String("group", "", "Код группы компьютеров")
 	vncPort := flag.Int("port", 0, "TCP-порт VNC-агента (по умолчанию 5950)")
 	interval := flag.Int("interval", 0, "Интервал heartbeat в секундах")
@@ -2097,7 +2071,7 @@ func main() {
 	setAdminPwd := flag.String("set-admin-password", "", "Установить локальный пароль настроек агента")
 	checkAdminPwd := flag.String("check-admin-password", "", "Проверить локальный пароль настроек агента")
 	checkServer := flag.Bool("check-server", false, "Проверить доступность сервера Дескпорт (/api/client/ping) и выйти")
-	getConfig := flag.String("get-config", "", "Вывести значение поля из agent.json (serverUrl, enrollmentToken, groupCode, vncPort, insecureSkipVerify)")
+	getConfig := flag.String("get-config", "", "Вывести значение поля из agent.json (serverUrl, groupCode, vncPort, insecureSkipVerify)")
 	outFile := flag.String("out-file", "", "Записать результат в файл UTF-16LE с BOM (для установщика Windows)")
 	installSvc := flag.Bool("install-service", false, "Сохранить конфигурацию, зарегистрировать и запустить службу Windows")
 	uninstallSvc := flag.Bool("uninstall-service", false, "Остановить и удалить службу Windows")
@@ -2136,8 +2110,6 @@ func main() {
 		switch *getConfig {
 		case "serverUrl":
 			val = cfg.ServerURL
-		case "enrollmentToken":
-			val = cfg.EnrollmentToken
 		case "groupCode":
 			val = cfg.GroupCode
 		case "vncPort":
@@ -2195,11 +2167,6 @@ func main() {
 
 	if *serverURL != "" {
 		cfg.ServerURL = *serverURL
-	}
-	if explicitFlags["token"] {
-		cfg.EnrollmentToken = *token
-	} else if envTok := strings.TrimSpace(os.Getenv("DESKPORT_AGENT_TOKEN")); envTok != "" && cfg.EnrollmentToken == "" {
-		cfg.EnrollmentToken = envTok
 	}
 	if explicitFlags["group"] {
 		cfg.GroupCode = *groupCode

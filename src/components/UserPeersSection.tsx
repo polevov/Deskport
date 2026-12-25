@@ -36,10 +36,11 @@ function peerToDevice(peer: VncPeerSummary): Device {
     ipAddress: peer.ipAddress,
     status,
     deviceGroupId: peer.groupId,
+    deviceGroupIds: peer.groupIds,
     assignedUserId: null,
     userFullName: peer.userFullName,
     inventoryNumber: peer.inventoryNumber,
-    clientVersion: '',
+    clientVersion: peer.clientVersion || '',
     tags: '',
     vncPortOverride: peer.vncPort,
     agentCertFingerprint: peer.certFingerprint,
@@ -121,9 +122,19 @@ export function UserPeersSection({
   const groupOptions = useMemo(() => {
     const map = new Map<string, string>();
     for (const p of peers) {
-      const key = p.groupId !== null ? String(p.groupId) : 'none';
-      if (!map.has(key)) {
-        map.set(key, p.groupName || 'Без группы');
+      const ids = Array.isArray(p.groupIds) ? p.groupIds : p.groupId !== null ? [p.groupId] : [];
+      const names = Array.isArray(p.groupNames)
+        ? p.groupNames
+        : p.groupId !== null && p.groupName
+          ? [p.groupName]
+          : [];
+      if (ids.length === 0) {
+        if (!map.has('none')) map.set('none', 'Без группы');
+      } else {
+        ids.forEach((id, idx) => {
+          const key = String(id);
+          if (!map.has(key)) map.set(key, names[idx] || p.groupName || `Группа #${id}`);
+        });
       }
     }
     return Array.from(map.entries())
@@ -135,9 +146,22 @@ export function UserPeersSection({
     const q = search.trim().toLowerCase();
     const qCompact = q.replace(/\s+/g, '');
     const list = peers.filter((p) => {
+      const pGroupIds = Array.isArray(p.groupIds)
+        ? p.groupIds
+        : p.groupId !== null
+          ? [p.groupId]
+          : [];
+      const pGroupNames = Array.isArray(p.groupNames)
+        ? p.groupNames
+        : p.groupName
+          ? [p.groupName]
+          : [];
       if (groupFilter !== 'all') {
-        const key = p.groupId !== null ? String(p.groupId) : 'none';
-        if (key !== groupFilter) return false;
+        if (groupFilter === 'none') {
+          if (pGroupIds.length > 0) return false;
+        } else if (!pGroupIds.some((id) => String(id) === groupFilter)) {
+          return false;
+        }
       }
       if (filter === 'fav') {
         if (!p.isFavorite) return false;
@@ -157,8 +181,9 @@ export function UserPeersSection({
         (p.deviceId || '').toLowerCase().includes(q) ||
         (qCompact.length > 0 &&
           (p.deviceId || '').replace(/\s+/g, '').toLowerCase().includes(qCompact)) ||
-        (p.groupName || '').toLowerCase().includes(q) ||
-        (p.os || '').toLowerCase().includes(q)
+        pGroupNames.some((n) => n.toLowerCase().includes(q)) ||
+        (p.os || '').toLowerCase().includes(q) ||
+        (p.clientVersion || '').toLowerCase().includes(q)
       );
     });
 
@@ -430,8 +455,16 @@ export function UserPeersSection({
                       </td>
 
                       <td className="px-4 py-3">
-                        <div className="text-xs text-slate-800 whitespace-nowrap">
-                          {peer.os}
+                        <div className="flex flex-wrap items-center gap-x-1.5 text-xs text-slate-800">
+                          <span>{peer.os}</span>
+                          {peer.clientVersion && (
+                            <span
+                              className="font-mono text-[11px] text-slate-500 tabular-nums whitespace-nowrap"
+                              title="Версия агента"
+                            >
+                              · агент v{peer.clientVersion}
+                            </span>
+                          )}
                         </div>
                         <div className="font-mono text-xs text-slate-500 tabular-nums">
                           {peer.ipAddress}:{peer.vncPort || 5950}
@@ -446,8 +479,27 @@ export function UserPeersSection({
                             </span>
                           )}
                         </div>
-                        <div className="text-slate-500">
-                          {peer.groupName || 'Без группы'}
+                        <div className="mt-0.5 flex flex-wrap gap-1">
+                          {(Array.isArray(peer.groupNames) && peer.groupNames.length > 0
+                            ? peer.groupNames
+                            : peer.groupName
+                              ? [peer.groupName]
+                              : []
+                          ).length > 0 ? (
+                            (Array.isArray(peer.groupNames) && peer.groupNames.length > 0
+                              ? peer.groupNames
+                              : [peer.groupName]
+                            ).map((name, idx) => (
+                              <span
+                                key={`${peer.id}-g-${idx}`}
+                                className="inline-flex items-center rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[11px] font-medium text-slate-600"
+                              >
+                                {name}
+                              </span>
+                            ))
+                          ) : (
+                            <span className="text-slate-400">Без группы</span>
+                          )}
                         </div>
                       </td>
 

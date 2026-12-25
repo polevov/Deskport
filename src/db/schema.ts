@@ -132,6 +132,7 @@ export const devices = pgTable('devices', {
   tags: text('tags').notNull().default(''),
   vncPortOverride: integer('vnc_port_override'),
   agentCertFingerprint: text('agent_cert_fingerprint').notNull().default(''),
+  requireApproval: boolean('require_approval').notNull().default(false),
   unattendedPasswordEnc: text('unattended_password_enc'),
   lastSessionAt: timestamp('last_session_at'),
   lastSeenAt: timestamp('last_seen_at').defaultNow().notNull(),
@@ -264,6 +265,29 @@ export const userDeviceFavorites = pgTable(
   ]
 );
 
+// Many-to-many join table linking devices to multiple device groups
+export const deviceGroupMemberships = pgTable(
+  'device_group_memberships',
+  {
+    id: serial('id').primaryKey(),
+    ownerUid: text('owner_uid').notNull(),
+    deviceId: integer('device_id')
+      .notNull()
+      .references(() => devices.id, { onDelete: 'cascade' }),
+    deviceGroupId: integer('device_group_id')
+      .notNull()
+      .references(() => deviceGroups.id, { onDelete: 'cascade' }),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex('device_group_memberships_owner_dev_grp_idx').on(
+      table.ownerUid,
+      table.deviceId,
+      table.deviceGroupId
+    ),
+  ]
+);
+
 // Relations
 export const accessGroupsRelations = relations(accessGroups, ({ many }) => ({
   users: many(managedUsers),
@@ -272,6 +296,7 @@ export const accessGroupsRelations = relations(accessGroups, ({ many }) => ({
 
 export const deviceGroupsRelations = relations(deviceGroups, ({ many }) => ({
   devices: many(devices),
+  memberships: many(deviceGroupMemberships),
   policies: many(accessPolicies),
 }));
 
@@ -283,16 +308,31 @@ export const managedUsersRelations = relations(managedUsers, ({ one, many }) => 
   assignedDevices: many(devices),
 }));
 
-export const devicesRelations = relations(devices, ({ one }) => ({
+export const devicesRelations = relations(devices, ({ one, many }) => ({
   deviceGroup: one(deviceGroups, {
     fields: [devices.deviceGroupId],
     references: [deviceGroups.id],
   }),
+  memberships: many(deviceGroupMemberships),
   assignedUser: one(managedUsers, {
     fields: [devices.assignedUserId],
     references: [managedUsers.id],
   }),
 }));
+
+export const deviceGroupMembershipsRelations = relations(
+  deviceGroupMemberships,
+  ({ one }) => ({
+    device: one(devices, {
+      fields: [deviceGroupMemberships.deviceId],
+      references: [devices.id],
+    }),
+    deviceGroup: one(deviceGroups, {
+      fields: [deviceGroupMemberships.deviceGroupId],
+      references: [deviceGroups.id],
+    }),
+  })
+);
 
 export const accessPoliciesRelations = relations(accessPolicies, ({ one }) => ({
   accessGroup: one(accessGroups, {

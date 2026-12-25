@@ -65,7 +65,7 @@ docker save deskport-server:2.0.0-x64 | gzip > deskport-server-2.0.0-linux-x64.t
 Запуск полного стека (**Дескпорт Сервер x64 + PostgreSQL 16**):
 ```bash
 cp server-build/packaging/server.env.example server-build/.env
-# Задайте SQL_PASSWORD, AGENT_ENROLLMENT_TOKEN, DESKPORT_TICKET_SECRET и DESKPORT_VAULT_KEY
+# Задайте SQL_PASSWORD, DESKPORT_TICKET_SECRET и DESKPORT_VAULT_KEY
 docker compose -f server-build/docker-compose.prod.yml --env-file server-build/.env up -d --build
 ```
 

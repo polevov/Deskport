@@ -246,14 +246,44 @@
     .vnc-badge.ok { background: rgba(22,163,74,.28); color: #86efac; }
     .vnc-badge.warn { background: rgba(217,119,6,.28); color: #fde68a; }
     .vnc-badge.err { background: rgba(220,38,38,.32); color: #fca5a5; }
-    .vnc-controls { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
-    .vnc-controls .btn { height: 29px; padding: 0 9px; font-size: 11.5px; }
+    .vnc-controls { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+    .vnc-controls .btn { height: 30px; padding: 0 9px; font-size: 11.5px; }
+    .vnc-controls .btn.vnc-icon-btn {
+      width: 30px; height: 30px; padding: 0; border-radius: 6px;
+      position: relative; flex-shrink: 0;
+      display: inline-flex; align-items: center; justify-content: center;
+    }
+    .vnc-controls .btn.vnc-icon-btn svg { width: 15px; height: 15px; display: block; pointer-events: none; }
     .vnc-select {
-      height: 29px; padding: 0 7px; border-radius: 6px;
+      height: 30px; padding: 0 6px; border-radius: 6px;
       background: rgba(255,255,255,.1); color: #fff; border: 1px solid rgba(255,255,255,.22);
       font-size: 11.5px; font-weight: 600; outline: none; cursor: pointer;
     }
     .vnc-select option { background: #04254a; color: #fff; }
+    .vnc-fs-zone {
+      display: none; position: absolute; top: 0; left: 0; right: 0; height: 14px;
+      z-index: 35; justify-content: center; align-items: flex-start;
+    }
+    .vnc-fs-grabber {
+      width: 64px; height: 5px; border-radius: 0 0 6px 6px;
+      background: rgba(148, 163, 184, 0.4); box-shadow: 0 1px 4px rgba(0,0,0,.35);
+      transition: opacity 160ms ease;
+    }
+    .vnc-pane:fullscreen .vnc-fs-zone { display: flex; }
+    .vnc-pane:fullscreen.fs-bar-visible .vnc-fs-grabber { opacity: 0; }
+    .vnc-pane:fullscreen .vnc-bar {
+      position: absolute; top: 0; left: 0; right: 0; z-index: 40;
+      background: rgba(4, 37, 74, 0.94); backdrop-filter: blur(8px);
+      box-shadow: 0 10px 28px rgba(0,0,0,.45);
+      transform: translateY(-100%); opacity: 0; pointer-events: none;
+      transition: transform 180ms ease, opacity 180ms ease;
+    }
+    .vnc-pane:fullscreen.fs-bar-visible .vnc-bar {
+      transform: translateY(0); opacity: 1; pointer-events: auto;
+    }
+    .vnc-pane:fullscreen .tool-popover,
+    .vnc-pane:fullscreen .clip-popover { top: 54px; z-index: 30; }
+    .vnc-pane:fullscreen.fs-bar-visible .vnc-toast { top: 54px; }
     .vnc-stage { flex: 1; display: flex; overflow: hidden; position: relative; outline: none; background: #091322; min-height: 0; }
     .rfb-canvas { margin: auto; flex: 0 0 auto; background: #0b1626; cursor: default; outline: none; box-shadow: 0 8px 36px rgba(0,0,0,.45); }
     .rfb-canvas.fit { max-width: 100%; max-height: 100%; width: auto; height: auto; object-fit: contain; }
@@ -299,10 +329,12 @@
     .clip-progress { height: 4px; background: #1e3a5f; width: 100%; overflow: hidden; }
     .clip-progress > div { height: 100%; background: #1187d4; width: 0%; transition: width .12s; }
     .clip-badge-cnt {
+      position: absolute; top: -5px; right: -5px;
       display: inline-flex; align-items: center; justify-content: center;
-      min-width: 18px; height: 18px; padding: 0 5px; margin-left: 4px;
+      min-width: 15px; height: 15px; padding: 0 3.5px;
       border-radius: 999px; background: #10b981; color: #052e16;
-      font-size: 10.5px; font-weight: 800; line-height: 1;
+      border: 1.5px solid #04254a;
+      font-size: 9.5px; font-weight: 800; line-height: 1;
     }
     .drop-overlay {
       position: absolute; inset: 12px; z-index: 12; pointer-events: none;
@@ -829,18 +861,34 @@
     return null;
   }
 
+  function getPeerGroups(p) {
+    if (Array.isArray(p.groupIds)) {
+      const names = Array.isArray(p.groupNames) ? p.groupNames : [];
+      return p.groupIds.map((id, idx) => ({
+        value: String(id),
+        label: names[idx] || p.groupName || `Группа #${id}`,
+      }));
+    }
+    if (p.groupId != null) {
+      return [{ value: String(p.groupId), label: p.groupName || `Группа #${p.groupId}` }];
+    }
+    return [];
+  }
+
   function filterLocal(peers, query) {
     const q = (query || '').trim().toLowerCase();
     if (!q) return peers;
     const qc = q.replace(/\s+/g, '');
     return peers.filter((p) => {
       const idc = (p.deviceId || '').toLowerCase().replace(/\s+/g, '');
+      const grpMatch = getPeerGroups(p).some((g) => g.label.toLowerCase().includes(q));
       return (p.userFullName || '').toLowerCase().includes(q)
         || (p.inventoryNumber || '').toLowerCase().includes(q)
         || (p.ipAddress || '').toLowerCase().includes(q)
         || (p.hostname || '').toLowerCase().includes(q)
         || (p.deviceId || '').toLowerCase().includes(q)
-        || (qc && idc.includes(qc));
+        || (qc && idc.includes(qc))
+        || grpMatch;
     });
   }
 
@@ -896,8 +944,14 @@
     if (!sel) return;
     const map = new Map();
     for (const p of app.peers) {
-      const key = p.groupId != null ? String(p.groupId) : 'none';
-      if (!map.has(key)) map.set(key, p.groupName || 'Без группы');
+      const groups = getPeerGroups(p);
+      if (groups.length === 0) {
+        if (!map.has('none')) map.set('none', 'Без группы');
+      } else {
+        for (const g of groups) {
+          if (!map.has(g.value)) map.set(g.value, g.label);
+        }
+      }
     }
     const opts = Array.from(map.entries())
       .map(([value, label]) => ({ value, label }))
@@ -942,7 +996,11 @@
 
     let list = filterLocal(app.peers, $('searchInput').value).slice();
     if (app.groupFilter !== 'all') {
-      list = list.filter((p) => (p.groupId != null ? String(p.groupId) : 'none') === app.groupFilter);
+      list = list.filter((p) => {
+        const groups = getPeerGroups(p);
+        if (app.groupFilter === 'none') return groups.length === 0;
+        return groups.some((g) => g.value === app.groupFilter);
+      });
     }
     if (app.homeFilter === 'fav') {
       list = list.filter((p) => !!p.isFavorite);
@@ -1014,7 +1072,13 @@
         pill.textContent = 'Открыт';
         hostTd.appendChild(pill);
       }
-      if (p.groupName) {
+      const peerGroups = getPeerGroups(p);
+      if (peerGroups.length > 0) {
+        const gm = document.createElement('span');
+        gm.className = 'group-meta';
+        gm.textContent = peerGroups.map((g) => g.label).join(' · ');
+        hostTd.appendChild(gm);
+      } else if (p.groupName) {
         const gm = document.createElement('span');
         gm.className = 'group-meta';
         gm.textContent = p.groupName;
@@ -1430,10 +1494,26 @@
         p.lastVisitedAt = new Date().toISOString();
       }
     }
+    const dpSvg = (inner, fill = 'none') =>
+      `<svg viewBox="0 0 24 24" fill="${fill}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${inner}</svg>`;
+    const DP_ICON = {
+      starOff: dpSvg('<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>', 'none'),
+      starOn: dpSvg('<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>', 'currentColor'),
+      pointer: dpSvg('<path d="M4.037 4.688a.495.495 0 0 1 .651-.651l16 6.5a.5.5 0 0 1-.063.947l-6.124 1.58a2 2 0 0 0-1.438 1.435l-1.579 6.126a.5.5 0 0 1-.947.063z"/>'),
+      eye: dpSvg('<path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/>'),
+      type: dpSvg('<polyline points="4 7 4 4 20 4 20 7"/><line x1="9" x2="15" y1="20" y2="20"/><line x1="12" x2="12" y1="4" y2="20"/>'),
+      camera: dpSvg('<path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/>'),
+      actions: dpSvg('<line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/>'),
+      clipboard: dpSvg('<rect width="8" height="4" x="8" y="2" rx="1" ry="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/>'),
+      max: dpSvg('<polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" x2="14" y1="3" y2="10"/><line x1="3" x2="10" y1="21" y2="14"/>'),
+      min: dpSvg('<polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" x2="21" y1="10" y2="3"/><line x1="3" x2="10" y1="21" y2="14"/>'),
+      hangup: dpSvg('<path d="M10.68 13.31a16 16 0 0 0 3.41 2.6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7 2 2 0 0 1 1.72 2v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.42 19.42 0 0 1-3.33-2.67m-2.67-3.34a19.79 19.79 0 0 1-3.07-8.63A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91"/><line x1="22" x2="2" y1="2" y2="22"/>'),
+    };
     const paneEl = document.createElement('section');
     paneEl.className = 'vnc-pane hidden';
     paneEl.innerHTML = `
-      <div class="vnc-bar">
+      <div class="vnc-fs-zone js-fs-zone"><div class="vnc-fs-grabber"></div></div>
+      <div class="vnc-bar js-bar">
         <div class="vnc-title">
           <span class="vnc-host"></span>
           <span class="vnc-sub mono"></span>
@@ -1442,24 +1522,22 @@
           <span class="vnc-badge warn hidden js-ro-badge">Только просмотр</span>
         </div>
         <div class="vnc-controls">
-          <button class="btn btn-ghost vnc-fav-btn js-fav" type="button" title="Добавить в избранное"></button>
-          <select class="vnc-select hidden js-monitor" title="Выбор монитора на удалённом ПК"></select>
-          <select class="vnc-select js-quality" title="Качество изображения (запоминается для этого ПК)">
-            <option value="raw">Качество: Высокое (без потерь)</option>
-            <option value="balanced">Качество: Среднее (JPEG 75)</option>
-            <option value="low">Качество: Эконом (JPEG 45)</option>
-            <option value="ultra">Качество: Мин. трафик (JPEG 22)</option>
+          <button class="btn btn-ghost vnc-icon-btn vnc-fav-btn js-fav" type="button" title="Добавить в избранное" aria-label="Добавить в избранное">${DP_ICON.starOff}</button>
+          <select class="vnc-select hidden js-monitor" title="Выбор монитора на удалённом ПК" aria-label="Выбор монитора"></select>
+          <select class="vnc-select js-quality" title="Качество изображения: Высокое (без потерь), Среднее (JPEG 75), Эконом (JPEG 45), Мин. трафик (JPEG 22)" aria-label="Качество изображения">
+            <option value="raw">Высокое</option>
+            <option value="balanced">Среднее</option>
+            <option value="low">Эконом</option>
+            <option value="ultra">Мин.</option>
           </select>
-          <button class="btn btn-ghost js-mode" type="button">Режим: Управление</button>
-          <button class="btn btn-ghost js-type-btn" type="button" title="Ввести текст (работает на экране входа и UAC)">Текст</button>
-          <button class="btn btn-ghost js-shot" type="button" title="Сохранить снимок экрана (PNG)">Снимок</button>
-          <button class="btn btn-ghost hidden js-clip" type="button" title="Передача файлов через буфер обмена">Файлы<span class="clip-badge-cnt hidden js-clip-cnt">0</span></button>
-          <select class="vnc-select js-scale" title="Режим масштабирования (запоминается для этого ПК)">
-            <option value="fit">Масштаб: По окну</option>
-            <option value="height">Масштаб: По высоте</option>
-            <option value="actual">Масштаб: 1:1</option>
+          <button class="btn btn-ghost vnc-icon-btn js-mode" type="button" title="Режим: Управление (нажмите для просмотра)" aria-label="Режим управления">${DP_ICON.pointer}</button>
+          <select class="vnc-select js-scale" title="Режим масштабирования (запоминается для этого ПК)" aria-label="Режим масштабирования">
+            <option value="fit">По окну</option>
+            <option value="height">По высоте</option>
+            <option value="actual">1:1</option>
           </select>
-          <select class="vnc-select js-hotkeys" title="Отправить комбинацию клавиш">
+          <button class="btn btn-ghost vnc-icon-btn js-type-btn" type="button" title="Ввести текст (работает на экране входа и UAC)" aria-label="Ввод текста">${DP_ICON.type}</button>
+          <select class="vnc-select js-hotkeys" title="Отправить комбинацию клавиш" aria-label="Отправить комбинацию клавиш">
             <option value="">Клавиши…</option>
             <option value="cad">Ctrl+Alt+Del</option>
             <option value="alt_tab">Alt+Tab</option>
@@ -1468,9 +1546,11 @@
             <option value="win_r">Win+R</option>
             <option value="win_d">Win+D</option>
           </select>
-          <button class="btn btn-ghost js-act-btn" type="button" title="Быстрые действия с удалённым ПК">Действия</button>
-          <button class="btn btn-ghost js-fs" type="button">Полный экран</button>
-          <button class="btn btn-danger js-disconnect" type="button">Отключиться</button>
+          <button class="btn btn-ghost vnc-icon-btn js-shot" type="button" title="Сохранить снимок экрана (PNG)" aria-label="Снимок экрана">${DP_ICON.camera}</button>
+          <button class="btn btn-ghost vnc-icon-btn js-act-btn" type="button" title="Быстрые действия с удалённым ПК" aria-label="Действия с ПК">${DP_ICON.actions}</button>
+          <button class="btn btn-ghost vnc-icon-btn hidden js-clip" type="button" title="Передача файлов через буфер обмена" aria-label="Буфер обмена и файлы">${DP_ICON.clipboard}<span class="clip-badge-cnt hidden js-clip-cnt">0</span></button>
+          <button class="btn btn-ghost vnc-icon-btn js-fs" type="button" title="Полный экран" aria-label="На весь экран">${DP_ICON.max}</button>
+          <button class="btn btn-danger vnc-icon-btn js-disconnect" type="button" title="Отключиться" aria-label="Отключиться">${DP_ICON.hangup}</button>
         </div>
       </div>
       <div class="vnc-stage js-stage" tabindex="0">
@@ -1611,9 +1691,13 @@
         if (sess.reconnectTimer) { clearTimeout(sess.reconnectTimer); sess.reconnectTimer = null; }
         if (sess.reconnectTick) { clearInterval(sess.reconnectTick); sess.reconnectTick = null; }
         if (sess.toastTimer) { clearTimeout(sess.toastTimer); sess.toastTimer = null; }
+        if (sess.fsHideTimer) { clearTimeout(sess.fsHideTimer); sess.fsHideTimer = null; }
+        if (sess.onFsChange) document.removeEventListener('fullscreenchange', sess.onFsChange);
         sess.reconnectDeadline = 0;
         if (sess.ws) { const ws = sess.ws; sess.ws = null; try { ws.close(); } catch (_) {} }
-        if (document.fullscreenElement === sess.stageEl) document.exitFullscreen().catch(() => {});
+        if (document.fullscreenElement === sess.paneEl || document.fullscreenElement === sess.stageEl) {
+          document.exitFullscreen().catch(() => {});
+        }
         if (navigator.keyboard && navigator.keyboard.unlock) { try { navigator.keyboard.unlock(); } catch (_) {} }
       },
     };
@@ -1623,8 +1707,10 @@
       if (!favBtnEl) return;
       favBtnEl.classList.toggle('active', !!isFav);
       favBtnEl.setAttribute('aria-pressed', String(!!isFav));
-      favBtnEl.title = isFav ? 'Убрать из избранного' : 'Добавить в избранное';
-      favBtnEl.textContent = isFav ? '★ В избранном' : '☆ В избранное';
+      const label = isFav ? 'Убрать из избранного' : 'Добавить в избранное';
+      favBtnEl.title = label;
+      favBtnEl.setAttribute('aria-label', label);
+      favBtnEl.innerHTML = isFav ? DP_ICON.starOn : DP_ICON.starOff;
     };
     sess.syncFav = syncFav;
     syncFav(!!peer.isFavorite);
@@ -1645,6 +1731,74 @@
     };
     sess.showToast = showToast;
 
+    const fsZoneEl = paneEl.querySelector('.js-fs-zone');
+    const barEl = paneEl.querySelector('.js-bar');
+    sess.fsBarHover = false;
+    sess.fsSelectFocus = false;
+    sess.fsHideTimer = null;
+    const isAnyPopoverOpen = () =>
+      !sess.clipPopEl.classList.contains('hidden') ||
+      !sess.typePopEl.classList.contains('hidden') ||
+      !sess.actPopEl.classList.contains('hidden');
+    const clearFsHide = () => {
+      if (sess.fsHideTimer) { clearTimeout(sess.fsHideTimer); sess.fsHideTimer = null; }
+    };
+    const showFsBar = () => {
+      clearFsHide();
+      if (document.fullscreenElement === sess.paneEl) sess.paneEl.classList.add('fs-bar-visible');
+    };
+    const scheduleFsHide = (delayMs = 550) => {
+      clearFsHide();
+      if (document.fullscreenElement !== sess.paneEl) return;
+      if (sess.fsBarHover || sess.fsSelectFocus || isAnyPopoverOpen()) return;
+      sess.fsHideTimer = setTimeout(() => {
+        sess.fsHideTimer = null;
+        if (!sess.fsBarHover && !sess.fsSelectFocus && !isAnyPopoverOpen()) {
+          sess.paneEl.classList.remove('fs-bar-visible');
+        }
+      }, delayMs);
+    };
+    const syncFsUI = () => {
+      const active = document.fullscreenElement === sess.paneEl;
+      sess.fsBtn.innerHTML = active ? DP_ICON.min : DP_ICON.max;
+      const fsLabel = active ? 'Выйти из полноэкранного режима' : 'Полный экран';
+      sess.fsBtn.title = fsLabel;
+      sess.fsBtn.setAttribute('aria-label', active ? 'Выйти из полноэкранного режима' : 'На весь экран');
+      clearFsHide();
+      sess.fsBarHover = false;
+      sess.fsSelectFocus = false;
+      if (active) {
+        sess.paneEl.classList.add('fs-bar-visible');
+        scheduleFsHide(1600);
+      } else {
+        sess.paneEl.classList.remove('fs-bar-visible');
+      }
+    };
+    sess.onFsChange = syncFsUI;
+    document.addEventListener('fullscreenchange', syncFsUI);
+    if (fsZoneEl) fsZoneEl.addEventListener('mouseenter', showFsBar);
+    if (barEl) {
+      barEl.addEventListener('mouseenter', () => { sess.fsBarHover = true; showFsBar(); });
+      barEl.addEventListener('mouseleave', () => { sess.fsBarHover = false; scheduleFsHide(550); });
+      barEl.addEventListener('focusin', (e) => {
+        if (document.fullscreenElement === sess.paneEl && e.target && e.target.tagName === 'SELECT') {
+          sess.fsSelectFocus = true; showFsBar();
+        }
+      });
+      barEl.addEventListener('focusout', (e) => {
+        if (e.target && e.target.tagName === 'SELECT') {
+          sess.fsSelectFocus = false; scheduleFsHide(550);
+        }
+      });
+    }
+    sess.paneEl.addEventListener('mousemove', (e) => {
+      if (document.fullscreenElement !== sess.paneEl) return;
+      if (e.clientY <= 12) showFsBar();
+      else if (sess.paneEl.classList.contains('fs-bar-visible') && !sess.fsBarHover && !sess.fsSelectFocus && !isAnyPopoverOpen() && e.clientY > 72) {
+        if (!sess.fsHideTimer) scheduleFsHide(550);
+      }
+    });
+
     const closePopovers = (except = null) => {
       if (except !== 'clip') { sess.clipPopEl.classList.add('hidden'); sess.clipBtn.classList.remove('active'); }
       if (except !== 'type') { sess.typePopEl.classList.add('hidden'); sess.typeBtn.classList.remove('active'); }
@@ -1653,6 +1807,9 @@
         sess.rebootArmed = false;
         sess.actRebootBtn.textContent = 'Перезагрузить ПК…';
       }
+      if (document.fullscreenElement === sess.paneEl && !isAnyPopoverOpen() && !sess.fsBarHover && !sess.fsSelectFocus) {
+        scheduleFsHide(550);
+      }
     };
 
     const syncModeUI = () => {
@@ -1660,7 +1817,13 @@
       sess.roBadgeEl.classList.toggle('hidden', !effectiveRO);
       sess.roBadgeEl.textContent = sess.canControl ? 'Режим просмотра' : 'Только просмотр (права)';
       sess.modeBtn.disabled = !sess.canControl;
-      sess.modeBtn.textContent = effectiveRO ? 'Режим: Просмотр' : 'Режим: Управление';
+      sess.modeBtn.innerHTML = effectiveRO ? DP_ICON.eye : DP_ICON.pointer;
+      const modeTitle = !sess.canControl
+        ? 'Только просмотр (права)'
+        : (effectiveRO ? 'Режим: Просмотр (нажмите для управления)' : 'Режим: Управление (нажмите для просмотра)');
+      sess.modeBtn.title = modeTitle;
+      sess.modeBtn.setAttribute('aria-label', modeTitle);
+      sess.modeBtn.setAttribute('aria-pressed', String(effectiveRO && sess.canControl));
       sess.modeBtn.classList.toggle('btn-warn', effectiveRO && sess.canControl);
       sess.modeBtn.classList.toggle('btn-ghost', !(effectiveRO && sess.canControl));
       sess.hotkeysEl.disabled = effectiveRO;
@@ -1845,11 +2008,11 @@
       closePopovers(null);
     };
     sess.fsBtn.onclick = async () => {
-      if (document.fullscreenElement === sess.stageEl) {
+      if (document.fullscreenElement === sess.paneEl || document.fullscreenElement === sess.stageEl) {
         await document.exitFullscreen().catch(() => {});
         if (navigator.keyboard && navigator.keyboard.unlock) { try { navigator.keyboard.unlock(); } catch (_) {} }
       } else {
-        await sess.stageEl.requestFullscreen().catch(() => {});
+        await sess.paneEl.requestFullscreen().catch(() => {});
         if (navigator.keyboard && navigator.keyboard.lock) {
           try { await navigator.keyboard.lock(['AltLeft', 'Tab', 'MetaLeft', 'Escape']); } catch (_) {}
         }

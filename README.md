@@ -86,7 +86,6 @@ cp .env.example .env
 | `NODE_ENV` | `development` или `production` |
 | `SQL_HOST`, `SQL_DB_NAME`, `SQL_USER`, `SQL_PASSWORD` | Подключение приложения к PostgreSQL |
 | `SQL_ADMIN_USER`, `SQL_ADMIN_PASSWORD` | Администратор БД (для `drizzle-kit push`) |
-| `AGENT_ENROLLMENT_TOKEN` | Bearer-токен для `heartbeat` агентов и проверки тикетов |
 | `DESKPORT_TICKET_SECRET` | *(Рекомендуется)* Постоянный ключ подписи HMAC для VNC-тикетов |
 | `DESKPORT_VAULT_KEY` | *(Рекомендуется)* Ключ шифрования AES-256-GCM |
 | `VNC_WS_PROXY_ENABLED` | Включение встроенного WebSocket-шлюза `/ws/vnc` (по умолчанию `true`) |
@@ -138,8 +137,8 @@ NODE_ENV=production npx tsx server.ts
 - `POST /api/vnc/sessions/:sessionId/action` — быстрые действия (`lock`, `reboot`, `privacy`, `type_text`)
 - `WS /ws/vnc?ticket=<ticket>` — WebSocket-прокси до TLS 1.3 хост-агента (фильтрация `RFB 249` и контроль прав)
 
-### Клиентские агенты (`Authorization: Bearer <AGENT_ENROLLMENT_TOKEN>`)
-- `GET /api/client/ping` — проверка доступности сервера и валидности токена
+### Клиентские агенты (подключение по адресу сервера)
+- `GET /api/client/ping` — проверка доступности сервера
 - `POST /api/client/heartbeat` — авторегистрация и обновление статуса, порта VNC и отпечатка сертификата
 - `POST /api/vnc/tickets/verify` — атомарное одноразовое погашение тикета при прямом подключении просмотрщика
 

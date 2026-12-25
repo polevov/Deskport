@@ -244,9 +244,6 @@ export function ClientsSection({
   );
   const [serverUrl, setServerUrl] = useState(defaultOrigin);
   const [version, setVersion] = useState('2.0.0');
-  const [enrollmentToken, setEnrollmentToken] = useState(
-    'CHANGE_ME_AGENT_ENROLLMENT_TOKEN'
-  );
   const [tags, setTags] = useState('workstation');
   const [incomingOnly, setIncomingOnly] = useState(true);
 
@@ -308,8 +305,6 @@ export function ClientsSection({
     return JSON.stringify(
       {
         serverUrl: serverUrl.trim() || 'https://deskport.corp.local',
-        enrollmentToken:
-          enrollmentToken.trim() || 'CHANGE_ME_AGENT_ENROLLMENT_TOKEN',
         groupCode,
         vncPort,
         silentMode,
@@ -323,7 +318,7 @@ export function ClientsSection({
       null,
       2
     );
-  }, [serverUrl, enrollmentToken, groupCode, vncPort, silentMode, incomingOnly, tags]);
+  }, [serverUrl, groupCode, vncPort, silentMode, incomingOnly, tags]);
 
   const clientDockerCommand = useMemo(() => {
     const targetParam = buildAllTargets ? 'all' : activeTarget.id;
@@ -341,15 +336,14 @@ export function ClientsSection({
     const file = activeTarget.agentArtifact(safeVersion);
     const filename = file.split('/').pop() || file;
     const safeUrl = serverUrl.trim() || defaultOrigin;
-    const tokenVal = enrollmentToken.trim() || '<AGENT_ENROLLMENT_TOKEN>';
     const groupFlag = groupCode ? ` /GROUP="${groupCode}"` : '';
     const groupEnv = groupCode ? ` \\\n  DESKPORT_GROUP_CODE="${groupCode}"` : '';
 
     if (selectedPlatform === 'windows') {
       return [
         `# 1. Тихая установка службы DeskportAgent (${selectedArch}) от администратора:`,
-        `#    (при запуске без /S откроется мастер с полями сервера, токена, группы и порта)`,
-        `.\\${filename} /S /SERVER="${safeUrl}" /TOKEN="${tokenVal}"${groupFlag} /PORT=${vncPort}`,
+        `#    (при запуске без /S откроется мастер с полями сервера, группы и порта)`,
+        `.\\${filename} /S /SERVER="${safeUrl}"${groupFlag} /PORT=${vncPort}`,
         `#    Для самоподписанного TLS-сертификата на стенде добавьте: /INSECURE=1`,
         ``,
         `# 2. Диагностика связи, ID и статуса службы:`,
@@ -366,8 +360,7 @@ export function ClientsSection({
         : `deskport-viewer_${safeVersion}_${activeTarget.pkgArch}.deb`;
       return [
         `# 1. Установка DEB-пакета агента (${activeTarget.pkgArch}) с автоконфигурацией:`,
-        `sudo DESKPORT_SERVER_URL="${safeUrl}" \\`,
-        `  DESKPORT_AGENT_TOKEN="${tokenVal}"${groupEnv} \\`,
+        `sudo DESKPORT_SERVER_URL="${safeUrl}"${groupEnv} \\`,
         `  DESKPORT_VNC_PORT="${vncPort}" \\`,
         `  apt-get install -y ./${filename}`,
         `#    (Для самоподписанного TLS на стенде добавьте DESKPORT_INSECURE_TLS=1)`,
@@ -385,8 +378,7 @@ export function ClientsSection({
       : `deskport-viewer-${safeVersion}-1.opensuse.${activeTarget.pkgArch}.rpm`;
     return [
       `# 1. Установка RPM-пакета агента openSUSE (${activeTarget.pkgArch}) с автоконфигурацией:`,
-      `sudo DESKPORT_SERVER_URL="${safeUrl}" \\`,
-      `  DESKPORT_AGENT_TOKEN="${tokenVal}"${groupEnv} \\`,
+      `sudo DESKPORT_SERVER_URL="${safeUrl}"${groupEnv} \\`,
       `  DESKPORT_VNC_PORT="${vncPort}" \\`,
       `  zypper --no-gpg-checks install -y ./${filename}`,
       `#    (Для самоподписанного TLS на стенде добавьте DESKPORT_INSECURE_TLS=1)`,
@@ -398,7 +390,7 @@ export function ClientsSection({
       `# 3. (Опционально) Установка десктопного просмотрщика на этом же ПК:`,
       `sudo zypper --no-gpg-checks install -y ./${viewerRpm}`,
     ].join('\n');
-  }, [activeTarget, safeVersion, selectedPlatform, selectedArch, serverUrl, defaultOrigin, enrollmentToken, groupCode, vncPort]);
+  }, [activeTarget, safeVersion, selectedPlatform, selectedArch, serverUrl, defaultOrigin, groupCode, vncPort]);
 
   const viewerLaunchCommand = useMemo(() => {
     const safeUrl = serverUrl.trim() || defaultOrigin;
@@ -451,21 +443,20 @@ export function ClientsSection({
       `SQL_PASSWORD=CHANGE_ME_STRONG_APP_DB_PASSWORD`,
       `ADMIN_USERNAME=`,
       `ADMIN_PASSWORD=`,
-      `AGENT_ENROLLMENT_TOKEN=${enrollmentToken.trim() || 'CHANGE_ME_AGENT_ENROLLMENT_TOKEN'}`,
       `DESKPORT_TICKET_SECRET=CHANGE_ME_MIN_32_CHARS_RANDOM_SECRET`,
       `VNC_WS_PROXY_ENABLED=${wsProxyEnabled ? 'true' : 'false'}`,
       `VNC_AGENT_TLS=${agentTlsEnabled ? 'true' : 'false'}`,
       `VNC_AGENT_PRELUDE=ticket`,
       `DESKPORT_VAULT_KEY=`,
     ].join('\n');
-  }, [serverPort, sqlHost, sqlDbName, sqlUser, enrollmentToken, wsProxyEnabled, agentTlsEnabled]);
+  }, [serverPort, sqlHost, sqlDbName, sqlUser, wsProxyEnabled, agentTlsEnabled]);
 
   const serverDockerCommand = useMemo(() => {
     if (serverPlatform === 'docker') {
       return [
         `# Запуск сервера Дескпорт (VNC-брокер + WS-прокси + PostgreSQL 16):`,
         `cp server-build/packaging/server.env.example server-build/.env`,
-        `# Задайте SQL_PASSWORD, AGENT_ENROLLMENT_TOKEN и DESKPORT_TICKET_SECRET`,
+        `# Задайте SQL_PASSWORD и DESKPORT_TICKET_SECRET`,
         `docker compose -f server-build/docker-compose.prod.yml --env-file server-build/.env up -d --build`,
       ].join('\n');
     }
@@ -873,18 +864,6 @@ export function ClientsSection({
                   </div>
                 </div>
 
-                <div>
-                  <label className="block text-xs font-medium text-slate-700">
-                    Токен агентов (<code className="font-mono text-[11px]">AGENT_ENROLLMENT_TOKEN</code>)
-                  </label>
-                  <input
-                    type="text"
-                    value={enrollmentToken}
-                    onChange={(e) => setEnrollmentToken(e.target.value)}
-                    className="mt-1 h-9 w-full rounded-lg border border-slate-200 px-3 font-mono text-xs text-slate-900 focus:border-[#0052a5] focus:outline-none"
-                  />
-                </div>
-
                 <div className="space-y-2 pt-1">
                   <label className="flex items-center gap-2.5 text-xs text-slate-700 cursor-pointer">
                     <input
@@ -1170,18 +1149,6 @@ export function ClientsSection({
                       className="mt-1 h-9 w-full rounded-lg border border-slate-200 px-3 font-mono text-xs text-slate-900 focus:border-[#0052a5] focus:outline-none"
                     />
                   </div>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-slate-700">
-                    Токен регистрации (<code className="font-mono text-[11px]">AGENT_ENROLLMENT_TOKEN</code>)
-                  </label>
-                  <input
-                    type="text"
-                    value={enrollmentToken}
-                    onChange={(e) => setEnrollmentToken(e.target.value)}
-                    className="mt-1 h-9 w-full rounded-lg border border-slate-200 px-3 font-mono text-xs text-slate-900 focus:border-[#0052a5] focus:outline-none"
-                  />
                 </div>
 
                 <div>

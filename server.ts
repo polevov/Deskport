@@ -8,7 +8,7 @@ import tls from 'tls';
 import { fileURLToPath } from 'url';
 import { and, eq } from 'drizzle-orm';
 import { db } from './src/db/index.ts';
-import { auditEvents, deviceGroups, devices } from './src/db/schema.ts';
+import { auditEvents, deviceGroupMemberships, deviceGroups, devices } from './src/db/schema.ts';
 import {
   AuthRequest,
   clearSessionCookie,
@@ -25,6 +25,7 @@ import {
   revokeSession,
 } from './src/db/auth-repository.ts';
 import {
+  addDevicesToGroup,
   bulkMoveDevicesToGroup,
   bulkMoveUsersToAccessGroup,
   createAccessGroup,
@@ -42,6 +43,7 @@ import {
   getAuditEventsForExport,
   getAuditEventsPage,
   getWorkspaceData,
+  removeDevicesFromGroup,
   runServerPocDiagnostics,
   updateAccessGroup,
   updateDevice,
@@ -343,7 +345,6 @@ app.get('/api/workspace', requireAuth, requireConsolePrivileged, async (req: Aut
         role: s.role,
         accountType: s.accountType,
       },
-      agentEnrollmentConfigured: Boolean((process.env.AGENT_ENROLLMENT_TOKEN || '').trim()),
       ...data,
     });
   } catch (error) {
@@ -888,6 +889,13 @@ app.post('/api/devices', requireAuth, requireConsolePrivileged, async (req: Auth
         ipAddress: cleanStr(req.body?.ipAddress, 64) || '192.168.10.10',
         status,
         deviceGroupId: parseNullableInt(req.body?.deviceGroupId),
+        ...(Array.isArray(req.body?.deviceGroupIds)
+          ? {
+              deviceGroupIds: req.body.deviceGroupIds
+                .map((v: unknown) => parsePositiveInt(v))
+                .filter((v: number | null): v is number => v !== null),
+            }
+          : {}),
         assignedUserId: parseNullableInt(req.body?.assignedUserId),
         userFullName: cleanStr(req.body?.userFullName, 160),
         inventoryNumber: cleanStr(req.body?.inventoryNumber, 64),
@@ -895,6 +903,7 @@ app.post('/api/devices', requireAuth, requireConsolePrivileged, async (req: Auth
         tags: cleanStr(req.body?.tags, 200),
         vncPortOverride,
         agentCertFingerprint: cleanStr(req.body?.agentCertFingerprint, 128),
+        requireApproval: Boolean(req.body?.requireApproval),
         ...(unattendedPassword ? { unattendedPassword } : {}),
       }
     );
@@ -919,6 +928,11 @@ app.patch('/api/devices/:id', requireAuth, requireConsolePrivileged, async (req:
     if (req.body?.ipAddress !== undefined) payload.ipAddress = cleanStr(req.body.ipAddress, 64);
     if (['online', 'offline', 'busy'].includes(req.body?.status)) payload.status = req.body.status;
     if (req.body?.deviceGroupId !== undefined) payload.deviceGroupId = parseNullableInt(req.body.deviceGroupId);
+    if (Array.isArray(req.body?.deviceGroupIds)) {
+      payload.deviceGroupIds = req.body.deviceGroupIds
+        .map((v: unknown) => parsePositiveInt(v))
+        .filter((v: number | null): v is number => v !== null);
+    }
     if (req.body?.assignedUserId !== undefined) payload.assignedUserId = parseNullableInt(req.body.assignedUserId);
     if (req.body?.userFullName !== undefined) payload.userFullName = cleanStr(req.body.userFullName, 160);
     if (req.body?.inventoryNumber !== undefined) payload.inventoryNumber = cleanStr(req.body.inventoryNumber, 64);
@@ -937,6 +951,9 @@ app.patch('/api/devices/:id', requireAuth, requireConsolePrivileged, async (req:
     }
     if (req.body?.agentCertFingerprint !== undefined) {
       payload.agentCertFingerprint = cleanStr(req.body.agentCertFingerprint, 128);
+    }
+    if (typeof req.body?.requireApproval === 'boolean') {
+      payload.requireApproval = req.body.requireApproval;
     }
     if (typeof req.body?.unattendedPassword === 'string' && req.body.unattendedPassword.trim()) {
       payload.unattendedPassword = req.body.unattendedPassword.trim().slice(0, 128);
@@ -1002,6 +1019,60 @@ app.post('/api/devices/bulk-move', requireAuth, requireConsolePrivileged, async 
     res.json({ count: updated.length });
   } catch (error) {
     sendRouteError(res, error, 'Не удалось перенести компьютеры');
+  }
+});
+
+app.post('/api/devices/bulk-add-group', requireAuth, requireConsolePrivileged, async (req: AuthRequest, res) => {
+  try {
+    const rawIds = Array.isArray(req.body?.deviceIds) ? req.body.deviceIds : [];
+    const deviceIds = rawIds
+      .map((v: unknown) => parsePositiveInt(v))
+      .filter((v: number | null): v is number => v !== null);
+    const deviceGroupId = parsePositiveInt(req.body?.deviceGroupId);
+    if (deviceIds.length === 0) {
+      res.status(400).json({ error: 'Выберите хотя бы один компьютер' });
+      return;
+    }
+    if (!deviceGroupId) {
+      res.status(400).json({ error: 'Выберите целевую группу компьютеров' });
+      return;
+    }
+    const updated = await addDevicesToGroup(
+      req.session!.ownerUid,
+      req.session!.username,
+      deviceIds,
+      deviceGroupId
+    );
+    res.json({ count: updated.length });
+  } catch (error) {
+    sendRouteError(res, error, 'Не удалось добавить компьютеры в группу');
+  }
+});
+
+app.post('/api/devices/bulk-remove-group', requireAuth, requireConsolePrivileged, async (req: AuthRequest, res) => {
+  try {
+    const rawIds = Array.isArray(req.body?.deviceIds) ? req.body.deviceIds : [];
+    const deviceIds = rawIds
+      .map((v: unknown) => parsePositiveInt(v))
+      .filter((v: number | null): v is number => v !== null);
+    const deviceGroupId = parsePositiveInt(req.body?.deviceGroupId);
+    if (deviceIds.length === 0) {
+      res.status(400).json({ error: 'Выберите хотя бы один компьютер' });
+      return;
+    }
+    if (!deviceGroupId) {
+      res.status(400).json({ error: 'Укажите группу компьютеров для исключения' });
+      return;
+    }
+    const updated = await removeDevicesFromGroup(
+      req.session!.ownerUid,
+      req.session!.username,
+      deviceIds,
+      deviceGroupId
+    );
+    res.json({ count: updated.length });
+  } catch (error) {
+    sendRouteError(res, error, 'Не удалось убрать компьютеры из группы');
   }
 });
 
@@ -1145,11 +1216,25 @@ app.post('/api/devices/:id/diagnose', requireAuth, requireConsolePrivileged, asy
     }
 
     let groupPort = 5950;
-    if (device.deviceGroupId) {
+    let portGroupId = device.deviceGroupId;
+    if (!portGroupId) {
+      const mRows = await db
+        .select({ deviceGroupId: deviceGroupMemberships.deviceGroupId })
+        .from(deviceGroupMemberships)
+        .where(
+          and(
+            eq(deviceGroupMemberships.ownerUid, s.ownerUid),
+            eq(deviceGroupMemberships.deviceId, device.id)
+          )
+        )
+        .limit(1);
+      portGroupId = mRows[0]?.deviceGroupId ?? null;
+    }
+    if (portGroupId) {
       const grp = await db
         .select({ vncPort: deviceGroups.vncPort })
         .from(deviceGroups)
-        .where(eq(deviceGroups.id, device.deviceGroupId))
+        .where(eq(deviceGroups.id, portGroupId))
         .limit(1);
       if (grp[0]?.vncPort) groupPort = grp[0].vncPort;
     }
@@ -1398,55 +1483,16 @@ app.post('/api/poc-gates/diagnose', requireAuth, requireConsolePrivileged, async
 });
 
 // --- Deskport Client Agent Registration & Heartbeat ---
-app.get('/api/client/ping', (req: Request, res: Response) => {
-  const expectedToken = (process.env.AGENT_ENROLLMENT_TOKEN || '').trim();
-  const header = req.headers.authorization || '';
-  const providedToken = header.startsWith('Bearer ')
-    ? header.slice(7).trim()
-    : '';
-
-  const payload: {
-    ok: boolean;
-    service: string;
-    enrollmentConfigured: boolean;
-    tokenValid?: boolean;
-    serverTime: string;
-  } = {
+app.get('/api/client/ping', (_req: Request, res: Response) => {
+  res.json({
     ok: true,
     service: 'deskport',
-    enrollmentConfigured: Boolean(expectedToken),
     serverTime: new Date().toISOString(),
-  };
-
-  if (providedToken) {
-    payload.tokenValid = Boolean(
-      expectedToken && timingSafeStringEqual(providedToken, expectedToken)
-    );
-  }
-
-  res.json(payload);
+  });
 });
 
 app.post('/api/client/heartbeat', async (req: Request, res: Response) => {
   try {
-    const expectedToken = (process.env.AGENT_ENROLLMENT_TOKEN || '').trim();
-    if (!expectedToken) {
-      res.status(503).json({
-        error:
-          'Приём агентов отключён: задайте переменную окружения AGENT_ENROLLMENT_TOKEN на сервере.',
-      });
-      return;
-    }
-
-    const header = req.headers.authorization || '';
-    const providedToken = header.startsWith('Bearer ')
-      ? header.slice(7).trim()
-      : '';
-
-    if (!providedToken || !timingSafeStringEqual(providedToken, expectedToken)) {
-      res.status(401).json({ error: 'Недействительный токен агента.' });
-      return;
-    }
 
     const deviceId = cleanStr(req.body?.deviceId, 32);
     const hostname = cleanStr(req.body?.hostname, 120);

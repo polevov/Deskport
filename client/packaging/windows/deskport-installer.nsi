@@ -5,7 +5,7 @@
 ; проверки связи в прокручиваемом поле, открывает брандмауэр и запускает службу Windows.
 ;
 ; Тихая установка:
-;   deskport-vnc-agent-2.0.0-windows-x64-setup.exe /S /SERVER=http://192.168.10.50:3030 /TOKEN=xxx /GROUP=WS-HQ-LAN /PORT=5950 /INSECURE=1
+;   deskport-vnc-agent-2.0.0-windows-x64-setup.exe /S /SERVER=http://192.168.10.50:3030 /GROUP=WS-HQ-LAN /PORT=5950 /INSECURE=1
 
 !include "MUI2.nsh"
 !include "nsDialogs.nsh"
@@ -85,7 +85,6 @@ InstallDirRegKey HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\Deskp
 ; Переменные мастера (уникальные имена с префиксом Dp, без конфликтов со встроенными)
 Var DpDialog
 Var DpServerInput
-Var DpTokenInput
 Var DpGroupInput
 Var DpPortInput
 Var DpInsecureCheck
@@ -94,7 +93,6 @@ Var DpStatusBadge
 Var DpResultBox
 
 Var DpServerUrl
-Var DpAgentToken
 Var DpGroupCode
 Var DpVncPort
 Var DpInsecureFlag
@@ -224,7 +222,6 @@ Function .onInit
   SetShellVarContext all
 
   StrCpy $DpServerUrl "${DEFAULT_SERVER_URL}"
-  StrCpy $DpAgentToken ""
   StrCpy $DpGroupCode "${DEFAULT_GROUP_CODE}"
   StrCpy $DpVncPort "${DEFAULT_VNC_PORT}"
   StrCpy $DpInsecureFlag "0"
@@ -243,10 +240,6 @@ Function .onInit
     ${If} $DpOutText != ""
       StrCpy $DpServerUrl $DpOutText
     ${EndIf}
-
-    StrCpy $DpCfgField "enrollmentToken"
-    Call DpLoadConfigField
-    StrCpy $DpAgentToken $DpOutText
 
     StrCpy $DpCfgField "groupCode"
     Call DpLoadConfigField
@@ -277,11 +270,6 @@ Function .onInit
     StrCpy $DpServerUrl $0
   ${EndIf}
 
-  ${GetOptions} $DpArgs "/TOKEN=" $0
-  ${If} $0 != ""
-    StrCpy $DpAgentToken $0
-  ${EndIf}
-
   ${GetOptions} $DpArgs "/GROUP=" $0
   ${If} $0 != ""
     StrCpy $DpGroupCode $0
@@ -302,7 +290,6 @@ FunctionEnd
 
 Function DpReadFields
   ${NSD_GetText} $DpServerInput $DpServerUrl
-  ${NSD_GetText} $DpTokenInput $DpAgentToken
   ${NSD_GetText} $DpGroupInput $DpGroupCode
   ${NSD_GetText} $DpPortInput $DpVncPort
   ${If} $DpVncPort == ""
@@ -321,10 +308,6 @@ Function DpApplyCheckColors
     SetCtlColors $DpStatusBadge 0x0B7A3B transparent
     ${NSD_SetText} $DpStatusBadge "Сервер доступен"
     SetCtlColors $DpResultBox 0x14532D 0xF0FDF4
-  ${ElseIf} $DpCheckCode == "2"
-    SetCtlColors $DpStatusBadge 0xB45309 transparent
-    ${NSD_SetText} $DpStatusBadge "Требуется проверка токена"
-    SetCtlColors $DpResultBox 0x78350F 0xFFFBEB
   ${Else}
     SetCtlColors $DpStatusBadge 0xB91C1C transparent
     ${NSD_SetText} $DpStatusBadge "Ошибка подключения"
@@ -357,9 +340,6 @@ Function DpRunServerCheck
   Delete "$DpOutFile"
 
   StrCpy $0 '"$PLUGINSDIR\deskport-agent.exe" --check-server --server "$DpServerUrl" --out-file "$DpOutFile"'
-  ${If} $DpAgentToken != ""
-    StrCpy $0 '$0 --token "$DpAgentToken"'
-  ${EndIf}
   ${If} $DpInsecureFlag == "1"
     StrCpy $0 '$0 --insecure=true'
   ${Else}
@@ -405,47 +385,42 @@ Function DpServerPageCreate
     Pop $0
     SetCtlColors $0 0x0052A5 transparent
   ${EndIf}
-  ${NSD_CreateText} 0 10u 100% 12u "$DpServerUrl"
+  ${NSD_CreateText} 0 11u 100% 13u "$DpServerUrl"
   Pop $DpServerInput
 
-  ${NSD_CreateLabel} 0 25u 100% 9u "Токен регистрации AGENT_ENROLLMENT_TOKEN (необязательно):"
+  ${NSD_CreateLabel} 0 30u 62% 9u "Код группы (пусто — группа по умолчанию):"
   Pop $0
-  ${NSD_CreatePassword} 0 35u 100% 12u "$DpAgentToken"
-  Pop $DpTokenInput
-
-  ${NSD_CreateLabel} 0 50u 62% 9u "Код группы (пусто — группа по умолчанию):"
-  Pop $0
-  ${NSD_CreateText} 0 60u 62% 12u "$DpGroupCode"
+  ${NSD_CreateText} 0 41u 62% 13u "$DpGroupCode"
   Pop $DpGroupInput
 
-  ${NSD_CreateLabel} 66% 50u 34% 9u "Порт VNC (TCP):"
+  ${NSD_CreateLabel} 66% 30u 34% 9u "Порт VNC (TCP):"
   Pop $0
-  ${NSD_CreateNumber} 66% 60u 34% 12u "$DpVncPort"
+  ${NSD_CreateNumber} 66% 41u 34% 13u "$DpVncPort"
   Pop $DpPortInput
 
-  ${NSD_CreateCheckbox} 0 75u 100% 11u "Разрешить самоподписанный TLS-сертификат (тестовый стенд)"
+  ${NSD_CreateCheckbox} 0 60u 100% 11u "Разрешить самоподписанный TLS-сертификат (тестовый стенд)"
   Pop $DpInsecureCheck
   ${If} $DpInsecureFlag == "1"
     ${NSD_Check} $DpInsecureCheck
   ${EndIf}
 
-  ${NSD_CreateButton} 0 89u 96u 15u "Проверить связь"
+  ${NSD_CreateButton} 0 77u 96u 15u "Проверить связь"
   Pop $DpTestBtn
   ${NSD_OnClick} $DpTestBtn DpOnTestClick
 
-  ${NSD_CreateLabel} 104u 92u 196u 10u "Проверка /api/client/ping (до 12 сек)"
+  ${NSD_CreateLabel} 104u 80u 196u 10u "Проверка /api/client/ping (до 12 сек)"
   Pop $DpStatusBadge
   SetCtlColors $DpStatusBadge 0x64748B transparent
 
   ; Прокручиваемое многострочное поле результата проверки (полный текст всегда виден)
-  nsDialogs::CreateControl EDIT ${DP_RESULT_STYLE} ${__NSD_Text_EXSTYLE} 0 107u 100% 31u ""
+  nsDialogs::CreateControl EDIT ${DP_RESULT_STYLE} ${__NSD_Text_EXSTYLE} 0 97u 100% 41u ""
   Pop $DpResultBox
   ${If} $DpCheckOutput != ""
     Call DpApplyCheckColors
     ${NSD_SetText} $DpResultBox "$DpCheckOutput"
   ${Else}
     SetCtlColors $DpResultBox 0x475569 0xF8FAFC
-    ${NSD_SetText} $DpResultBox "Нажмите «Проверить связь», чтобы убедиться, что сервер отвечает и токен верен."
+    ${NSD_SetText} $DpResultBox "Нажмите «Проверить связь», чтобы убедиться, что сервер отвечает."
   ${EndIf}
 
   nsDialogs::Show
@@ -490,10 +465,6 @@ Section "Deskport Agent"
 
   ; Прямая регистрация службы Windows, запись agent.json и открытие брандмауэра
   StrCpy $1 '--install-service --config "$APPDATA\Deskport\agent.json" --server "$DpServerUrl" --port $DpVncPort --insecure=$DpInsecureBool --out-file "$DpOutFile"'
-  ${If} $DpAgentToken != ""
-  ${OrIf} $DpLoadedExisting == "1"
-    StrCpy $1 '$1 --token "$DpAgentToken"'
-  ${EndIf}
   ${If} $DpGroupCode != ""
   ${OrIf} $DpLoadedExisting == "1"
     StrCpy $1 '$1 --group "$DpGroupCode"'

@@ -6,6 +6,7 @@ import {
   auditEvents,
   consoleAccounts,
   DEFAULT_PERMISSIONS,
+  deviceGroupMemberships,
   deviceGroups,
   devices,
   managedUsers,
@@ -18,6 +19,7 @@ import { encryptVaultSecret, hashPassword } from '../lib/crypto.ts';
 import {
   ALL_DEVICES_GROUP_CODE,
   evaluateEffectiveAccess,
+  getDeviceGroupIds,
   isAllDevicesGroup,
 } from '../lib/policy-engine.ts';
 
@@ -216,13 +218,48 @@ export async function ensureVncSchemaMigrated(): Promise<void> {
       });
     }
 
-    if (pendingStatements.length === 0) {
-      return;
+    if (!existingTables.has('device_group_memberships')) {
+      pendingStatements.push({
+        label: 'table device_group_memberships',
+        stmt: sql`
+          CREATE TABLE IF NOT EXISTS device_group_memberships (
+            id SERIAL PRIMARY KEY,
+            owner_uid TEXT NOT NULL,
+            device_id INTEGER NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+            device_group_id INTEGER NOT NULL REFERENCES device_groups(id) ON DELETE CASCADE,
+            created_at TIMESTAMP NOT NULL DEFAULT NOW()
+          );
+        `,
+      });
+      pendingStatements.push({
+        label: 'index device_group_memberships_owner_dev_grp_idx',
+        stmt: sql`
+          CREATE UNIQUE INDEX IF NOT EXISTS device_group_memberships_owner_dev_grp_idx
+          ON device_group_memberships (owner_uid, device_id, device_group_id);
+        `,
+      });
+    }
+    if (existingTables.has('devices') && !existingCols.has('devices.require_approval')) {
+      pendingStatements.push({
+        label: 'devices.require_approval',
+        stmt: sql`ALTER TABLE devices ADD COLUMN IF NOT EXISTS require_approval BOOLEAN NOT NULL DEFAULT FALSE;`,
+      });
     }
 
     for (const item of pendingStatements) {
       await db.execute(item.stmt);
     }
+
+    // Idempotent DML backfill for legacy devices.device_group_id rows
+    await db.execute(sql`
+      INSERT INTO device_group_memberships (owner_uid, device_id, device_group_id)
+      SELECT d.owner_uid, d.id, d.device_group_id
+      FROM devices d
+      INNER JOIN device_groups g ON g.id = d.device_group_id
+      WHERE d.device_group_id IS NOT NULL
+        AND UPPER(TRIM(g.code)) <> ${ALL_DEVICES_GROUP_CODE}
+      ON CONFLICT (owner_uid, device_id, device_group_id) DO NOTHING;
+    `);
   } catch (error) {
     console.error('Failed to ensure VNC schema migration:', error);
   }
@@ -937,12 +974,128 @@ function sanitizeDeviceGroup(row: typeof deviceGroups.$inferSelect) {
   };
 }
 
-function sanitizeDevice(row: typeof devices.$inferSelect) {
+function sanitizeDevice(
+  row: typeof devices.$inferSelect,
+  deviceGroupIds?: number[]
+) {
   const { unattendedPasswordEnc, ...safe } = row;
+  const resolvedGroupIds =
+    deviceGroupIds !== undefined
+      ? getDeviceGroupIds({ deviceGroupId: row.deviceGroupId, deviceGroupIds })
+      : row.deviceGroupId !== null
+        ? [row.deviceGroupId]
+        : [];
+  const primaryGroupId =
+    row.deviceGroupId !== null && resolvedGroupIds.includes(row.deviceGroupId)
+      ? row.deviceGroupId
+      : resolvedGroupIds[0] ?? null;
   return {
     ...safe,
+    deviceGroupId: primaryGroupId,
+    deviceGroupIds: resolvedGroupIds,
     hasUnattendedPassword: Boolean(unattendedPasswordEnc),
   };
+}
+
+async function getDeviceGroupMembershipsMap(
+  ownerUid: string
+): Promise<Map<number, number[]>> {
+  const rows = await db
+    .select({
+      deviceId: deviceGroupMemberships.deviceId,
+      deviceGroupId: deviceGroupMemberships.deviceGroupId,
+    })
+    .from(deviceGroupMemberships)
+    .where(eq(deviceGroupMemberships.ownerUid, ownerUid))
+    .orderBy(asc(deviceGroupMemberships.id));
+
+  const map = new Map<number, number[]>();
+  for (const r of rows) {
+    const list = map.get(r.deviceId);
+    if (!list) {
+      map.set(r.deviceId, [r.deviceGroupId]);
+    } else if (!list.includes(r.deviceGroupId)) {
+      list.push(r.deviceGroupId);
+    }
+  }
+  return map;
+}
+
+async function resolveOwnedAssignableGroupIds(
+  ownerUid: string,
+  rawGroupIds: number[]
+): Promise<number[]> {
+  const uniqueIds = Array.from(
+    new Set(rawGroupIds.filter((id) => Number.isInteger(id) && id > 0))
+  );
+  if (uniqueIds.length === 0) return [];
+  const rows = await db
+    .select({ id: deviceGroups.id, code: deviceGroups.code })
+    .from(deviceGroups)
+    .where(and(eq(deviceGroups.ownerUid, ownerUid), inArray(deviceGroups.id, uniqueIds)));
+  const foundMap = new Map(rows.map((r) => [r.id, r]));
+  const result: number[] = [];
+  for (const id of uniqueIds) {
+    const grp = foundMap.get(id);
+    if (!grp) {
+      throw new Error('Указанная группа компьютеров не найдена.');
+    }
+    if (!isAllDevicesGroup(grp)) {
+      result.push(id);
+    }
+  }
+  return result;
+}
+
+async function syncDeviceGroupMemberships(
+  ownerUid: string,
+  deviceId: number,
+  groupIds: number[]
+): Promise<number[]> {
+  const validIds = await resolveOwnedAssignableGroupIds(ownerUid, groupIds);
+  await db
+    .delete(deviceGroupMemberships)
+    .where(
+      and(
+        eq(deviceGroupMemberships.ownerUid, ownerUid),
+        eq(deviceGroupMemberships.deviceId, deviceId)
+      )
+    );
+  if (validIds.length > 0) {
+    await db
+      .insert(deviceGroupMemberships)
+      .values(
+        validIds.map((gid) => ({
+          ownerUid,
+          deviceId,
+          deviceGroupId: gid,
+        }))
+      )
+      .onConflictDoNothing();
+  }
+  return validIds;
+}
+
+async function getOrderedDeviceGroupIds(
+  ownerUid: string,
+  deviceRow: typeof devices.$inferSelect,
+  membershipMap?: Map<number, number[]>
+): Promise<number[]> {
+  const map = membershipMap ?? (await getDeviceGroupMembershipsMap(ownerUid));
+  const fromJoin = map.get(deviceRow.id);
+  if (fromJoin && fromJoin.length > 0) {
+    if (
+      deviceRow.deviceGroupId !== null &&
+      fromJoin.includes(deviceRow.deviceGroupId)
+    ) {
+      return [
+        deviceRow.deviceGroupId,
+        ...fromJoin.filter((id) => id !== deviceRow.deviceGroupId),
+      ];
+    }
+    return fromJoin;
+  }
+  return deviceRow.deviceGroupId !== null ? [deviceRow.deviceGroupId] : [];
 }
 
 export async function ensureAllDevicesGroup(ownerUid: string) {
@@ -1103,6 +1256,7 @@ export async function getWorkspaceData(ownerUid: string) {
       deviceGroupRows,
       userRows,
       deviceRows,
+      membershipRows,
       policyRows,
       auditRows,
       remoteSessionRows,
@@ -1130,6 +1284,14 @@ export async function getWorkspaceData(ownerUid: string) {
         .from(devices)
         .where(eq(devices.ownerUid, ownerUid))
         .orderBy(asc(devices.id)),
+      db
+        .select({
+          deviceId: deviceGroupMemberships.deviceId,
+          deviceGroupId: deviceGroupMemberships.deviceGroupId,
+        })
+        .from(deviceGroupMemberships)
+        .where(eq(deviceGroupMemberships.ownerUid, ownerUid))
+        .orderBy(asc(deviceGroupMemberships.id)),
       db
         .select()
         .from(accessPolicies)
@@ -1187,6 +1349,13 @@ export async function getWorkspaceData(ownerUid: string) {
       return a.id - b.id;
     });
 
+    const membershipMap = new Map<number, number[]>();
+    for (const m of membershipRows) {
+      const arr = membershipMap.get(m.deviceId);
+      if (!arr) membershipMap.set(m.deviceId, [m.deviceGroupId]);
+      else if (!arr.includes(m.deviceGroupId)) arr.push(m.deviceGroupId);
+    }
+
     const users = userRows
       .map((row) =>
         sanitizeUser(row, {
@@ -1206,7 +1375,18 @@ export async function getWorkspaceData(ownerUid: string) {
       accessGroups: groupRows,
       deviceGroups: sortedDeviceGroups.map(sanitizeDeviceGroup),
       users,
-      devices: deviceRows.map(sanitizeDevice),
+      devices: deviceRows.map((row) => {
+        const fromJoin = membershipMap.get(row.id) ?? [];
+        const ordered =
+          fromJoin.length > 0
+            ? row.deviceGroupId !== null && fromJoin.includes(row.deviceGroupId)
+              ? [row.deviceGroupId, ...fromJoin.filter((gid) => gid !== row.deviceGroupId)]
+              : fromJoin
+            : row.deviceGroupId !== null
+              ? [row.deviceGroupId]
+              : [];
+        return sanitizeDevice(row, ordered);
+      }),
       policies: policyRows,
       auditEvents: auditRows,
       remoteSessions: remoteSessionRows,
@@ -1808,12 +1988,47 @@ export async function deleteDeviceGroup(
       throw new Error('Системную группу «Все компьютеры» нельзя удалить.');
     }
 
+    const affectedDevices = await db
+      .select({ id: devices.id })
+      .from(devices)
+      .where(and(eq(devices.ownerUid, ownerUid), eq(devices.deviceGroupId, id)));
+
     const [deleted] = await db
       .delete(deviceGroups)
       .where(and(eq(deviceGroups.id, id), eq(deviceGroups.ownerUid, ownerUid)))
       .returning();
 
     if (!deleted) return null;
+
+    // Recompute primary devices.device_group_id for affected devices that still belong to other groups
+    if (affectedDevices.length > 0) {
+      const affectedIds = affectedDevices.map((d) => d.id);
+      const remaining = await db
+        .select({
+          deviceId: deviceGroupMemberships.deviceId,
+          deviceGroupId: deviceGroupMemberships.deviceGroupId,
+        })
+        .from(deviceGroupMemberships)
+        .where(
+          and(
+            eq(deviceGroupMemberships.ownerUid, ownerUid),
+            inArray(deviceGroupMemberships.deviceId, affectedIds)
+          )
+        )
+        .orderBy(asc(deviceGroupMemberships.id));
+      const nextPrimary = new Map<number, number>();
+      for (const r of remaining) {
+        if (!nextPrimary.has(r.deviceId)) {
+          nextPrimary.set(r.deviceId, r.deviceGroupId);
+        }
+      }
+      for (const [devId, grpId] of nextPrimary.entries()) {
+        await db
+          .update(devices)
+          .set({ deviceGroupId: grpId })
+          .where(and(eq(devices.id, devId), eq(devices.ownerUid, ownerUid)));
+      }
+    }
 
     await logAudit(
       ownerUid,
@@ -1841,6 +2056,7 @@ export async function createDevice(
     ipAddress: string;
     status: string;
     deviceGroupId: number | null;
+    deviceGroupIds?: number[];
     assignedUserId: number | null;
     userFullName?: string;
     inventoryNumber?: string;
@@ -1848,11 +2064,19 @@ export async function createDevice(
     tags: string;
     vncPortOverride?: number | null;
     agentCertFingerprint?: string;
+    requireApproval?: boolean;
     unattendedPassword?: string;
   }
 ) {
   try {
-    await assertDeviceGroupOwnership(ownerUid, input.deviceGroupId);
+    const requestedGroupIds = Array.isArray(input.deviceGroupIds)
+      ? input.deviceGroupIds
+      : input.deviceGroupId !== null
+        ? [input.deviceGroupId]
+        : [];
+    const validGroupIds = await resolveOwnedAssignableGroupIds(ownerUid, requestedGroupIds);
+    const primaryGroupId = validGroupIds[0] ?? null;
+
     await assertUserOwnership(ownerUid, input.assignedUserId);
     const cleanPwd = input.unattendedPassword?.trim() || '';
     const cleanUserFullName = (input.userFullName || '').trim();
@@ -1866,7 +2090,7 @@ export async function createDevice(
         os: input.os,
         ipAddress: input.ipAddress,
         status: input.status,
-        deviceGroupId: input.deviceGroupId,
+        deviceGroupId: primaryGroupId,
         assignedUserId: input.assignedUserId,
         userFullName: cleanUserFullName,
         inventoryNumber: cleanInventoryNumber,
@@ -1874,9 +2098,23 @@ export async function createDevice(
         tags: input.tags,
         vncPortOverride: input.vncPortOverride ?? null,
         agentCertFingerprint: (input.agentCertFingerprint || '').trim(),
+        requireApproval: Boolean(input.requireApproval),
         unattendedPasswordEnc: cleanPwd ? encryptVaultSecret(cleanPwd) : null,
       })
       .returning();
+
+    if (validGroupIds.length > 0) {
+      await db
+        .insert(deviceGroupMemberships)
+        .values(
+          validGroupIds.map((gid) => ({
+            ownerUid,
+            deviceId: created.id,
+            deviceGroupId: gid,
+          }))
+        )
+        .onConflictDoNothing();
+    }
 
     const metaParts: string[] = [];
     if (cleanInventoryNumber) metaParts.push(`инв. № ${cleanInventoryNumber}`);
@@ -1889,7 +2127,7 @@ export async function createDevice(
       'create',
       `Зарегистрирован компьютер ${created.hostname} (ID: ${created.deviceId}, IP: ${created.ipAddress}${metaSuffix})${cleanPwd ? ' с локальным паролем настроек агента' : ''}`
     );
-    return sanitizeDevice(created);
+    return sanitizeDevice(created, validGroupIds);
   } catch (error) {
     if (error instanceof Error && error.message.startsWith('Указан')) throw error;
     wrapDbError('createDevice', error);
@@ -1907,6 +2145,7 @@ export async function updateDevice(
     ipAddress?: string;
     status?: string;
     deviceGroupId?: number | null;
+    deviceGroupIds?: number[];
     assignedUserId?: number | null;
     userFullName?: string;
     inventoryNumber?: string;
@@ -1914,20 +2153,37 @@ export async function updateDevice(
     tags?: string;
     vncPortOverride?: number | null;
     agentCertFingerprint?: string;
+    requireApproval?: boolean;
     unattendedPassword?: string;
     clearUnattendedPassword?: boolean;
   }
 ) {
   try {
-    if (input.deviceGroupId !== undefined) {
-      await assertDeviceGroupOwnership(ownerUid, input.deviceGroupId);
+    const shouldSyncGroups =
+      input.deviceGroupIds !== undefined || input.deviceGroupId !== undefined;
+    let validGroupIds: number[] | undefined;
+    if (shouldSyncGroups) {
+      const requestedGroupIds = Array.isArray(input.deviceGroupIds)
+        ? input.deviceGroupIds
+        : input.deviceGroupId !== null && input.deviceGroupId !== undefined
+          ? [input.deviceGroupId]
+          : [];
+      validGroupIds = await resolveOwnedAssignableGroupIds(ownerUid, requestedGroupIds);
     }
     if (input.assignedUserId !== undefined) {
       await assertUserOwnership(ownerUid, input.assignedUserId);
     }
 
-    const { unattendedPassword, clearUnattendedPassword, ...rest } = input;
+    const {
+      unattendedPassword,
+      clearUnattendedPassword,
+      deviceGroupIds: _ignoredGroupIds,
+      ...rest
+    } = input;
     const updateSet: Record<string, unknown> = { ...rest, lastSeenAt: new Date() };
+    if (validGroupIds !== undefined) {
+      updateSet.deviceGroupId = validGroupIds[0] ?? null;
+    }
     let pwdAuditSuffix = '';
     if (clearUnattendedPassword) {
       updateSet.unattendedPasswordEnc = null;
@@ -1945,6 +2201,13 @@ export async function updateDevice(
 
     if (!updated) return null;
 
+    let finalGroupIds: number[];
+    if (validGroupIds !== undefined) {
+      finalGroupIds = await syncDeviceGroupMemberships(ownerUid, updated.id, validGroupIds);
+    } else {
+      finalGroupIds = await getOrderedDeviceGroupIds(ownerUid, updated);
+    }
+
     await logAudit(
       ownerUid,
       actorEmail,
@@ -1952,7 +2215,7 @@ export async function updateDevice(
       'update',
       `Обновлён компьютер ${updated.hostname} (ID: ${updated.deviceId})${pwdAuditSuffix}`
     );
-    return sanitizeDevice(updated);
+    return sanitizeDevice(updated, finalGroupIds);
   } catch (error) {
     if (error instanceof Error && error.message.startsWith('Указан')) throw error;
     wrapDbError('updateDevice', error);
@@ -2034,6 +2297,17 @@ export async function upsertDeviceFromAgent(input: {
     const cleanFp = (input.certFingerprint || '').trim().slice(0, 128);
 
     if (existing.length > 0) {
+      // Preserve existing manually assigned groups; add agent's group if specified
+      if (agentGroupId !== null) {
+        await db
+          .insert(deviceGroupMemberships)
+          .values({
+            ownerUid,
+            deviceId: existing[0].id,
+            deviceGroupId: agentGroupId,
+          })
+          .onConflictDoNothing();
+      }
       const [updated] = await db
         .update(devices)
         .set({
@@ -2045,13 +2319,16 @@ export async function upsertDeviceFromAgent(input: {
           lastSeenAt: new Date(),
           ...(validPort !== null ? { vncPortOverride: validPort } : {}),
           ...(cleanFp ? { agentCertFingerprint: cleanFp } : {}),
-          ...(agentGroupId !== null ? { deviceGroupId: agentGroupId } : {}),
+          ...(agentGroupId !== null && existing[0].deviceGroupId === null
+            ? { deviceGroupId: agentGroupId }
+            : {}),
         })
         .where(eq(devices.id, existing[0].id))
         .returning();
+      const orderedIds = await getOrderedDeviceGroupIds(ownerUid, updated);
       return {
         action: 'updated' as const,
-        device: sanitizeDevice(updated),
+        device: sanitizeDevice(updated, orderedIds),
         assignedGroupCode: agentGroupCode,
       };
     }
@@ -2076,7 +2353,7 @@ export async function upsertDeviceFromAgent(input: {
           )
         )
         .limit(1);
-      if (defaultGrpRows.length > 0) {
+      if (defaultGrpRows.length > 0 && defaultGrpRows[0].code !== ALL_DEVICES_GROUP_CODE) {
         newDeviceGroupId = defaultGrpRows[0].id;
         assignedGroupCode = defaultGrpRows[0].code;
         assignedByDefault = true;
@@ -2101,6 +2378,17 @@ export async function upsertDeviceFromAgent(input: {
       })
       .returning();
 
+    if (newDeviceGroupId !== null) {
+      await db
+        .insert(deviceGroupMemberships)
+        .values({
+          ownerUid,
+          deviceId: created.id,
+          deviceGroupId: newDeviceGroupId,
+        })
+        .onConflictDoNothing();
+    }
+
     const groupAuditSuffix = assignedGroupCode
       ? `, группа: ${assignedGroupCode}${assignedByDefault ? ' (по умолчанию)' : ''}`
       : ', без группы';
@@ -2114,7 +2402,7 @@ export async function upsertDeviceFromAgent(input: {
     );
     return {
       action: 'created' as const,
-      device: sanitizeDevice(created),
+      device: sanitizeDevice(created, newDeviceGroupId !== null ? [newDeviceGroupId] : []),
       assignedGroupCode,
     };
   } catch (error) {
@@ -2130,26 +2418,194 @@ export async function bulkMoveDevicesToGroup(
 ) {
   try {
     if (deviceIds.length === 0) return [];
-    await assertDeviceGroupOwnership(ownerUid, deviceGroupId);
+    const targetIds =
+      deviceGroupId !== null
+        ? await resolveOwnedAssignableGroupIds(ownerUid, [deviceGroupId])
+        : [];
+    const normalizedPrimary = targetIds[0] ?? null;
+
     const updated = await db
       .update(devices)
-      .set({ deviceGroupId })
+      .set({ deviceGroupId: normalizedPrimary })
       .where(
         and(eq(devices.ownerUid, ownerUid), inArray(devices.id, deviceIds))
       )
       .returning();
+
+    if (updated.length > 0) {
+      const ownedDeviceIds = updated.map((d) => d.id);
+      await db
+        .delete(deviceGroupMemberships)
+        .where(
+          and(
+            eq(deviceGroupMemberships.ownerUid, ownerUid),
+            inArray(deviceGroupMemberships.deviceId, ownedDeviceIds)
+          )
+        );
+      if (normalizedPrimary !== null) {
+        await db
+          .insert(deviceGroupMemberships)
+          .values(
+            ownedDeviceIds.map((devId) => ({
+              ownerUid,
+              deviceId: devId,
+              deviceGroupId: normalizedPrimary,
+            }))
+          )
+          .onConflictDoNothing();
+      }
+    }
 
     await logAudit(
       ownerUid,
       actorEmail,
       'device',
       'move',
-      `Перенесено компьютеров в группу: ${updated.length}`
+      normalizedPrimary !== null
+        ? `Перенесено компьютеров в группу (замена групп): ${updated.length}`
+        : `Убраны из всех групп компьютеров: ${updated.length}`
     );
-    return updated.map(sanitizeDevice);
+    return updated.map((row) =>
+      sanitizeDevice(row, normalizedPrimary !== null ? [normalizedPrimary] : [])
+    );
   } catch (error) {
     if (error instanceof Error && error.message.startsWith('Указан')) throw error;
     wrapDbError('bulkMoveDevicesToGroup', error);
+  }
+}
+
+export async function addDevicesToGroup(
+  ownerUid: string,
+  actorEmail: string,
+  deviceIds: number[],
+  deviceGroupId: number
+) {
+  try {
+    if (deviceIds.length === 0) return [];
+    const validTarget = await resolveOwnedAssignableGroupIds(ownerUid, [deviceGroupId]);
+    if (validTarget.length === 0) {
+      throw new Error('Указанная группа компьютеров не может быть назначена.');
+    }
+    const targetGroupId = validTarget[0];
+
+    const ownedDevices = await db
+      .select()
+      .from(devices)
+      .where(and(eq(devices.ownerUid, ownerUid), inArray(devices.id, deviceIds)));
+    if (ownedDevices.length === 0) return [];
+
+    const ownedDeviceIds = ownedDevices.map((d) => d.id);
+    await db
+      .insert(deviceGroupMemberships)
+      .values(
+        ownedDeviceIds.map((devId) => ({
+          ownerUid,
+          deviceId: devId,
+          deviceGroupId: targetGroupId,
+        }))
+      )
+      .onConflictDoNothing();
+
+    // Set primary group for devices that didn't have one
+    const unassignedIds = ownedDevices
+      .filter((d) => d.deviceGroupId === null)
+      .map((d) => d.id);
+    if (unassignedIds.length > 0) {
+      await db
+        .update(devices)
+        .set({ deviceGroupId: targetGroupId })
+        .where(
+          and(eq(devices.ownerUid, ownerUid), inArray(devices.id, unassignedIds))
+        );
+    }
+
+    const membershipMap = await getDeviceGroupMembershipsMap(ownerUid);
+    const [grp] = await db
+      .select({ name: deviceGroups.name })
+      .from(deviceGroups)
+      .where(and(eq(deviceGroups.ownerUid, ownerUid), eq(deviceGroups.id, targetGroupId)))
+      .limit(1);
+
+    await logAudit(
+      ownerUid,
+      actorEmail,
+      'device',
+      'move',
+      `Добавлено компьютеров (${ownedDevices.length}) в группу «${grp?.name ?? `#${targetGroupId}`}»`
+    );
+
+    return ownedDevices.map((d) => {
+      const ids = membershipMap.get(d.id) ?? [targetGroupId];
+      return sanitizeDevice(
+        d.deviceGroupId === null ? { ...d, deviceGroupId: targetGroupId } : d,
+        ids
+      );
+    });
+  } catch (error) {
+    if (error instanceof Error && error.message.startsWith('Указан')) throw error;
+    wrapDbError('addDevicesToGroup', error);
+  }
+}
+
+export async function removeDevicesFromGroup(
+  ownerUid: string,
+  actorEmail: string,
+  deviceIds: number[],
+  deviceGroupId: number
+) {
+  try {
+    if (deviceIds.length === 0) return [];
+    const ownedDevices = await db
+      .select()
+      .from(devices)
+      .where(and(eq(devices.ownerUid, ownerUid), inArray(devices.id, deviceIds)));
+    if (ownedDevices.length === 0) return [];
+
+    const ownedDeviceIds = ownedDevices.map((d) => d.id);
+    await db
+      .delete(deviceGroupMemberships)
+      .where(
+        and(
+          eq(deviceGroupMemberships.ownerUid, ownerUid),
+          eq(deviceGroupMemberships.deviceGroupId, deviceGroupId),
+          inArray(deviceGroupMemberships.deviceId, ownedDeviceIds)
+        )
+      );
+
+    const membershipMap = await getDeviceGroupMembershipsMap(ownerUid);
+    const updatedRows: Array<ReturnType<typeof sanitizeDevice>> = [];
+
+    for (const d of ownedDevices) {
+      const remainingIds = membershipMap.get(d.id) ?? [];
+      if (d.deviceGroupId === deviceGroupId) {
+        const nextPrimary = remainingIds[0] ?? null;
+        await db
+          .update(devices)
+          .set({ deviceGroupId: nextPrimary })
+          .where(and(eq(devices.ownerUid, ownerUid), eq(devices.id, d.id)));
+        updatedRows.push(sanitizeDevice({ ...d, deviceGroupId: nextPrimary }, remainingIds));
+      } else {
+        updatedRows.push(sanitizeDevice(d, remainingIds));
+      }
+    }
+
+    const [grp] = await db
+      .select({ name: deviceGroups.name })
+      .from(deviceGroups)
+      .where(and(eq(deviceGroups.ownerUid, ownerUid), eq(deviceGroups.id, deviceGroupId)))
+      .limit(1);
+
+    await logAudit(
+      ownerUid,
+      actorEmail,
+      'device',
+      'move',
+      `Исключено компьютеров (${ownedDevices.length}) из группы «${grp?.name ?? `#${deviceGroupId}`}»`
+    );
+
+    return updatedRows;
+  } catch (error) {
+    wrapDbError('removeDevicesFromGroup', error);
   }
 }
 
@@ -2268,7 +2724,7 @@ export async function evaluateUserDeviceAccessFromDb(
   try {
     await ensureAllDevicesGroup(ownerUid);
 
-    const [groupRows, deviceGroupRows, userRows, deviceRows, policyRows] =
+    const [groupRows, deviceGroupRows, userRows, deviceRows, policyRows, membershipMap] =
       await Promise.all([
         db
           .select()
@@ -2290,6 +2746,7 @@ export async function evaluateUserDeviceAccessFromDb(
           .select()
           .from(accessPolicies)
           .where(eq(accessPolicies.ownerUid, ownerUid)),
+        getDeviceGroupMembershipsMap(ownerUid),
       ]);
 
     let user =
@@ -2339,9 +2796,12 @@ export async function evaluateUserDeviceAccessFromDb(
         allowed: false,
         reason,
         user: null,
-        device: device ? sanitizeDevice(device) : null,
+        device: device
+          ? sanitizeDevice(device, membershipMap.get(device.id))
+          : null,
         accessGroup: null,
         deviceGroup: null,
+        deviceGroups: [],
         policy: null,
         strategyOptions: null,
       };
@@ -2367,6 +2827,7 @@ export async function evaluateUserDeviceAccessFromDb(
         device: null,
         accessGroup: null,
         deviceGroup: null,
+        deviceGroups: [],
         policy: null,
         strategyOptions: null,
       };
@@ -2374,7 +2835,7 @@ export async function evaluateUserDeviceAccessFromDb(
 
     const result = evaluateEffectiveAccess({
       user: sanitizeUser(user),
-      device: sanitizeDevice(device),
+      device: sanitizeDevice(device, membershipMap.get(device.id)),
       accessGroups: groupRows,
       deviceGroups: deviceGroupRows.map(sanitizeDeviceGroup),
       policies: policyRows,

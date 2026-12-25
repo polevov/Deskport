@@ -25,6 +25,7 @@ export interface PolicyDeviceLike {
   deviceId: string;
   hostname: string;
   deviceGroupId: number | null;
+  deviceGroupIds?: number[];
 }
 
 export interface PolicyAccessGroupLike {
@@ -67,6 +68,7 @@ export interface EffectiveAccessEvaluation<
   device: D;
   accessGroup: AG | null;
   deviceGroup: DG | null;
+  deviceGroups?: DG[];
   policy: P | null;
   strategyOptions: RustdeskStrategyOptions | null;
 }
@@ -79,10 +81,40 @@ export function isAllDevicesGroup(
   return Boolean(group && group.code.trim().toUpperCase() === ALL_DEVICES_GROUP_CODE);
 }
 
+/**
+ * Returns deduplicated list of device group IDs a device belongs to,
+ * falling back to legacy single `deviceGroupId` when `deviceGroupIds` is undefined.
+ */
+export function getDeviceGroupIds(
+  device: Pick<PolicyDeviceLike, 'deviceGroupId' | 'deviceGroupIds'> | null | undefined
+): number[] {
+  if (!device) return [];
+  if (Array.isArray(device.deviceGroupIds)) {
+    const seen = new Set<number>();
+    const out: number[] = [];
+    for (const id of device.deviceGroupIds) {
+      if (typeof id === 'number' && Number.isInteger(id) && id > 0 && !seen.has(id)) {
+        seen.add(id);
+        out.push(id);
+      }
+    }
+    return out;
+  }
+  return device.deviceGroupId !== null && device.deviceGroupId > 0
+    ? [device.deviceGroupId]
+    : [];
+}
+
 const LEVEL_LABELS: Record<string, string> = {
   full: 'Полный',
   rw: 'Управление',
   ro: 'Просмотр',
+};
+
+const LEVEL_RANK: Record<string, number> = {
+  full: 3,
+  rw: 2,
+  ro: 1,
 };
 
 export function computeStrategyFromPolicy(
@@ -133,9 +165,16 @@ export function evaluateEffectiveAccess<
   const accessGroup = user.accessGroupId
     ? accessGroups.find((g) => g.id === user.accessGroupId) ?? null
     : null;
-  const deviceGroup = device.deviceGroupId
-    ? deviceGroups.find((g) => g.id === device.deviceGroupId) ?? null
-    : null;
+  const memberGroupIds = getDeviceGroupIds(device);
+  const memberGroups = memberGroupIds
+    .map((id) => deviceGroups.find((g) => g.id === id) ?? null)
+    .filter((g): g is DG => Boolean(g) && !isAllDevicesGroup(g));
+  const primaryDeviceGroup =
+    (device.deviceGroupId
+      ? memberGroups.find((g) => g.id === device.deviceGroupId)
+      : undefined) ??
+    memberGroups[0] ??
+    null;
   const allDevicesGroup = deviceGroups.find((g) => isAllDevicesGroup(g)) ?? null;
 
   if (user.status !== 'active') {
@@ -147,7 +186,8 @@ export function evaluateEffectiveAccess<
       user,
       device,
       accessGroup,
-      deviceGroup,
+      deviceGroup: primaryDeviceGroup,
+      deviceGroups: memberGroups,
       policy: null,
       strategyOptions: null,
     };
@@ -160,18 +200,22 @@ export function evaluateEffectiveAccess<
       user,
       device,
       accessGroup: null,
-      deviceGroup,
+      deviceGroup: primaryDeviceGroup,
+      deviceGroups: memberGroups,
       policy: null,
       strategyOptions: null,
     };
   }
 
-  const specificPolicy = deviceGroup
-    ? policies.find(
-        (p) =>
-          p.accessGroupId === accessGroup.id && p.deviceGroupId === deviceGroup.id
-      ) ?? null
-    : null;
+  const specificMatches: Array<{ group: DG; policy: P }> = [];
+  for (const grp of memberGroups) {
+    const matched = policies.find(
+      (p) => p.accessGroupId === accessGroup.id && p.deviceGroupId === grp.id
+    );
+    if (matched) {
+      specificMatches.push({ group: grp, policy: matched });
+    }
+  }
 
   const wildcardPolicy = allDevicesGroup
     ? policies.find(
@@ -181,12 +225,58 @@ export function evaluateEffectiveAccess<
       ) ?? null
     : null;
 
-  const policy = specificPolicy ?? wildcardPolicy;
-  const matchedViaAllDevices = !specificPolicy && Boolean(wildcardPolicy);
-  const effectiveGroup = matchedViaAllDevices ? allDevicesGroup : deviceGroup;
+  const hasSpecific = specificMatches.length > 0;
+  const matchedViaAllDevices = !hasSpecific && Boolean(wildcardPolicy);
 
-  if (!policy) {
-    if (!deviceGroup) {
+  let effectivePolicy: P | null = null;
+  let effectiveGroup: DG | null = primaryDeviceGroup;
+  let matchedGroups: DG[] = [];
+
+  if (hasSpecific) {
+    const sorted = [...specificMatches].sort(
+      (a, b) =>
+        (LEVEL_RANK[b.policy.permissionLevel] ?? 0) -
+        (LEVEL_RANK[a.policy.permissionLevel] ?? 0)
+    );
+    const best = sorted[0];
+    effectiveGroup = best.group;
+    matchedGroups = specificMatches.map((m) => m.group);
+    if (specificMatches.length === 1) {
+      effectivePolicy = best.policy;
+    } else {
+      const canControl = specificMatches.some((m) => m.policy.canControl);
+      const canFileTransfer = specificMatches.some((m) => m.policy.canFileTransfer);
+      const canClipboard = specificMatches.some((m) => m.policy.canClipboard);
+      const canAudio = specificMatches.some((m) => m.policy.canAudio);
+      const canRestart = specificMatches.some((m) => m.policy.canRestart);
+      const requireApproval = specificMatches.every((m) => m.policy.requireApproval);
+      const permissionLevel =
+        canControl && canFileTransfer && canClipboard && canAudio && canRestart
+          ? 'full'
+          : canControl
+            ? best.policy.permissionLevel === 'full'
+              ? 'full'
+              : 'rw'
+            : 'ro';
+      effectivePolicy = {
+        ...best.policy,
+        permissionLevel,
+        canControl,
+        canFileTransfer,
+        canClipboard,
+        canAudio,
+        canRestart,
+        requireApproval,
+      };
+    }
+  } else if (wildcardPolicy) {
+    effectivePolicy = wildcardPolicy;
+    effectiveGroup = allDevicesGroup;
+    matchedGroups = allDevicesGroup ? [allDevicesGroup] : [];
+  }
+
+  if (!effectivePolicy) {
+    if (memberGroups.length === 0) {
       return {
         allowed: false,
         reason:
@@ -195,46 +285,56 @@ export function evaluateEffectiveAccess<
         device,
         accessGroup,
         deviceGroup: null,
+        deviceGroups: [],
         policy: null,
         strategyOptions: null,
       };
     }
 
+    const groupNamesLabel =
+      memberGroups.length === 1
+        ? `«${memberGroups[0].name}»`
+        : memberGroups.map((g) => `«${g.name}»`).join(', ');
     return {
       allowed: false,
-      reason: `В матрице нет разрешающей политики между «${accessGroup.name}» и «${deviceGroup.name}».`,
+      reason: `В матрице нет разрешающей политики между «${accessGroup.name}» и ${groupNamesLabel}.`,
       user,
       device,
       accessGroup,
-      deviceGroup,
+      deviceGroup: primaryDeviceGroup,
+      deviceGroups: memberGroups,
       policy: null,
       strategyOptions: null,
     };
   }
 
-  const requires2fa = Boolean(
-    deviceGroup?.require2fa || effectiveGroup?.require2fa
-  );
-  if (requires2fa && !user.mfaEnabled) {
-    const groupTitle = deviceGroup?.require2fa
-      ? deviceGroup.name
-      : effectiveGroup?.name || 'Все компьютеры';
+  // Never allow adding a device to a looser group to bypass 2FA on any group it belongs to
+  const mfaRequiredGroup =
+    memberGroups.find((g) => g.require2fa) ??
+    (matchedViaAllDevices && allDevicesGroup?.require2fa ? allDevicesGroup : null);
+
+  if (mfaRequiredGroup && !user.mfaEnabled) {
     return {
       allowed: false,
-      reason: `Группа компьютеров «${groupTitle}» требует 2FA, но у пользователя ${user.username} MFA отключена.`,
+      reason: `Группа компьютеров «${mfaRequiredGroup.name}» требует 2FA, но у пользователя ${user.username} MFA отключена.`,
       user,
       device,
       accessGroup,
       deviceGroup: effectiveGroup,
-      policy,
+      deviceGroups: memberGroups,
+      policy: effectivePolicy,
       strategyOptions: null,
     };
   }
 
-  const levelLabel = LEVEL_LABELS[policy.permissionLevel] ?? policy.permissionLevel;
+  const levelLabel =
+    LEVEL_LABELS[effectivePolicy.permissionLevel] ?? effectivePolicy.permissionLevel;
+  const targetCodes = matchedViaAllDevices
+    ? ALL_DEVICES_GROUP_CODE
+    : matchedGroups.map((g) => g.code).join(', ') || ALL_DEVICES_GROUP_CODE;
   const reason = matchedViaAllDevices
     ? `Подключение разрешено правилом «${levelLabel}» через группу «Все компьютеры» (${accessGroup.code} → ${ALL_DEVICES_GROUP_CODE}).`
-    : `Подключение разрешено правилом «${levelLabel}» (${accessGroup.code} → ${deviceGroup?.code ?? ALL_DEVICES_GROUP_CODE}).`;
+    : `Подключение разрешено правилом «${levelLabel}» (${accessGroup.code} → ${targetCodes}).`;
 
   return {
     allowed: true,
@@ -243,8 +343,9 @@ export function evaluateEffectiveAccess<
     device,
     accessGroup,
     deviceGroup: effectiveGroup,
-    policy,
-    strategyOptions: computeStrategyFromPolicy(policy),
+    deviceGroups: memberGroups,
+    policy: effectivePolicy,
+    strategyOptions: computeStrategyFromPolicy(effectivePolicy),
   };
 }
 
@@ -252,7 +353,7 @@ export function evaluateEffectiveAccess<
  * Computes host-level RustDesk baseline strategy options delivered in POST /api/heartbeat.
  */
 export function computeDeviceBaselineStrategy(
-  device: Pick<PolicyDeviceLike, 'deviceGroupId'> | null,
+  device: Pick<PolicyDeviceLike, 'deviceGroupId' | 'deviceGroupIds'> | null,
   policies: AccessPolicyLike[],
   allDevicesGroupId?: number | null
 ): RustdeskStrategyOptions {
@@ -268,9 +369,10 @@ export function computeDeviceBaselineStrategy(
     };
   }
 
+  const memberIds = new Set(getDeviceGroupIds(device));
   const groupPolicies = policies.filter(
     (p) =>
-      (device.deviceGroupId !== null && p.deviceGroupId === device.deviceGroupId) ||
+      memberIds.has(p.deviceGroupId) ||
       (allDevicesGroupId != null && p.deviceGroupId === allDevicesGroupId)
   );
 

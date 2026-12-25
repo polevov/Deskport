@@ -643,7 +643,7 @@ func runCLICapture(ctx context.Context, sess linuxSessionInfo, mode cliCaptureMo
 		if err != nil {
 			return nil, 0, 0, err
 		}
-		cmd := exec.CommandContext(cctx, bin, "-t", "ppm", "-")
+		cmd := exec.CommandContext(cctx, bin, "-c", "-t", "ppm", "-")
 		sess.applyToCmd(cmd)
 		out, err := cmd.Output()
 		if err != nil {
@@ -681,7 +681,7 @@ func runCLICapture(ctx context.Context, sess linuxSessionInfo, mode cliCaptureMo
 			if err != nil {
 				return nil, 0, 0, err
 			}
-			cmd = exec.CommandContext(cctx, bin, "-f", tmpFile)
+			cmd = exec.CommandContext(cctx, bin, "-p", "-f", tmpFile)
 		case cliCapSpectacle:
 			bin, err := exec.LookPath("spectacle")
 			if err != nil {
@@ -693,7 +693,7 @@ func runCLICapture(ctx context.Context, sess linuxSessionInfo, mode cliCaptureMo
 			if err != nil {
 				return nil, 0, 0, err
 			}
-			cmd = exec.CommandContext(cctx, bin, "-o", tmpFile)
+			cmd = exec.CommandContext(cctx, bin, "-p", "-o", tmpFile)
 		}
 		sess.applyToCmd(cmd)
 		if out, err := cmd.CombinedOutput(); err != nil {
@@ -830,8 +830,8 @@ func (d *linuxDesktop) attachLocked(force bool) {
 			d.x11 = xc
 			d.w, d.h = xc.Size()
 			d.lastWarnMsg = ""
-			log.Printf("linux-capture: подключено к X11 %s (%dx%d, bpp=%d, XTEST=%v, RANDR=%v, auth=%q)",
-				sess.display, d.w, d.h, xc.bpp, xc.hasXTest, xc.hasRANDR, used)
+			log.Printf("linux-capture: подключено к X11 %s (%dx%d, bpp=%d, XTEST=%v, RANDR=%v, XFIXES=%v, auth=%q)",
+				sess.display, d.w, d.h, xc.bpp, xc.hasXTest, xc.hasRANDR, xc.hasXFixes, used)
 			return
 		}
 		log.Printf("linux-capture: прямое подключение к X11 %s не удалось: %v", sess.display, lastErr)

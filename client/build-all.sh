@@ -34,7 +34,6 @@ GENERATED_CONFIG="${WORK_DIR}/agent.example.json"
 cat > "${GENERATED_CONFIG}" <<EOF
 {
   "serverUrl": "${DEFAULT_SERVER_URL}",
-  "enrollmentToken": "",
   "groupCode": "${DEFAULT_GROUP_CODE}",
   "vncPort": ${DEFAULT_VNC_PORT},
   "silentMode": true,

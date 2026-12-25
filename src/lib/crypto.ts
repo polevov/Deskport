@@ -52,7 +52,6 @@ function getVaultKey(): Buffer {
   const raw =
     (process.env.DESKPORT_VAULT_KEY || '').trim() ||
     (process.env.HBBS_ENFORCEMENT_SECRET || '').trim() ||
-    (process.env.AGENT_ENROLLMENT_TOKEN || '').trim() ||
     (process.env.SQL_PASSWORD || '').trim() ||
     EPHEMERAL_VAULT_FALLBACK;
   return crypto

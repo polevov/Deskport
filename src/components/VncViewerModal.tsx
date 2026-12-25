@@ -5,7 +5,6 @@ import {
   ClipboardCopy,
   ClipboardPaste,
   Eye,
-  Keyboard,
   Lock,
   Maximize2,
   Minimize2,
@@ -15,6 +14,7 @@ import {
   RotateCw,
   ShieldAlert,
   ShieldCheck,
+  SlidersHorizontal,
   Star,
   Type,
   X,
@@ -131,6 +131,10 @@ export function VncViewerModal({
   } | null>(null);
   const [switchingMonitor, setSwitchingMonitor] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [fsBarVisible, setFsBarVisible] = useState(false);
+  const [fsBarHover, setFsBarHover] = useState(false);
+  const [fsSelectFocus, setFsSelectFocus] = useState(false);
+  const fsHideTimerRef = useRef<number | null>(null);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [clipboardOpen, setClipboardOpen] = useState(false);
   const [clipboardText, setClipboardText] = useState('');
@@ -244,14 +248,45 @@ export function VncViewerModal({
     }, 3600);
   }, []);
 
+  const clearFsHideTimer = useCallback(() => {
+    if (fsHideTimerRef.current !== null) {
+      window.clearTimeout(fsHideTimerRef.current);
+      fsHideTimerRef.current = null;
+    }
+  }, []);
+
+  const showFsBarBriefly = useCallback(
+    (delayMs = 1500) => {
+      clearFsHideTimer();
+      setFsBarVisible(true);
+      fsHideTimerRef.current = window.setTimeout(() => {
+        fsHideTimerRef.current = null;
+        setFsBarVisible(false);
+      }, delayMs);
+    },
+    [clearFsHideTimer]
+  );
+
   // Listen to browser fullscreen changes
   useEffect(() => {
     const onFsChange = () => {
-      setIsFullscreen(Boolean(document.fullscreenElement));
+      const active = Boolean(document.fullscreenElement);
+      setIsFullscreen(active);
+      clearFsHideTimer();
+      setFsBarHover(false);
+      setFsSelectFocus(false);
+      if (active) {
+        showFsBarBriefly(1600);
+      } else {
+        setFsBarVisible(false);
+      }
     };
     document.addEventListener('fullscreenchange', onFsChange);
-    return () => document.removeEventListener('fullscreenchange', onFsChange);
-  }, []);
+    return () => {
+      document.removeEventListener('fullscreenchange', onFsChange);
+      clearFsHideTimer();
+    };
+  }, [clearFsHideTimer, showFsBarBriefly]);
 
   // Authorize session ticket & connect via WebSocket RFB proxy
   useEffect(() => {
@@ -794,24 +829,111 @@ export function VncViewerModal({
 
   const effectivePort =
     ticketInfo?.target.vncPort ?? device.vncPortOverride ?? 5950;
+  const agentVersion = (
+    ticketInfo?.target.clientVersion ||
+    device.clientVersion ||
+    ''
+  ).trim();
+
+  const anyPopoverOpen = typeOpen || actionsOpen || clipboardOpen;
+  const fsToolbarShown = !isFullscreen || fsBarVisible || fsBarHover || fsSelectFocus || anyPopoverOpen;
+  const iconBtnBase =
+    'relative inline-flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-md border transition-colors disabled:opacity-55';
+
+  const handleContainerMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!isFullscreen) return;
+    if (e.clientY <= 12) {
+      clearFsHideTimer();
+      setFsBarVisible(true);
+    } else if (fsBarVisible && !fsBarHover && !fsSelectFocus && !anyPopoverOpen && e.clientY > 72) {
+      if (fsHideTimerRef.current === null) {
+        fsHideTimerRef.current = window.setTimeout(() => {
+          fsHideTimerRef.current = null;
+          setFsBarVisible(false);
+        }, 550);
+      }
+    }
+  };
 
   return (
     <div
       ref={containerRef}
+      onMouseMove={handleContainerMouseMove}
       className="fixed inset-0 z-50 flex flex-col bg-[#0b1220] text-slate-100"
       role="dialog"
       aria-modal="true"
       aria-label={`Удалённый рабочий стол ${device.hostname}`}
     >
+      {/* Fullscreen top-edge hover reveal zone & subtle grabber */}
+      {isFullscreen && (
+        <div
+          onMouseEnter={() => {
+            clearFsHideTimer();
+            setFsBarVisible(true);
+          }}
+          className="absolute inset-x-0 top-0 z-30 flex h-3.5 items-start justify-center"
+        >
+          {!fsToolbarShown && (
+            <div className="h-[5px] w-16 rounded-b-md bg-slate-400/40 shadow-sm backdrop-blur-sm" />
+          )}
+        </div>
+      )}
+
       {/* Toolbar */}
-      <div className="flex min-h-12 shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-b border-[#22324a] bg-[#101b2e] px-3 py-1.5 sm:px-4">
-        <div className="flex min-w-0 flex-1 items-center gap-2.5">
+      <div
+        onMouseEnter={() => {
+          if (!isFullscreen) return;
+          clearFsHideTimer();
+          setFsBarHover(true);
+          setFsBarVisible(true);
+        }}
+        onMouseLeave={() => {
+          if (!isFullscreen) return;
+          setFsBarHover(false);
+          if (!fsSelectFocus && !anyPopoverOpen) {
+            clearFsHideTimer();
+            fsHideTimerRef.current = window.setTimeout(() => {
+              fsHideTimerRef.current = null;
+              setFsBarVisible(false);
+            }, 550);
+          }
+        }}
+        onFocusCapture={(e) => {
+          if (isFullscreen && e.target instanceof HTMLSelectElement) {
+            clearFsHideTimer();
+            setFsSelectFocus(true);
+          }
+        }}
+        onBlurCapture={(e) => {
+          if (isFullscreen && e.target instanceof HTMLSelectElement) {
+            setFsSelectFocus(false);
+          }
+        }}
+        className={`flex min-h-[44px] shrink-0 flex-wrap items-center justify-between gap-x-2.5 gap-y-1.5 border-b border-[#22324a] px-3 py-1.5 transition-all duration-200 sm:px-3.5 ${
+          isFullscreen
+            ? `absolute inset-x-0 top-0 z-40 bg-[#101b2e]/95 shadow-2xl backdrop-blur-md ${
+                fsToolbarShown
+                  ? 'translate-y-0 opacity-100 pointer-events-auto'
+                  : '-translate-y-full opacity-0 pointer-events-none'
+              }`
+            : 'bg-[#101b2e]'
+        }`}
+      >
+        <div className="flex min-w-0 flex-1 items-center gap-2">
           <div className="min-w-0">
             <div className="flex items-center gap-2 text-sm font-semibold text-white">
               <span className="truncate">{device.hostname}</span>
               <span className="hidden font-mono text-xs font-normal text-slate-400 tabular-nums lg:inline">
                 {device.ipAddress}:{effectivePort}
               </span>
+              {agentVersion && (
+                <span
+                  className="hidden font-mono text-xs font-normal text-slate-400 tabular-nums md:inline whitespace-nowrap"
+                  title="Версия агента"
+                >
+                  · v{agentVersion}
+                </span>
+              )}
             </div>
           </div>
 
@@ -824,7 +946,7 @@ export function VncViewerModal({
           </span>
 
           {state === 'connected' && (
-            <span className="hidden font-mono text-xs text-emerald-400 tabular-nums xl:inline whitespace-nowrap">
+            <span className="hidden font-mono text-xs text-emerald-400 tabular-nums lg:inline whitespace-nowrap">
               · {formatDuration(elapsedSec)}
             </span>
           )}
@@ -839,22 +961,23 @@ export function VncViewerModal({
           )}
         </div>
 
-        <div className="flex flex-wrap items-center justify-end gap-1.5">
+        <div className="flex flex-wrap items-center justify-end gap-1">
           <button
             type="button"
             disabled={favBusy}
             onClick={() => void handleToggleFavorite()}
             aria-pressed={isFavorite}
+            aria-label={isFavorite ? 'Убрать из избранного' : 'Добавить в избранное'}
             title={isFavorite ? 'Убрать из избранного' : 'Добавить в избранное'}
-            className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap disabled:opacity-60 ${
+            className={`${iconBtnBase} ${
               isFavorite
-                ? 'border-amber-400/60 bg-amber-500/20 text-amber-200 hover:bg-amber-500/30'
+                ? 'border-amber-400/70 bg-amber-500/20 text-amber-300 hover:bg-amber-500/30'
                 : 'border-[#2a3f5f] bg-[#16253d] text-slate-200 hover:bg-[#1e3252]'
             }`}
           >
-            <Star className="h-3.5 w-3.5" fill={isFavorite ? 'currentColor' : 'none'} />
-            <span className="hidden sm:inline">{isFavorite ? 'В избранном' : 'В избранное'}</span>
+            <Star className="h-[15px] w-[15px]" fill={isFavorite ? 'currentColor' : 'none'} />
           </button>
+
           {state === 'connected' && (
             <>
               {monitorState && monitorState.monitors.length > 1 && (
@@ -865,7 +988,7 @@ export function VncViewerModal({
                     const idx = Number.parseInt(e.target.value, 10);
                     if (!Number.isNaN(idx)) void handleSelectMonitor(idx);
                   }}
-                  className="max-w-[175px] rounded-md border border-[#2a3f5f] bg-[#16253d] px-2 py-1.5 text-xs font-medium text-slate-100 outline-none hover:bg-[#1e3252] disabled:opacity-60"
+                  className="h-[30px] max-w-[155px] rounded-md border border-[#2a3f5f] bg-[#16253d] px-2 text-xs font-medium text-slate-100 outline-none hover:bg-[#1e3252] disabled:opacity-60"
                   aria-label="Выбор монитора"
                   title="Выбор монитора на удалённом ПК"
                 >
@@ -882,7 +1005,7 @@ export function VncViewerModal({
               <select
                 value={qualityPreset}
                 onChange={(e) => setQualityPreset(e.target.value as 'high' | 'medium' | 'low')}
-                className="rounded-md border border-[#2a3f5f] bg-[#16253d] px-2 py-1.5 text-xs font-medium text-slate-100 outline-none hover:bg-[#1e3252]"
+                className="h-[30px] rounded-md border border-[#2a3f5f] bg-[#16253d] px-1.5 text-xs font-medium text-slate-100 outline-none hover:bg-[#1e3252]"
                 aria-label="Качество изображения"
                 title="Качество изображения: Высокое (без потерь), Среднее (JPEG), Эконом (JPEG)"
               >
@@ -895,28 +1018,27 @@ export function VncViewerModal({
                 <button
                   type="button"
                   onClick={() => setManualViewOnly((v) => !v)}
-                  className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                  aria-pressed={manualViewOnly}
+                  aria-label={manualViewOnly ? 'Включить управление' : 'Только просмотр'}
+                  title={manualViewOnly ? 'Режим: Просмотр (нажмите для управления)' : 'Режим: Управление (нажмите для просмотра)'}
+                  className={`${iconBtnBase} ${
                     manualViewOnly
                       ? 'border-amber-500/60 bg-amber-500/20 text-amber-200 hover:bg-amber-500/30'
                       : 'border-[#2a3f5f] bg-[#16253d] text-slate-100 hover:bg-[#1e3252]'
                   }`}
-                  title={manualViewOnly ? 'Переключить в режим управления' : 'Переключить в режим только просмотра'}
                 >
                   {manualViewOnly ? (
-                    <Eye className="h-3.5 w-3.5" />
+                    <Eye className="h-[15px] w-[15px]" />
                   ) : (
-                    <MousePointer2 className="h-3.5 w-3.5" />
+                    <MousePointer2 className="h-[15px] w-[15px]" />
                   )}
-                  <span className="hidden xl:inline">
-                    {manualViewOnly ? 'Просмотр' : 'Управление'}
-                  </span>
                 </button>
               )}
 
               <select
                 value={scaleMode}
                 onChange={(e) => setScaleMode(e.target.value as 'fit' | 'height' | 'actual')}
-                className="rounded-md border border-[#2a3f5f] bg-[#16253d] px-2 py-1.5 text-xs font-medium text-slate-100 outline-none hover:bg-[#1e3252]"
+                className="h-[30px] rounded-md border border-[#2a3f5f] bg-[#16253d] px-1.5 text-xs font-medium text-slate-100 outline-none hover:bg-[#1e3252]"
                 aria-label="Режим масштабирования"
                 title="Режим масштабирования (в режимах «По высоте» и «1:1» экран плавно двигается за курсором)"
               >
@@ -934,15 +1056,16 @@ export function VncViewerModal({
                       setActionsOpen(false);
                       setClipboardOpen(false);
                     }}
-                    className={`inline-flex items-center gap-1 rounded-md border px-2 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                    aria-pressed={typeOpen}
+                    aria-label="Ввод текста"
+                    title="Ввести текст на удалённом ПК (работает на экране входа и UAC)"
+                    className={`${iconBtnBase} ${
                       typeOpen
                         ? 'border-[#0077c8] bg-[#0052a5] text-white'
                         : 'border-[#2a3f5f] bg-[#16253d] text-slate-100 hover:bg-[#1e3252]'
                     }`}
-                    title="Ввести текст на удалённом ПК (работает на экране входа и UAC)"
                   >
-                    <Type className="h-3.5 w-3.5" />
-                    <span className="hidden xl:inline">Текст</span>
+                    <Type className="h-[15px] w-[15px]" />
                   </button>
 
                   <select
@@ -952,7 +1075,7 @@ export function VncViewerModal({
                       e.target.value = '';
                       handleSendCombo(val);
                     }}
-                    className="rounded-md border border-[#2a3f5f] bg-[#16253d] px-2 py-1.5 text-xs font-medium text-slate-100 outline-none hover:bg-[#1e3252]"
+                    className="h-[30px] rounded-md border border-[#2a3f5f] bg-[#16253d] px-1.5 text-xs font-medium text-slate-100 outline-none hover:bg-[#1e3252]"
                     aria-label="Отправить комбинацию клавиш"
                     title="Отправить системную комбинацию клавиш"
                   >
@@ -970,11 +1093,11 @@ export function VncViewerModal({
               <button
                 type="button"
                 onClick={handleScreenshot}
-                className="inline-flex items-center gap-1 rounded-md border border-[#2a3f5f] bg-[#16253d] p-1.5 text-slate-100 transition-colors hover:bg-[#1e3252]"
+                className={`${iconBtnBase} border-[#2a3f5f] bg-[#16253d] text-slate-100 hover:bg-[#1e3252]`}
                 title="Сохранить снимок экрана (PNG)"
                 aria-label="Снимок экрана"
               >
-                <Camera className="h-3.5 w-3.5" />
+                <Camera className="h-[15px] w-[15px]" />
               </button>
 
               {(effectiveControl || canRestart) && (
@@ -986,15 +1109,16 @@ export function VncViewerModal({
                     setClipboardOpen(false);
                     setRebootArmed(false);
                   }}
-                  className={`inline-flex items-center gap-1 rounded-md border px-2 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                  aria-pressed={actionsOpen}
+                  aria-label="Действия с ПК"
+                  title="Быстрые действия с удалённым ПК"
+                  className={`${iconBtnBase} ${
                     actionsOpen
                       ? 'border-[#0077c8] bg-[#0052a5] text-white'
                       : 'border-[#2a3f5f] bg-[#16253d] text-slate-100 hover:bg-[#1e3252]'
                   }`}
-                  title="Быстрые действия с удалённым ПК"
                 >
-                  <Keyboard className="h-3.5 w-3.5" />
-                  <span className="hidden xl:inline">Действия</span>
+                  <SlidersHorizontal className="h-[15px] w-[15px]" />
                 </button>
               )}
 
@@ -1007,17 +1131,21 @@ export function VncViewerModal({
                     setActionsOpen(false);
                     setRemoteClipUpdated(false);
                   }}
-                  className={`relative inline-flex items-center gap-1.5 rounded-md border px-2 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                  aria-pressed={clipboardOpen}
+                  aria-label="Буфер обмена"
+                  title="Буфер обмена"
+                  className={`${iconBtnBase} ${
                     clipboardOpen
                       ? 'border-[#0077c8] bg-[#0052a5] text-white'
                       : 'border-[#2a3f5f] bg-[#16253d] text-slate-100 hover:bg-[#1e3252]'
                   }`}
-                  title="Буфер обмена"
                 >
-                  <Clipboard className="h-3.5 w-3.5" />
-                  <span className="hidden xl:inline">Буфер</span>
+                  <Clipboard className="h-[15px] w-[15px]" />
                   {remoteClipUpdated && !clipboardOpen && (
-                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" aria-label="Новый текст в буфере" />
+                    <span
+                      className="absolute right-0.5 top-0.5 h-2 w-2 rounded-full bg-emerald-400 ring-1 ring-[#101b2e]"
+                      aria-label="Новый текст в буфере"
+                    />
                   )}
                 </button>
               )}
@@ -1025,15 +1153,16 @@ export function VncViewerModal({
               <button
                 type="button"
                 onClick={handleToggleFullscreen}
-                className="rounded-md border border-[#2a3f5f] bg-[#16253d] p-1.5 text-slate-200 transition-colors hover:bg-[#1e3252]"
+                className={`${iconBtnBase} border-[#2a3f5f] bg-[#16253d] text-slate-100 hover:bg-[#1e3252]`}
+                title={isFullscreen ? 'Выйти из полноэкранного режима' : 'Полный экран'}
                 aria-label={
                   isFullscreen ? 'Выйти из полноэкранного режима' : 'На весь экран'
                 }
               >
                 {isFullscreen ? (
-                  <Minimize2 className="h-4 w-4" />
+                  <Minimize2 className="h-[15px] w-[15px]" />
                 ) : (
-                  <Maximize2 className="h-4 w-4" />
+                  <Maximize2 className="h-[15px] w-[15px]" />
                 )}
               </button>
             </>
@@ -1042,10 +1171,11 @@ export function VncViewerModal({
           <button
             type="button"
             onClick={handleClose}
-            className="inline-flex items-center gap-1.5 rounded-md bg-red-600 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-red-700 whitespace-nowrap"
+            className={`${iconBtnBase} border-red-500/80 bg-red-600 text-white hover:bg-red-700`}
+            title="Завершить сеанс"
+            aria-label="Завершить сеанс"
           >
-            <PhoneOff className="h-3.5 w-3.5" />
-            Завершить
+            <PhoneOff className="h-[15px] w-[15px]" />
           </button>
         </div>
       </div>
@@ -1054,7 +1184,9 @@ export function VncViewerModal({
       <div className="relative flex-1 overflow-hidden bg-[#0b1220]">
         {actionNotice && (
           <div
-            className={`absolute left-1/2 top-3 z-20 -translate-x-1/2 rounded-md border px-3.5 py-1.5 text-xs font-medium shadow-lg ${
+            className={`absolute left-1/2 z-20 -translate-x-1/2 rounded-md border px-3.5 py-1.5 text-xs font-medium shadow-lg transition-all ${
+              isFullscreen && fsToolbarShown ? 'top-14' : 'top-3'
+            } ${
               actionNotice.ok
                 ? 'border-emerald-500/60 bg-emerald-950/95 text-emerald-200'
                 : 'border-red-500/60 bg-red-950/95 text-red-200'
@@ -1159,7 +1291,11 @@ export function VncViewerModal({
 
         {/* Bidirectional Clipboard Slide Panel */}
         {clipboardOpen && canClipboard && (
-          <div className="absolute right-4 top-4 w-96 max-w-[calc(100%-2rem)] rounded-lg border border-[#2a3f5f] bg-[#101b2e] p-4 shadow-xl">
+          <div
+            className={`absolute right-4 z-30 w-96 max-w-[calc(100%-2rem)] rounded-lg border border-[#2a3f5f] bg-[#101b2e] p-4 shadow-xl ${
+              isFullscreen ? 'top-14' : 'top-4'
+            }`}
+          >
             <div className="flex items-center justify-between">
               <div>
                 <h3 className="text-xs font-semibold text-white">Двусторонний буфер обмена</h3>
@@ -1231,7 +1367,11 @@ export function VncViewerModal({
 
         {/* Remote Text Typing Popover */}
         {typeOpen && effectiveControl && (
-          <div className="absolute right-4 top-4 w-80 max-w-[calc(100%-2rem)] rounded-lg border border-[#2a3f5f] bg-[#101b2e] p-4 shadow-xl">
+          <div
+            className={`absolute right-4 z-30 w-80 max-w-[calc(100%-2rem)] rounded-lg border border-[#2a3f5f] bg-[#101b2e] p-4 shadow-xl ${
+              isFullscreen ? 'top-14' : 'top-4'
+            }`}
+          >
             <div className="flex items-center justify-between">
               <div>
                 <h3 className="text-xs font-semibold text-white">Ввод текста</h3>
@@ -1281,7 +1421,11 @@ export function VncViewerModal({
 
         {/* Quick Actions Popover */}
         {actionsOpen && (effectiveControl || canRestart) && (
-          <div className="absolute right-4 top-4 w-72 max-w-[calc(100%-2rem)] rounded-lg border border-[#2a3f5f] bg-[#101b2e] p-3.5 shadow-xl">
+          <div
+            className={`absolute right-4 z-30 w-72 max-w-[calc(100%-2rem)] rounded-lg border border-[#2a3f5f] bg-[#101b2e] p-3.5 shadow-xl ${
+              isFullscreen ? 'top-14' : 'top-4'
+            }`}
+          >
             <div className="flex items-center justify-between mb-2.5">
               <div>
                 <h3 className="text-xs font-semibold text-white">Действия с ПК</h3>

@@ -2,7 +2,6 @@
 param(
     [string]$InstallDir = "",
     [string]$ServerUrl = "",
-    [string]$Token = "",
     [string]$GroupCode = "",
     [int]$VncPort = 0,
     [string]$CaCertPath = "",
@@ -45,14 +44,6 @@ if (-not $NonInteractive) {
         $ServerUrl = if ([string]::IsNullOrWhiteSpace($entered)) { $defaultUrl } else { $entered.Trim() }
     }
 
-    if (-not $Token) {
-        $hint = if ($existingCfg -and $existingCfg.enrollmentToken) { "Enter — оставить текущий" } else { "можно оставить пустым" }
-        $enteredToken = Read-Host "Токен AGENT_ENROLLMENT_TOKEN ($hint)"
-        if (-not [string]::IsNullOrWhiteSpace($enteredToken)) {
-            $Token = $enteredToken.Trim()
-        }
-    }
-
     if (-not $GroupCode) {
         $defaultGroup = if ($existingCfg -and $existingCfg.groupCode) { [string]$existingCfg.groupCode } else { "" }
         $groupPrompt = if ($defaultGroup) { "Код группы компьютеров [$defaultGroup]" } else { "Код группы компьютеров (необязательно)" }
@@ -67,7 +58,6 @@ if (-not $NonInteractive) {
 
 if (-not $SkipServerCheck -and $ServerUrl) {
     $checkArgs = @("--check-server", "--server", $ServerUrl)
-    if ($Token) { $checkArgs += @("--token", $Token) }
     if ($CaCertPath) { $checkArgs += @("--ca-cert", $CaCertPath) }
     if ($InsecureSkipVerify) { $checkArgs += "--insecure" }
     & $SrcFull @checkArgs
@@ -85,7 +75,6 @@ if ($SrcFull.ToLowerInvariant() -ne $ExePath.ToLowerInvariant()) {
 
 $installArgs = @("--install-service", "--config", $ConfigPath)
 if ($ServerUrl) { $installArgs += @("--server", $ServerUrl) }
-if ($Token) { $installArgs += @("--token", $Token) }
 if ($GroupCode) { $installArgs += @("--group", $GroupCode) }
 if ($VncPort -ge 1 -and $VncPort -le 65535) { $installArgs += @("--port", "$VncPort") }
 if ($CaCertPath) { $installArgs += @("--ca-cert", $CaCertPath) }

@@ -615,7 +615,6 @@ function ConsoleWorkspace() {
                   settings={workspace.workspaceSettings}
                   deviceGroups={workspace.deviceGroups}
                   devices={workspace.devices}
-                  agentEnrollmentConfigured={workspace.agentEnrollmentConfigured}
                   onRefresh={loadWorkspace}
                   onNotify={showToast}
                   onNavigate={handleSelectNav}

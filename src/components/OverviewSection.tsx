@@ -1,4 +1,5 @@
 import { ArrowRight } from 'lucide-react';
+import { getDeviceGroupIds } from '../lib/policy-engine.ts';
 import type { WorkspaceData } from '../types.ts';
 
 export type NavSection =
@@ -50,7 +51,7 @@ export function OverviewSection({ data, onNavigate }: OverviewSectionProps) {
   const mfaUsers = data.users.filter((u) => u.mfaEnabled).length;
   const onlineDevices = data.devices.filter((d) => d.status === 'online').length;
   const busyDevices = data.devices.filter((d) => d.status === 'busy').length;
-  const unassignedDevices = data.devices.filter((d) => d.deviceGroupId === null).length;
+  const unassignedDevices = data.devices.filter((d) => getDeviceGroupIds(d).length === 0).length;
 
   return (
     <div className="space-y-8">
@@ -247,7 +248,7 @@ export function OverviewSection({ data, onNavigate }: OverviewSectionProps) {
               <tbody className="divide-y divide-slate-100">
                 {data.deviceGroups.map((dg) => {
                   const groupDevices = data.devices.filter(
-                    (d) => d.deviceGroupId === dg.id
+                    (d) => getDeviceGroupIds(d).includes(dg.id)
                   );
                   const online = groupDevices.filter(
                     (d) => d.status === 'online'

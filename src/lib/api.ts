@@ -375,6 +375,7 @@ export const api = {
     ipAddress: string;
     status: string;
     deviceGroupId: number | null;
+    deviceGroupIds?: number[];
     assignedUserId: number | null;
     userFullName?: string;
     inventoryNumber?: string;
@@ -382,6 +383,7 @@ export const api = {
     tags: string;
     vncPortOverride?: number | null;
     agentCertFingerprint?: string;
+    requireApproval?: boolean;
     unattendedPassword?: string;
   }) =>
     apiRequest<Device>('/api/devices', {
@@ -398,6 +400,7 @@ export const api = {
       ipAddress: string;
       status: string;
       deviceGroupId: number | null;
+      deviceGroupIds?: number[];
       assignedUserId: number | null;
       userFullName: string;
       inventoryNumber: string;
@@ -405,6 +408,7 @@ export const api = {
       tags: string;
       vncPortOverride: number | null;
       agentCertFingerprint: string;
+      requireApproval: boolean;
       unattendedPassword: string;
       clearUnattendedPassword: boolean;
     }>
@@ -421,6 +425,18 @@ export const api = {
 
   bulkMoveDevices: (deviceIds: number[], deviceGroupId: number | null) =>
     apiRequest<{ count: number }>('/api/devices/bulk-move', {
+      method: 'POST',
+      body: JSON.stringify({ deviceIds, deviceGroupId }),
+    }),
+
+  bulkAddDevicesToGroup: (deviceIds: number[], deviceGroupId: number) =>
+    apiRequest<{ count: number }>('/api/devices/bulk-add-group', {
+      method: 'POST',
+      body: JSON.stringify({ deviceIds, deviceGroupId }),
+    }),
+
+  bulkRemoveDevicesFromGroup: (deviceIds: number[], deviceGroupId: number) =>
+    apiRequest<{ count: number }>('/api/devices/bulk-remove-group', {
       method: 'POST',
       body: JSON.stringify({ deviceIds, deviceGroupId }),
     }),

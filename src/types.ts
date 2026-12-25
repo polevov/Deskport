@@ -66,6 +66,7 @@ export interface Device {
   ipAddress: string;
   status: DeviceStatus;
   deviceGroupId: number | null;
+  deviceGroupIds?: number[];
   assignedUserId: number | null;
   userFullName: string;
   inventoryNumber: string;
@@ -73,6 +74,7 @@ export interface Device {
   tags: string;
   vncPortOverride: number | null;
   agentCertFingerprint: string;
+  requireApproval?: boolean;
   hasUnattendedPassword?: boolean;
   lastSessionAt: string | null;
   lastSeenAt: string;
@@ -167,6 +169,7 @@ export interface VncTicketResponse {
     ipAddress: string;
     vncPort: number;
     os: string;
+    clientVersion?: string;
     silentMode: boolean;
     certFingerprint: string;
   };
@@ -205,6 +208,7 @@ export interface AccessEvaluationResponse {
   device: Device | null;
   accessGroup: AccessGroup | null;
   deviceGroup: DeviceGroup | null;
+  deviceGroups?: DeviceGroup[];
   policy: AccessPolicy | null;
   strategyOptions: VncStrategyOptions | null;
 }
@@ -249,7 +253,6 @@ export interface WorkspaceData {
   pocGates: PocGate[];
   auditAppendOnly: boolean;
   workspaceSettings: WorkspaceSettings;
-  agentEnrollmentConfigured: boolean;
 }
 
 export type ActivityScope = 'all' | 'self';
@@ -390,6 +393,7 @@ export interface VncPeerSummary {
   deviceId: string;
   hostname: string;
   os: string;
+  clientVersion?: string;
   ipAddress: string;
   userFullName: string;
   inventoryNumber: string;
@@ -398,6 +402,8 @@ export interface VncPeerSummary {
   groupId: number | null;
   groupName: string;
   groupCode: string;
+  groupIds?: number[];
+  groupNames?: string[];
   silentMode: boolean;
   certFingerprint: string;
   isFavorite: boolean;

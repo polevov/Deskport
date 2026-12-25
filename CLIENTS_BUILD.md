@@ -73,7 +73,7 @@ docker compose -f client/docker-compose.build.yml run --rm --build client-builde
 | `DEFAULT_VNC_PORT` | `5950` | TCP-порт TLS 1.3 VNC-агента по умолчанию |
 | `DEFAULT_GROUP_CODE` | *(пусто)* | Код группы компьютеров при авторегистрации (вшивается в бинарники, шаблон `agent.example.json` и мастер Windows NSIS) |
 
-При сборке `build-all.sh` автоматически генерирует `agent.example.json` из переданных `DEFAULT_SERVER_URL`, `DEFAULT_VNC_PORT` и `DEFAULT_GROUP_CODE` (с пустым `enrollmentToken`, без зашитых заглушек). Вшитые значения всегда можно переопределить при установке, в `agent.json` или флагами CLI без пересборки.
+При сборке `build-all.sh` автоматически генерирует `agent.example.json` из переданных `DEFAULT_SERVER_URL`, `DEFAULT_VNC_PORT` и `DEFAULT_GROUP_CODE`. Вшитые значения всегда можно переопределить при установке, в `agent.json` или флагами CLI без пересборки.
 
 ---
 
@@ -99,7 +99,7 @@ docker run --rm \
 
 ## 5. Подготовка сервера Дескпорт
 
-Задайте `AGENT_ENROLLMENT_TOKEN` на сервере (и при необходимости постоянный `DESKPORT_TICKET_SECRET`):
+Задайте постоянный `DESKPORT_TICKET_SECRET` на сервере:
 
 ```bash
 openssl rand -hex 32
@@ -108,7 +108,6 @@ openssl rand -hex 32
 Добавьте в `.env` сервера и перезапустите сервис:
 
 ```env
-AGENT_ENROLLMENT_TOKEN=<сгенерированный_токен>
 DESKPORT_TICKET_SECRET=<сгенерированный_секрет_тикетов>
 ```
 
@@ -124,18 +123,16 @@ DESKPORT_TICKET_SECRET=<сгенерированный_секрет_тикето
 # Тихая установка службы DeskportAgent от имени администратора
 .\deskport-vnc-agent-2.0.0-windows-x64-setup.exe /S `
   /SERVER="https://deskport.corp.local" `
-  /TOKEN="<AGENT_ENROLLMENT_TOKEN>" `
   /GROUP="WS-HQ-LAN" `
   /PORT=5950
 # Для самоподписанного TLS-сертификата на стенде добавьте: /INSECURE=1
 ```
 
-Также доступна установка из ZIP через `install-service.ps1` (в интерактивном режиме запрашивает URL сервера, необязательный токен и код группы) либо через CLI-команду:
+Также доступна установка из ZIP через `install-service.ps1` (в интерактивном режиме запрашивает URL сервера и необязательный код группы) либо через CLI-команду:
 
 ```powershell
 & "$env:ProgramFiles\Deskport\deskport-agent.exe" --install-service `
   --server "https://deskport.corp.local" `
-  --token "<AGENT_ENROLLMENT_TOKEN>" `
   --group "WS-HQ-LAN" `
   --port 5950
 ```
@@ -153,11 +150,10 @@ Get-Service DeskportAgent
 
 ### 6.2. Linux Ubuntu (x64 `amd64` и x32 `i386`)
 
-Скрипт `postinstall.sh` поддерживает неинтерактивную настройку через переменные окружения (а в интерактивном терминале запрашивает URL сервера, токен и код группы):
+Скрипт `postinstall.sh` поддерживает неинтерактивную настройку через переменные окружения (а в интерактивном терминале запрашивает URL сервера и код группы):
 
 ```bash
 sudo DESKPORT_SERVER_URL="https://deskport.corp.local" \
-  DESKPORT_AGENT_TOKEN="<AGENT_ENROLLMENT_TOKEN>" \
   DESKPORT_GROUP_CODE="WS-HQ-LAN" \
   DESKPORT_VNC_PORT="5950" \
   apt-get install -y ./deskport-agent_2.0.0_amd64.deb
@@ -174,7 +170,6 @@ sudo apt-get install -y ./deskport-viewer_2.0.0_amd64.deb
 
 ```bash
 sudo DESKPORT_SERVER_URL="https://deskport.corp.local" \
-  DESKPORT_AGENT_TOKEN="<AGENT_ENROLLMENT_TOKEN>" \
   DESKPORT_GROUP_CODE="WS-HQ-LAN" \
   DESKPORT_VNC_PORT="5950" \
   zypper --no-gpg-checks install -y ./deskport-agent-2.0.0-1.opensuse.x86_64.rpm
@@ -203,7 +198,6 @@ sudo zypper --no-gpg-checks install -y ./deskport-viewer-2.0.0-1.opensuse.x86_64
 ```json
 {
   "serverUrl": "https://deskport.corp.local",
-  "enrollmentToken": "<AGENT_ENROLLMENT_TOKEN>",
   "groupCode": "WS-HQ-LAN",
   "vncPort": 5950,
   "tags": "workstation, office",
@@ -219,7 +213,7 @@ sudo zypper --no-gpg-checks install -y ./deskport-viewer-2.0.0-1.opensuse.x86_64
 - `--check-server` — проверка доступности `/api/client/ping`
 - `--once` — разовая отправка heartbeat с диагностикой
 - `--init-config` — создание шаблонного `agent.json`
-- `--config`, `--server`, `--token`, `--group`, `--port`, `--interval`, `--ca-cert`, `--insecure` — переопределение параметров
+- `--config`, `--server`, `--group`, `--port`, `--interval`, `--ca-cert`, `--insecure` — переопределение параметров
 - `--set-admin-password` / `--check-admin-password` — локальный пароль настроек агента
 - `--install-service` / `--uninstall-service` / `--service` — управление системной службой Windows
 
