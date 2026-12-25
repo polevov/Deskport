@@ -3,6 +3,11 @@
   "private": true,
   "version": "0.0.0",
   "license": "GPL-3.0-or-later",
+  "homepage": "https://github.com/polevov/Deskport#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/polevov/Deskport.git"
+  },
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",

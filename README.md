@@ -158,6 +158,7 @@ NODE_ENV=production npx tsx server.ts
 
 Проект распространяется по лицензии **GNU General Public License v3.0 or later (`GPL-3.0-or-later`)** с обязательным сохранением уведомлений об авторстве и ссылки на оригинальный проект (раздел 7(b)):
 
+- Оригинальный проект: [https://github.com/polevov/Deskport](https://github.com/polevov/Deskport)
 - Полный текст лицензии: [`LICENSE`](./LICENSE)
 - Уведомление об авторстве и ссылка на проект: [`NOTICE`](./NOTICE)
 - Краткое пояснение на русском языке: [`LICENSE.ru.md`](./LICENSE.ru.md)
