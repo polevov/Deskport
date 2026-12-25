@@ -81,7 +81,14 @@ export async function ensureVncSchemaMigrated(): Promise<void> {
       SELECT table_name, column_name
       FROM information_schema.columns
       WHERE table_schema = 'public'
-        AND table_name IN ('device_groups', 'devices', 'remote_sessions', 'workspace_settings', 'user_device_favorites')
+        AND table_name IN (
+          'device_groups',
+          'devices',
+          'remote_sessions',
+          'workspace_settings',
+          'user_device_favorites',
+          'device_group_memberships'
+        )
     `);
     const existingCols = new Set<string>();
     const existingTables = new Set<string>();
@@ -96,9 +103,16 @@ export async function ensureVncSchemaMigrated(): Promise<void> {
       SELECT indexname
       FROM pg_indexes
       WHERE schemaname = 'public'
-        AND indexname = 'user_device_favorites_owner_user_dev_idx'
+        AND indexname IN (
+          'user_device_favorites_owner_user_dev_idx',
+          'device_group_memberships_owner_dev_grp_idx'
+        )
     `);
-    const hasFavoritesIdx = extractRows(idxRes).length > 0;
+    const existingIndexes = new Set<string>(
+      extractRows(idxRes).map((row) => String(row.indexname ?? ''))
+    );
+    const hasFavoritesIdx = existingIndexes.has('user_device_favorites_owner_user_dev_idx');
+    const hasMembershipsIdx = existingIndexes.has('device_group_memberships_owner_dev_grp_idx');
 
     const pendingStatements: Array<{ label: string; stmt: ReturnType<typeof sql> }> = [];
 
@@ -231,6 +245,8 @@ export async function ensureVncSchemaMigrated(): Promise<void> {
           );
         `,
       });
+    }
+    if (!hasMembershipsIdx) {
       pendingStatements.push({
         label: 'index device_group_memberships_owner_dev_grp_idx',
         stmt: sql`
@@ -258,6 +274,13 @@ export async function ensureVncSchemaMigrated(): Promise<void> {
       INNER JOIN device_groups g ON g.id = d.device_group_id
       WHERE d.device_group_id IS NOT NULL
         AND UPPER(TRIM(g.code)) <> ${ALL_DEVICES_GROUP_CODE}
+        AND NOT EXISTS (
+          SELECT 1
+          FROM device_group_memberships m
+          WHERE m.owner_uid = d.owner_uid
+            AND m.device_id = d.id
+            AND m.device_group_id = d.device_group_id
+        )
       ON CONFLICT (owner_uid, device_id, device_group_id) DO NOTHING;
     `);
   } catch (error) {
