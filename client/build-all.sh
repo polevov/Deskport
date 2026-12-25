@@ -114,6 +114,19 @@ build_windows() {
       packaging/windows/deskport-installer.nsi
   )
   echo "    [+] ${setup_out}"
+
+  local viewer_setup_out="${OUT_DIR}/windows/deskport-vnc-viewer-${VERSION}-windows-${label}-setup.exe"
+  (
+    cd "${SRC_DIR}"
+    makensis -V2 \
+      -DAPP_VERSION="${VERSION}" \
+      -DARCH_LABEL="${label}" \
+      -DDEFAULT_SERVER_URL="${DEFAULT_SERVER_URL}" \
+      -DBINARY_FILE="${viewer_bin}" \
+      -DOUT_FILE="${viewer_setup_out}" \
+      packaging/windows/deskport-viewer-installer.nsi
+  )
+  echo "    [+] ${viewer_setup_out}"
 }
 
 build_ubuntu_deb() {

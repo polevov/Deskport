@@ -63,6 +63,7 @@ const TARGET_SPECS: TargetSpec[] = [
     packageFormat: 'NSIS .exe + .zip',
     agentArtifact: (v) => `windows/deskport-vnc-agent-${v}-windows-x64-setup.exe`,
     viewerArtifact: (v) => `windows/deskport-vnc-viewer-${v}-windows-x64.exe`,
+    viewerPackage: (v) => `windows/deskport-vnc-viewer-${v}-windows-x64-setup.exe`,
     configPath: 'C:\\ProgramData\\Deskport\\agent.json',
     serviceManager: 'Служба Windows (DeskportAgent)',
   },
@@ -75,6 +76,7 @@ const TARGET_SPECS: TargetSpec[] = [
     packageFormat: 'NSIS .exe + .zip',
     agentArtifact: (v) => `windows/deskport-vnc-agent-${v}-windows-x32-setup.exe`,
     viewerArtifact: (v) => `windows/deskport-vnc-viewer-${v}-windows-x32.exe`,
+    viewerPackage: (v) => `windows/deskport-vnc-viewer-${v}-windows-x32-setup.exe`,
     configPath: 'C:\\ProgramData\\Deskport\\agent.json',
     serviceManager: 'Служба Windows (DeskportAgent)',
   },
@@ -396,19 +398,27 @@ export function ClientsSection({
     const safeUrl = serverUrl.trim() || defaultOrigin;
     const bin = selectedPlatform === 'windows' ? `.\\deskport-vnc-viewer-${safeVersion}-windows-${selectedArch}.exe` : `deskport-vnc-viewer`;
     const installHint =
-      selectedPlatform === 'ubuntu'
+      selectedPlatform === 'windows'
         ? [
-            `# 0. Установка пакета (добавляет ярлык «Дескпорт» в меню приложений):`,
-            `sudo apt-get install -y ./deskport-viewer_${safeVersion}_${activeTarget.pkgArch}.deb`,
+            `# 0. Установка просмотрщика (создаёт ярлыки в меню «Пуск» и на рабочем столе):`,
+            `#    Интерактивно — запустите setup.exe; тихое развёртывание:`,
+            `.\\deskport-vnc-viewer-${safeVersion}-windows-${selectedArch}-setup.exe /S /SERVER="${safeUrl}"`,
+            `#    Дополнительно: /NODESKTOP=1 /NOSTARTMENU=1 /INSECURE=1`,
             ``,
           ]
-        : selectedPlatform === 'opensuse'
+        : selectedPlatform === 'ubuntu'
           ? [
               `# 0. Установка пакета (добавляет ярлык «Дескпорт» в меню приложений):`,
-              `sudo zypper --no-gpg-checks install -y ./deskport-viewer-${safeVersion}-1.opensuse.${activeTarget.pkgArch}.rpm`,
+              `sudo apt-get install -y ./deskport-viewer_${safeVersion}_${activeTarget.pkgArch}.deb`,
               ``,
             ]
-          : [];
+          : selectedPlatform === 'opensuse'
+            ? [
+                `# 0. Установка пакета (добавляет ярлык «Дескпорт» в меню приложений):`,
+                `sudo zypper --no-gpg-checks install -y ./deskport-viewer-${safeVersion}-1.opensuse.${activeTarget.pkgArch}.rpm`,
+                ``,
+              ]
+            : [];
     const linuxMenuHint =
       selectedPlatform === 'windows'
         ? []

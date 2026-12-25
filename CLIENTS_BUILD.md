@@ -13,8 +13,8 @@
 
 | ОС | Разрядность | Цель `TARGETS` | Артефакты в `dist-clients/` |
 | --- | --- | --- | --- |
-| **Windows** (7 / 10 / 11 / Server) | **x64** | `windows-x64` | `windows/deskport-vnc-agent-<V>-windows-x64-setup.exe` (NSIS), `.zip`, `deskport-vnc-agent-...exe`, `deskport-vnc-viewer-...exe` |
-| **Windows** (7 / 10 / 11 / Server) | **x32** | `windows-x32` | `windows/deskport-vnc-agent-<V>-windows-x32-setup.exe` (NSIS), `.zip`, `deskport-vnc-agent-...exe`, `deskport-vnc-viewer-...exe` |
+| **Windows** (7 / 10 / 11 / Server) | **x64** | `windows-x64` | `windows/deskport-vnc-agent-<V>-windows-x64-setup.exe` (NSIS), `windows/deskport-vnc-viewer-<V>-windows-x64-setup.exe` (NSIS), `.zip`, portable `.exe` |
+| **Windows** (7 / 10 / 11 / Server) | **x32** | `windows-x32` | `windows/deskport-vnc-agent-<V>-windows-x32-setup.exe` (NSIS), `windows/deskport-vnc-viewer-<V>-windows-x32-setup.exe` (NSIS), `.zip`, portable `.exe` |
 | **Linux Ubuntu** (18.04–24.04 LTS) | **x64** | `ubuntu-x64` | `ubuntu/deskport-agent_<V>_amd64.deb`, `ubuntu/deskport-viewer_<V>_amd64.deb`, portable-бинарники и `.tar.gz` |
 | **Linux Ubuntu** (i386) | **x32** | `ubuntu-x32` | `ubuntu/deskport-agent_<V>_i386.deb`, `ubuntu/deskport-viewer_<V>_i386.deb`, portable-бинарники и `.tar.gz` |
 | **Linux openSUSE** (Leap / Tumbleweed) | **x64** | `opensuse-x64` | `opensuse/deskport-agent-<V>-1.opensuse.x86_64.rpm`, `opensuse/deskport-viewer-<V>-1.opensuse.x86_64.rpm`, portable-бинарники и `.tar.gz` |
@@ -147,6 +147,17 @@ Get-Service DeskportAgent
 ```
 
 Удаление: `Uninstall.exe`, `uninstall-service.ps1` или `--uninstall-service`.
+
+**Установка просмотрщика оператора на Windows (`deskport-vnc-viewer-...-setup.exe`):**
+
+```powershell
+# Интерактивный мастер (без /S) или тихая установка с ярлыками и адресом сервера:
+.\deskport-vnc-viewer-2.0.0-windows-x64-setup.exe /S `
+  /SERVER="https://deskport.corp.local"
+# Необязательные параметры: /NODESKTOP=1 /NOSTARTMENU=1 /INSECURE=1
+```
+
+Устанавливается в `C:\Program Files\Deskport Viewer` (или `Program Files (x86)\Deskport Viewer` для x32), создаёт ярлыки в меню «Пуск» и на рабочем столе (запуск без окна консоли) и регистрирует деинсталлятор в «Установленных приложениях» Windows.
 
 ### 6.2. Linux Ubuntu (x64 `amd64` и x32 `i386`)
 
