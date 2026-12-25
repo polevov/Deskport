@@ -232,7 +232,7 @@ Name:           deskport-agent
 Version:        ${VERSION}
 Release:        1
 Summary:        Deskport Corporate LAN VNC/RFB Host Agent (${label})
-License:        Proprietary
+License:        GPL-3.0-or-later
 BuildArch:      ${rpm_arch}
 AutoReqProv:    no
 
@@ -274,7 +274,7 @@ Name:           deskport-viewer
 Version:        ${VERSION}
 Release:        1
 Summary:        Deskport Corporate LAN VNC/RFB Operator Viewer (${label})
-License:        Proprietary
+License:        GPL-3.0-or-later
 BuildArch:      ${rpm_arch}
 AutoReqProv:    no
 

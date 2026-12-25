@@ -151,7 +151,7 @@ Name:           deskport-server
 Version:        ${VERSION}
 Release:        1
 Summary:        Deskport Corporate Access & LAN VNC/RFB Broker Server (x64)
-License:        Proprietary
+License:        GPL-3.0-or-later
 BuildArch:      x86_64
 AutoReqProv:    no
 
