@@ -5,10 +5,8 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log"
 	"os/exec"
-	"strings"
 	"sync"
 	"time"
 )
@@ -19,7 +17,7 @@ func runSessionIndicator(_operator string, _canControl bool) int {
 
 func startSessionIndicator(
 	ctx context.Context,
-	operator string,
+	_operator string,
 	canControl bool,
 	onDisconnect func(),
 ) func() {
@@ -29,40 +27,32 @@ func startSessionIndicator(
 		return func() {}
 	}
 
-	safeOp := strings.TrimSpace(operator)
-	if safeOp == "" {
-		safeOp = "оператор"
-	}
-	modeLabel := "только просмотр"
+	title := "Дескпорт"
+	msg := "Удалённый просмотр"
 	if canControl {
-		modeLabel = "управление экраном и вводом"
+		msg = "Удалённое управление"
 	}
-	title := "Дескпорт — активный сеанс"
-	msg := fmt.Sprintf(
-		"Активно удалённое подключение.\nОператор: %s\nРежим: %s\n\nНажмите «Завершить сеанс» или закройте окно, чтобы отключить оператора.",
-		safeOp, modeLabel,
-	)
 
 	indCtx, indCancel := context.WithCancel(ctx)
 	var cmd *exec.Cmd
 	if bin, err := exec.LookPath("zenity"); err == nil {
 		cmd = exec.CommandContext(indCtx, bin,
-			"--warning",
+			"--info",
 			"--no-wrap",
 			"--title="+title,
 			"--text="+msg,
-			"--ok-label=Завершить сеанс",
+			"--ok-label=Завершить",
 		)
 	} else if bin, err := exec.LookPath("kdialog"); err == nil {
 		cmd = exec.CommandContext(indCtx, bin,
 			"--title", title,
-			"--sorry", msg,
-			"--ok-label", "Завершить сеанс",
+			"--msgbox", msg,
+			"--ok-label", "Завершить",
 		)
 	} else if bin, err := exec.LookPath("xmessage"); err == nil {
 		cmd = exec.CommandContext(indCtx, bin,
-			"-buttons", "Завершить сеанс:0",
-			"-default", "Завершить сеанс",
+			"-buttons", "Завершить:0",
+			"-default", "Завершить",
 			msg,
 		)
 	} else {
