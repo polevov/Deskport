@@ -1095,15 +1095,16 @@ func handleVNCConnection(
 		return
 	}
 
-	if verified.Capabilities.RequireApproval || !cfg.SilentMode {
+	requiresApproval := verified.Capabilities.RequireApproval || !cfg.SilentMode
+	operatorLabel := strings.TrimSpace(verified.OperatorDisplayName)
+	if operatorLabel != "" && !strings.EqualFold(operatorLabel, verified.OperatorUsername) {
+		operatorLabel = fmt.Sprintf("%s (%s)", operatorLabel, verified.OperatorUsername)
+	} else if operatorLabel == "" {
+		operatorLabel = verified.OperatorUsername
+	}
+	if requiresApproval {
 		log.Printf("vnc[%s]: сессия %s ожидает подтверждения пользователя (requireApproval=%v, localSilentMode=%v)",
 			conn.RemoteAddr(), verified.SessionID, verified.Capabilities.RequireApproval, cfg.SilentMode)
-		operatorLabel := strings.TrimSpace(verified.OperatorDisplayName)
-		if operatorLabel != "" && !strings.EqualFold(operatorLabel, verified.OperatorUsername) {
-			operatorLabel = fmt.Sprintf("%s (%s)", operatorLabel, verified.OperatorUsername)
-		} else if operatorLabel == "" {
-			operatorLabel = verified.OperatorUsername
-		}
 		_ = conn.SetDeadline(time.Now().Add(45 * time.Second))
 		approved, reason := requestUserApproval(ctx, operatorLabel, verified.Capabilities.CanControl, 30*time.Second)
 		if !approved {
@@ -1160,6 +1161,20 @@ func handleVNCConnection(
 		return
 	}
 	defer desktop.Close()
+
+	if requiresApproval {
+		stopIndicator := startSessionIndicator(
+			sessCtx,
+			operatorLabel,
+			verified.Capabilities.CanControl,
+			func() {
+				log.Printf("vnc[%s]: сессия %s завершена пользователем через индикатор", conn.RemoteAddr(), verified.SessionID)
+				sessCancel()
+				_ = conn.Close()
+			},
+		)
+		defer stopIndicator()
+	}
 
 	fbW, fbH := desktop.Size()
 	if fbW <= 0 || fbH <= 0 {
@@ -2182,12 +2197,23 @@ func main() {
 	desktopHelper := flag.Bool("desktop-helper", false, "Внутренний режим захвата экрана в интерактивной сессии Windows")
 	helperAddr := flag.String("helper-addr", "", "Адрес IPC службы для помощника рабочего стола")
 	helperToken := flag.String("helper-token", "", "Токен авторизации помощника рабочего стола")
+	sessionIndicator := flag.Bool("session-indicator", false, "Внутренний режим индикатора активного сеанса")
+	indicatorOperator := flag.String("indicator-operator", "", "Имя оператора для индикатора активного сеанса")
+	indicatorControl := flag.Bool("indicator-control", false, "Признак режима управления для индикатора активного сеанса")
 	flag.Parse()
 
 	if *desktopHelper {
 		if err := runDesktopHelper(*helperAddr, *helperToken); err != nil {
 			log.Printf("desktop-helper error: %v", err)
 			os.Exit(1)
+		}
+		return
+	}
+
+	if *sessionIndicator {
+		code := runSessionIndicator(*indicatorOperator, *indicatorControl)
+		if code != 0 {
+			os.Exit(code)
 		}
 		return
 	}
