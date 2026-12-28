@@ -74,6 +74,8 @@ export interface Device {
   tags: string;
   vncPortOverride: number | null;
   agentCertFingerprint: string;
+  hardwareUuid?: string;
+  macAddresses?: string;
   requireApproval?: boolean;
   hasUnattendedPassword?: boolean;
   lastSessionAt: string | null;

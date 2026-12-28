@@ -32,6 +32,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"sync"
 	"syscall"
@@ -74,6 +75,8 @@ type HeartbeatPayload struct {
 	Tags            string `json:"tags,omitempty"`
 	VNCPort         int    `json:"vncPort"`
 	CertFingerprint string `json:"certFingerprint,omitempty"`
+	HardwareUUID    string `json:"hardwareUuid,omitempty"`
+	MACAddresses    string `json:"macAddresses,omitempty"`
 }
 
 type HeartbeatResponse struct {
@@ -490,6 +493,8 @@ func sendHeartbeat(
 		Tags:            cfg.Tags,
 		VNCPort:         cfg.VNCPort,
 		CertFingerprint: fingerprint,
+		HardwareUUID:    detectHardwareUUID(),
+		MACAddresses:    collectPhysicalMACAddresses(),
 	}
 
 	body, err := json.Marshal(payload)
@@ -521,6 +526,100 @@ func sendHeartbeat(
 			deviceID, payload.IPAddress, cfg.VNCPort, parsed.Action, parsed.GroupCode)
 	}
 	return nil
+}
+
+func normalizeHardwareUUID(raw string) string {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	if len(s) != 36 {
+		return ""
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if i == 8 || i == 13 || i == 18 || i == 23 {
+			if c != '-' {
+				return ""
+			}
+			continue
+		}
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			return ""
+		}
+	}
+	switch s {
+	case "00000000-0000-0000-0000-000000000000",
+		"ffffffff-ffff-ffff-ffff-ffffffffffff",
+		"03000200-0400-0500-0006-000700080009",
+		"00020003-0004-0005-0006-000700080009",
+		"00000000-0000-0000-0000-000000000001":
+		return ""
+	}
+	return s
+}
+
+func isVirtualInterfaceName(name string) bool {
+	lower := strings.ToLower(strings.TrimSpace(name))
+	prefixes := []string{
+		"lo", "docker", "br-", "veth", "virbr", "tun", "tap",
+		"wg", "vmnet", "vboxnet", "cni", "flannel", "tailscale",
+		"zt", "teredo", "isatap",
+	}
+	for _, p := range prefixes {
+		if strings.HasPrefix(lower, p) {
+			return true
+		}
+	}
+	return false
+}
+
+func collectPhysicalMACAddresses() string {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return ""
+	}
+	seen := make(map[string]struct{})
+	var macs []string
+	for _, iface := range ifaces {
+		if iface.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		if isVirtualInterfaceName(iface.Name) {
+			continue
+		}
+		hw := iface.HardwareAddr
+		if len(hw) != 6 {
+			continue
+		}
+		// Skip multicast / locally meaningless zero or broadcast addresses.
+		if hw[0]&0x01 != 0 {
+			continue
+		}
+		mac := fmt.Sprintf("%02X:%02X:%02X:%02X:%02X:%02X",
+			hw[0], hw[1], hw[2], hw[3], hw[4], hw[5])
+		if mac == "00:00:00:00:00:00" || mac == "FF:FF:FF:FF:FF:FF" {
+			continue
+		}
+		if _, exists := seen[mac]; exists {
+			continue
+		}
+		seen[mac] = struct{}{}
+		macs = append(macs, mac)
+	}
+	sort.Strings(macs)
+	var b strings.Builder
+	for _, mac := range macs {
+		needed := len(mac)
+		if b.Len() > 0 {
+			needed += 2
+		}
+		if b.Len()+needed > 256 {
+			break
+		}
+		if b.Len() > 0 {
+			b.WriteString(", ")
+		}
+		b.WriteString(mac)
+	}
+	return b.String()
 }
 
 // checkServerConnection проверяет доступность сервера Дескпорт (/api/client/ping).

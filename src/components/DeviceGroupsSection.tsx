@@ -1,8 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
+  ArrowLeftRight,
   Check,
   Copy,
+  GitMerge,
   KeyRound,
   MonitorPlay,
   Pencil,
@@ -150,6 +152,7 @@ export function DeviceGroupsSection({
   const [statusFilter, setStatusFilter] = useState<
     'all' | 'fav' | 'recent' | 'frequent' | DeviceStatus
   >('all');
+  const [staleFilter, setStaleFilter] = useState<'all' | '30' | '60' | '90'>('all');
   const [favoriteIds, setFavoriteIds] = useState<Set<number>>(new Set());
   const [visitStats, setVisitStats] = useState<
     Map<number, { visitCount: number; lastVisitedAt: string | null }>
@@ -220,6 +223,10 @@ export function DeviceGroupsSection({
     useState<DeviceFormState>(EMPTY_DEVICE_FORM);
   const [deviceFormError, setDeviceFormError] = useState<string | null>(null);
   const [deletingDevice, setDeletingDevice] = useState<Device | null>(null);
+  const [bulkDeleteConfirmOpen, setBulkDeleteConfirmOpen] = useState(false);
+  const [mergeSourceDevice, setMergeSourceDevice] = useState<Device | null>(null);
+  const [mergeTargetId, setMergeTargetId] = useState('');
+  const [mergeError, setMergeError] = useState<string | null>(null);
 
   React.useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -283,6 +290,50 @@ export function DeviceGroupsSection({
       .filter((x) => Boolean(x.accessGroup));
   }, [policies, selectedGroupObj, accessGroupMap]);
 
+  function getOfflineAgeDays(device: Device): number | null {
+    if (device.status !== 'offline' || !device.lastSeenAt) return null;
+    const ts = new Date(device.lastSeenAt).getTime();
+    if (Number.isNaN(ts)) return null;
+    const diffDays = Math.floor((Date.now() - ts) / 86_400_000);
+    return diffDays >= 0 ? diffDays : 0;
+  }
+
+  function formatLastSeenShort(iso: string): string {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '';
+    return d.toLocaleDateString('ru-RU', {
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+    });
+  }
+
+  const staleCounts = useMemo(() => {
+    const isAllSelected =
+      selectedGroupId === 'all' ||
+      (selectedGroupObj !== null && isAllDevicesGroup(selectedGroupObj));
+    let d30 = 0;
+    let d60 = 0;
+    let d90 = 0;
+    for (const d of devices) {
+      const memberIds = getDeviceGroupIds(d);
+      if (selectedGroupId === 'none' && memberIds.length > 0) continue;
+      if (
+        !isAllSelected &&
+        typeof selectedGroupId === 'number' &&
+        !memberIds.includes(selectedGroupId)
+      ) {
+        continue;
+      }
+      const age = getOfflineAgeDays(d);
+      if (age === null) continue;
+      if (age >= 30) d30 += 1;
+      if (age >= 60) d60 += 1;
+      if (age >= 90) d90 += 1;
+    }
+    return { d30, d60, d90 };
+  }, [devices, selectedGroupId, selectedGroupObj]);
+
   const filteredDevices = useMemo(() => {
     const q = search.trim().toLowerCase();
     const qCompact = q.replace(/\s+/g, '');
@@ -308,6 +359,10 @@ export function DeviceGroupsSection({
       } else if (statusFilter !== 'all' && d.status !== statusFilter) {
         return false;
       }
+      if (staleFilter !== 'all') {
+        const age = getOfflineAgeDays(d);
+        if (age === null || age < Number(staleFilter)) return false;
+      }
       if (!q) return true;
       const assignedUser = d.assignedUserId ? userMap.get(d.assignedUserId) : undefined;
       const groupMatch = memberIds.some((gid) =>
@@ -323,6 +378,8 @@ export function DeviceGroupsSection({
         (qCompact.length > 0 && d.deviceId.replace(/\s+/g, '').toLowerCase().includes(qCompact)) ||
         d.os.toLowerCase().includes(q) ||
         d.tags.toLowerCase().includes(q) ||
+        (d.hardwareUuid || '').toLowerCase().includes(q) ||
+        (d.macAddresses || '').toLowerCase().includes(q) ||
         groupMatch
       );
     });
@@ -350,6 +407,11 @@ export function DeviceGroupsSection({
           : 0;
         return tb - ta;
       });
+    } else if (staleFilter !== 'all') {
+      list.sort(
+        (a, b) =>
+          new Date(a.lastSeenAt).getTime() - new Date(b.lastSeenAt).getTime()
+      );
     }
     return list;
   }, [
@@ -357,6 +419,7 @@ export function DeviceGroupsSection({
     selectedGroupId,
     selectedGroupObj,
     statusFilter,
+    staleFilter,
     favoriteIds,
     visitStats,
     search,
@@ -366,7 +429,7 @@ export function DeviceGroupsSection({
 
   const devicesList = useAutoLoadList(filteredDevices, {
     pageSize: 50,
-    resetKey: `${String(selectedGroupId)}|${statusFilter}|${search}`,
+    resetKey: `${String(selectedGroupId)}|${statusFilter}|${staleFilter}|${search}`,
   });
 
   function formatVisitedAt(iso: string | null | undefined): string {
@@ -775,6 +838,85 @@ export function DeviceGroupsSection({
     }
   }
 
+  async function handleBulkDeleteConfirm() {
+    if (selectedDeviceIds.length === 0) return;
+    setBusy(true);
+    try {
+      const res = await api.bulkDeleteDevices(selectedDeviceIds);
+      onNotify(`Удалено компьютеров: ${res.count}`);
+      setSelectedDeviceIds([]);
+      setBulkDeleteConfirmOpen(false);
+      await onRefresh();
+    } catch (error) {
+      onNotify(error instanceof Error ? error.message : 'Ошибка массового удаления');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function openMergeModal(device: Device) {
+    setMergeSourceDevice(device);
+    setMergeError(null);
+    // Prefer suggesting an online device with matching hardware UUID or hostname
+    const candidates = devices.filter((d) => d.id !== device.id);
+    const sameUuid = device.hardwareUuid
+      ? candidates.find(
+          (d) =>
+            d.hardwareUuid &&
+            d.hardwareUuid.toLowerCase() === device.hardwareUuid!.toLowerCase()
+        )
+      : undefined;
+    const sameHost = candidates.find(
+      (d) =>
+        d.hostname.trim().toLowerCase() === device.hostname.trim().toLowerCase() &&
+        d.status !== 'offline'
+    );
+    const suggested = sameUuid ?? sameHost;
+    setMergeTargetId(suggested ? String(suggested.id) : '');
+  }
+
+  function handleSwapMergeDirection() {
+    if (!mergeSourceDevice || !mergeTargetId) return;
+    const target = devices.find((d) => d.id === Number(mergeTargetId));
+    if (!target) return;
+    setMergeSourceDevice(target);
+    setMergeTargetId(String(mergeSourceDevice.id));
+    setMergeError(null);
+  }
+
+  async function handleMergeSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!mergeSourceDevice) return;
+    const targetId = Number(mergeTargetId);
+    if (!targetId || targetId === mergeSourceDevice.id) {
+      setMergeError('Выберите другой компьютер, в который нужно перенести данные.');
+      return;
+    }
+    setBusy(true);
+    setMergeError(null);
+    try {
+      const res = await api.mergeDevices({
+        sourceId: mergeSourceDevice.id,
+        targetId,
+      });
+      setSelectedDeviceIds((prev) =>
+        prev.filter((id) => id !== mergeSourceDevice.id)
+      );
+      onNotify(
+        `Объединено с ${res.mergedDevice.hostname} (групп: +${res.transferredGroups}, избранного: +${res.transferredFavorites}, сеансов: ${res.transferredSessions})`
+      );
+      setMergeSourceDevice(null);
+      setMergeTargetId('');
+      await onRefresh();
+    } catch (error) {
+      setMergeError(
+        error instanceof Error ? error.message : 'Не удалось объединить записи'
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
   function handleCopyDeviceId(device: Device) {
     navigator.clipboard.writeText(device.deviceId.replace(/\s+/g, ''));
     setCopiedId(device.id);
@@ -1042,6 +1184,30 @@ export function DeviceGroupsSection({
                   </button>
                 ))}
               </div>
+
+              <select
+                value={staleFilter}
+                onChange={(e) =>
+                  setStaleFilter(e.target.value as 'all' | '30' | '60' | '90')
+                }
+                aria-label="Фильтр неактивных компьютеров"
+                className={`h-9 rounded-lg border px-2.5 text-xs font-medium focus:border-[#0052a5] focus:outline-none ${
+                  staleFilter !== 'all'
+                    ? 'border-amber-300 bg-amber-50 text-amber-900'
+                    : 'border-slate-200 bg-white text-slate-700'
+                }`}
+              >
+                <option value="all">Любой давности</option>
+                <option value="30">
+                  Не в сети &gt; 30 дн.{staleCounts.d30 > 0 ? ` (${staleCounts.d30})` : ''}
+                </option>
+                <option value="60">
+                  Не в сети &gt; 60 дн.{staleCounts.d60 > 0 ? ` (${staleCounts.d60})` : ''}
+                </option>
+                <option value="90">
+                  Не в сети &gt; 90 дн.{staleCounts.d90 > 0 ? ` (${staleCounts.d90})` : ''}
+                </option>
+              </select>
             </div>
 
             <button
@@ -1105,6 +1271,15 @@ export function DeviceGroupsSection({
                       Убрать из текущей
                     </button>
                   )}
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => setBulkDeleteConfirmOpen(true)}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-red-300 bg-white px-3 text-xs font-medium text-red-700 hover:bg-red-50 disabled:opacity-50 whitespace-nowrap shrink-0"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  Удалить выбранные
+                </button>
                 <button
                   type="button"
                   onClick={() => setSelectedDeviceIds([])}
@@ -1297,10 +1472,25 @@ export function DeviceGroupsSection({
                           )}
                         </div>
                       </td>
-                      <td className="px-4 py-3 text-xs font-medium whitespace-nowrap">
-                        <span className={statusMeta.className}>
+                      <td className="px-4 py-3 text-xs whitespace-nowrap">
+                        <div className={`font-medium ${statusMeta.className}`}>
                           {statusMeta.label}
-                        </span>
+                        </div>
+                        {device.status === 'offline' && device.lastSeenAt && (() => {
+                          const age = getOfflineAgeDays(device);
+                          return (
+                            <div
+                              className={`mt-0.5 text-[11px] tabular-nums ${
+                                age !== null && age >= 30
+                                  ? 'font-medium text-amber-700'
+                                  : 'text-slate-400'
+                              }`}
+                            >
+                              с {formatLastSeenShort(device.lastSeenAt)}
+                              {age !== null && age >= 1 ? ` (${age} дн.)` : ''}
+                            </div>
+                          );
+                        })()}
                       </td>
                       <td className="px-4 py-3">
                         <div className="flex items-center justify-end gap-1">
@@ -1333,6 +1523,15 @@ export function DeviceGroupsSection({
                             className="flex h-8 w-8 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-emerald-700"
                           >
                             <Power className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openMergeModal(device)}
+                            title="Объединить или заменить запись (после переустановки ОС)"
+                            aria-label={`Объединить ${device.hostname}`}
+                            className="flex h-8 w-8 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-[#0052a5]"
+                          >
+                            <GitMerge className="h-3.5 w-3.5" />
                           </button>
                           <button
                             type="button"
@@ -1927,6 +2126,31 @@ export function DeviceGroupsSection({
                 className="mt-1 h-9 w-full rounded-lg border border-slate-200 px-3 font-mono text-xs text-slate-900 focus:border-[#0052a5] focus:outline-none"
               />
             </div>
+
+            {editingDevice &&
+              (editingDevice.hardwareUuid || editingDevice.macAddresses) && (
+                <div className="sm:col-span-2 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs space-y-1.5">
+                  <div className="font-medium text-slate-700">
+                    Аппаратные идентификаторы (для автоперепривязки после переустановки ОС)
+                  </div>
+                  {editingDevice.hardwareUuid && (
+                    <div className="flex flex-wrap items-baseline justify-between gap-2">
+                      <span className="text-slate-500">UUID платформы:</span>
+                      <span className="font-mono text-[11px] text-slate-800 break-all">
+                        {editingDevice.hardwareUuid}
+                      </span>
+                    </div>
+                  )}
+                  {editingDevice.macAddresses && (
+                    <div className="flex flex-wrap items-baseline justify-between gap-2">
+                      <span className="text-slate-500">MAC-адреса:</span>
+                      <span className="font-mono text-[11px] text-slate-800 break-all">
+                        {editingDevice.macAddresses}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              )}
           </div>
 
           <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3.5 space-y-2">
@@ -2028,6 +2252,181 @@ export function DeviceGroupsSection({
         onCancel={() => setDeletingDevice(null)}
         onConfirm={handleDeleteDeviceConfirm}
       />
+
+      <ConfirmDialog
+        open={bulkDeleteConfirmOpen}
+        title="Удалить выбранные компьютеры?"
+        description={`Будет безвозвратно удалено записей: ${selectedDeviceIds.length}. История прошлых сеансов сохранится в журнале аудита и отчётах активности.`}
+        busy={busy}
+        onCancel={() => setBulkDeleteConfirmOpen(false)}
+        onConfirm={handleBulkDeleteConfirm}
+      />
+
+      <Modal
+        open={Boolean(mergeSourceDevice)}
+        title={
+          mergeSourceDevice
+            ? `Объединить / заменить: ${mergeSourceDevice.hostname}`
+            : 'Объединить записи'
+        }
+        subtitle="Перенос групп, ФИО, инв. номера, тегов, избранного и истории сеансов с удалением старой записи"
+        onClose={() => {
+          setMergeSourceDevice(null);
+          setMergeTargetId('');
+          setMergeError(null);
+        }}
+      >
+        {mergeSourceDevice && (() => {
+          const mergeCandidates = devices
+            .filter((d) => d.id !== mergeSourceDevice.id)
+            .sort((a, b) => {
+              const aOnline = a.status !== 'offline' ? 0 : 1;
+              const bOnline = b.status !== 'offline' ? 0 : 1;
+              if (aOnline !== bOnline) return aOnline - bOnline;
+              const aSameHost =
+                a.hostname.toLowerCase() === mergeSourceDevice.hostname.toLowerCase()
+                  ? 0
+                  : 1;
+              const bSameHost =
+                b.hostname.toLowerCase() === mergeSourceDevice.hostname.toLowerCase()
+                  ? 0
+                  : 1;
+              if (aSameHost !== bSameHost) return aSameHost - bSameHost;
+              return a.hostname.localeCompare(b.hostname, 'ru');
+            });
+          const targetDevice = mergeCandidates.find(
+            (d) => String(d.id) === mergeTargetId
+          );
+          const sourceGroups = getDeviceGroupIds(mergeSourceDevice)
+            .map((gid) => groupMap.get(gid)?.name)
+            .filter((n): n is string => Boolean(n));
+          const targetGroupSet = new Set(
+            targetDevice ? getDeviceGroupIds(targetDevice) : []
+          );
+          const addedGroupNames = getDeviceGroupIds(mergeSourceDevice)
+            .filter((gid) => !targetGroupSet.has(gid))
+            .map((gid) => groupMap.get(gid)?.name)
+            .filter((n): n is string => Boolean(n));
+
+          return (
+            <form onSubmit={(e) => void handleMergeSubmit(e)} className="space-y-4">
+              {mergeError && (
+                <div className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-700">
+                  {mergeError}
+                </div>
+              )}
+
+              <div className="rounded-lg border border-amber-200 bg-amber-50/70 px-3.5 py-2.5 text-xs">
+                <div className="text-[11px] font-medium text-amber-800">
+                  Исходная запись (будет удалена после переноса)
+                </div>
+                <div className="mt-1 font-semibold text-slate-900">
+                  {mergeSourceDevice.hostname}{' '}
+                  <span className="font-mono font-normal text-slate-600">
+                    · ID {mergeSourceDevice.deviceId} · {mergeSourceDevice.ipAddress}
+                  </span>
+                </div>
+                <div className="mt-0.5 text-[11px] text-slate-600">
+                  {DEVICE_STATUS_META[mergeSourceDevice.status]?.label ?? mergeSourceDevice.status}
+                  {mergeSourceDevice.userFullName
+                    ? ` · ${mergeSourceDevice.userFullName}`
+                    : ''}
+                  {mergeSourceDevice.inventoryNumber
+                    ? ` · Инв. № ${mergeSourceDevice.inventoryNumber}`
+                    : ''}
+                  {sourceGroups.length > 0
+                    ? ` · Группы: ${sourceGroups.join(', ')}`
+                    : ''}
+                </div>
+              </div>
+
+              <div className="flex justify-center">
+                <button
+                  type="button"
+                  disabled={!targetDevice || busy}
+                  onClick={handleSwapMergeDirection}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-40"
+                >
+                  <ArrowLeftRight className="h-3.5 w-3.5" />
+                  Поменять местами
+                </button>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700">
+                  Целевая запись (останется в каталоге)
+                </label>
+                <select
+                  required
+                  value={mergeTargetId}
+                  onChange={(e) => {
+                    setMergeTargetId(e.target.value);
+                    setMergeError(null);
+                  }}
+                  className="mt-1 h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 focus:border-[#0052a5] focus:outline-none"
+                >
+                  <option value="">Выберите компьютер...</option>
+                  {mergeCandidates.map((cand) => (
+                    <option key={cand.id} value={String(cand.id)}>
+                      {cand.hostname} · ID {cand.deviceId} · {cand.ipAddress} (
+                      {DEVICE_STATUS_META[cand.status]?.label ?? cand.status})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {targetDevice && (
+                <div className="rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs space-y-1">
+                  <div className="font-medium text-slate-800">
+                    Что будет перенесено в {targetDevice.hostname}:
+                  </div>
+                  <ul className="list-disc pl-4 space-y-0.5 text-slate-600">
+                    <li>
+                      Группы:{' '}
+                      {addedGroupNames.length > 0
+                        ? addedGroupNames.join(', ')
+                        : 'все уже присутствуют'}
+                    </li>
+                    {!targetDevice.userFullName && mergeSourceDevice.userFullName && (
+                      <li>ФИО: {mergeSourceDevice.userFullName}</li>
+                    )}
+                    {!targetDevice.inventoryNumber &&
+                      mergeSourceDevice.inventoryNumber && (
+                        <li>Инв. №: {mergeSourceDevice.inventoryNumber}</li>
+                      )}
+                    {!targetDevice.requireApproval &&
+                      mergeSourceDevice.requireApproval && (
+                        <li>Флаг «Требовать подтверждение пользователя»</li>
+                      )}
+                    <li>Теги, избранное пользователей и ссылки на историю сеансов</li>
+                  </ul>
+                </div>
+              )}
+
+              <div className="flex items-center justify-end gap-2 border-t border-slate-100 pt-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMergeSourceDevice(null);
+                    setMergeTargetId('');
+                    setMergeError(null);
+                  }}
+                  className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                >
+                  Отмена
+                </button>
+                <button
+                  type="submit"
+                  disabled={busy || !targetDevice}
+                  className="rounded-lg bg-[#0052a5] px-4 py-2 text-xs font-medium text-white hover:bg-[#003d7d] disabled:opacity-50"
+                >
+                  {busy ? 'Объединение...' : 'Объединить и удалить старую'}
+                </button>
+              </div>
+            </form>
+          );
+        })()}
+      </Modal>
 
       <Modal
         open={Boolean(diagDevice)}

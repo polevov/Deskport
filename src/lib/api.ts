@@ -441,6 +441,24 @@ export const api = {
       body: JSON.stringify({ deviceIds, deviceGroupId }),
     }),
 
+  bulkDeleteDevices: (deviceIds: number[]) =>
+    apiRequest<{ count: number; deletedIds: number[] }>('/api/devices/bulk-delete', {
+      method: 'POST',
+      body: JSON.stringify({ deviceIds }),
+    }),
+
+  mergeDevices: (payload: { sourceId: number; targetId: number }) =>
+    apiRequest<{
+      mergedDevice: Device;
+      deletedSourceId: number;
+      transferredGroups: number;
+      transferredFavorites: number;
+      transferredSessions: number;
+    }>('/api/devices/merge', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
   wakeDevice: (id: number, payload?: { macAddress?: string; saveMac?: boolean }) =>
     apiRequest<{ ok: boolean; mac: string; targets: string[]; port: number }>(
       `/api/devices/${id}/wol`,

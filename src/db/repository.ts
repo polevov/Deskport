@@ -13,6 +13,7 @@ import {
   PermissionSet,
   pocGates,
   remoteSessions,
+  userDeviceFavorites,
   workspaceSettings,
 } from './schema.ts';
 import { encryptVaultSecret, hashPassword } from '../lib/crypto.ts';
@@ -259,6 +260,18 @@ export async function ensureVncSchemaMigrated(): Promise<void> {
       pendingStatements.push({
         label: 'devices.require_approval',
         stmt: sql`ALTER TABLE devices ADD COLUMN IF NOT EXISTS require_approval BOOLEAN NOT NULL DEFAULT FALSE;`,
+      });
+    }
+    if (existingTables.has('devices') && !existingCols.has('devices.hardware_uuid')) {
+      pendingStatements.push({
+        label: 'devices.hardware_uuid',
+        stmt: sql`ALTER TABLE devices ADD COLUMN IF NOT EXISTS hardware_uuid TEXT NOT NULL DEFAULT '';`,
+      });
+    }
+    if (existingTables.has('devices') && !existingCols.has('devices.mac_addresses')) {
+      pendingStatements.push({
+        label: 'devices.mac_addresses',
+        stmt: sql`ALTER TABLE devices ADD COLUMN IF NOT EXISTS mac_addresses TEXT NOT NULL DEFAULT '';`,
       });
     }
 
@@ -2271,6 +2284,313 @@ export async function deleteDevice(
   }
 }
 
+const PLACEHOLDER_HARDWARE_UUIDS = new Set([
+  '00000000-0000-0000-0000-000000000000',
+  'ffffffff-ffff-ffff-ffff-ffffffffffff',
+  '03000200-0400-0500-0006-000700080009',
+  '00020003-0004-0005-0006-000700080009',
+  '00000000-0000-0000-0000-000000000001',
+]);
+
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const MAC_PATTERN = /^([0-9A-F]{2}:){5}[0-9A-F]{2}$/;
+const STALE_REBIND_THRESHOLD_MS = 3 * 60 * 1000;
+
+function normalizeHardwareUuid(raw?: string): string {
+  const cleaned = (raw || '').trim().toLowerCase();
+  if (!cleaned || !UUID_PATTERN.test(cleaned)) return '';
+  if (PLACEHOLDER_HARDWARE_UUIDS.has(cleaned)) return '';
+  return cleaned;
+}
+
+function normalizeMacAddresses(raw?: string): string {
+  if (!raw) return '';
+  const parts = raw
+    .split(/[,;\s]+/)
+    .map((p) => p.trim().replace(/-/g, ':').toUpperCase())
+    .filter((p) => MAC_PATTERN.test(p) && p !== '00:00:00:00:00:00' && p !== 'FF:FF:FF:FF:FF:FF');
+  return Array.from(new Set(parts)).join(', ').slice(0, 256);
+}
+
+function mergeTagsStrings(primaryTags: string, secondaryTags: string): string {
+  const seen = new Set<string>();
+  const merged: string[] = [];
+  for (const raw of `${primaryTags},${secondaryTags}`.split(',')) {
+    const tag = raw.trim();
+    if (!tag) continue;
+    const key = tag.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    merged.push(tag);
+  }
+  return merged.join(', ').slice(0, 500);
+}
+
+export async function bulkDeleteDevices(
+  ownerUid: string,
+  actorEmail: string,
+  deviceIds: number[]
+) {
+  try {
+    const uniqueIds = Array.from(
+      new Set(deviceIds.filter((id) => Number.isInteger(id) && id > 0))
+    );
+    if (uniqueIds.length === 0) {
+      return { deletedIds: [] as number[], count: 0 };
+    }
+
+    const deleted = await db
+      .delete(devices)
+      .where(and(eq(devices.ownerUid, ownerUid), inArray(devices.id, uniqueIds)))
+      .returning({
+        id: devices.id,
+        hostname: devices.hostname,
+        deviceId: devices.deviceId,
+      });
+
+    if (deleted.length > 0) {
+      const preview = deleted
+        .slice(0, 5)
+        .map((d) => `${d.hostname} (${d.deviceId})`)
+        .join(', ');
+      const suffix =
+        deleted.length > 5 ? ` и ещё ${deleted.length - 5}` : '';
+      await logAudit(
+        ownerUid,
+        actorEmail,
+        'device',
+        'delete',
+        `Массовое удаление компьютеров (${deleted.length}): ${preview}${suffix}`
+      );
+    }
+
+    return {
+      deletedIds: deleted.map((d) => d.id),
+      count: deleted.length,
+    };
+  } catch (error) {
+    wrapDbError('bulkDeleteDevices', error);
+  }
+}
+
+export async function mergeDevices(
+  ownerUid: string,
+  actorEmail: string,
+  sourceId: number,
+  targetId: number
+) {
+  if (sourceId === targetId) {
+    return {
+      status: 'bad_request' as const,
+      error: 'Нельзя объединить компьютер сам с собой',
+    };
+  }
+  try {
+    const txResult = await db.transaction(async (tx) => {
+      const rows = await tx
+        .select()
+        .from(devices)
+        .where(
+          and(
+            eq(devices.ownerUid, ownerUid),
+            inArray(devices.id, [sourceId, targetId])
+          )
+        );
+      const source = rows.find((r) => r.id === sourceId);
+      const target = rows.find((r) => r.id === targetId);
+      if (!source || !target) {
+        return {
+          status: 'not_found' as const,
+          error: 'Один или оба компьютера не найдены',
+        };
+      }
+
+      // Collect assignable groups from both source and target
+      const allGroupRows = await tx
+        .select({ id: deviceGroups.id, code: deviceGroups.code })
+        .from(deviceGroups)
+        .where(eq(deviceGroups.ownerUid, ownerUid));
+      const assignableIds = new Set(
+        allGroupRows
+          .filter((g) => !isAllDevicesGroup(g))
+          .map((g) => g.id)
+      );
+
+      const memberships = await tx
+        .select({
+          deviceId: deviceGroupMemberships.deviceId,
+          deviceGroupId: deviceGroupMemberships.deviceGroupId,
+        })
+        .from(deviceGroupMemberships)
+        .where(
+          and(
+            eq(deviceGroupMemberships.ownerUid, ownerUid),
+            inArray(deviceGroupMemberships.deviceId, [source.id, target.id])
+          )
+        );
+
+      const targetGroupSet = new Set<number>();
+      if (target.deviceGroupId !== null && assignableIds.has(target.deviceGroupId)) {
+        targetGroupSet.add(target.deviceGroupId);
+      }
+      for (const m of memberships) {
+        if (m.deviceId === target.id && assignableIds.has(m.deviceGroupId)) {
+          targetGroupSet.add(m.deviceGroupId);
+        }
+      }
+
+      const sourceGroupSet = new Set<number>();
+      if (source.deviceGroupId !== null && assignableIds.has(source.deviceGroupId)) {
+        sourceGroupSet.add(source.deviceGroupId);
+      }
+      for (const m of memberships) {
+        if (m.deviceId === source.id && assignableIds.has(m.deviceGroupId)) {
+          sourceGroupSet.add(m.deviceGroupId);
+        }
+      }
+
+      const groupsToAdd = Array.from(sourceGroupSet).filter(
+        (gid) => !targetGroupSet.has(gid)
+      );
+      if (groupsToAdd.length > 0) {
+        await tx
+          .insert(deviceGroupMemberships)
+          .values(
+            groupsToAdd.map((gid) => ({
+              ownerUid,
+              deviceId: target.id,
+              deviceGroupId: gid,
+            }))
+          )
+          .onConflictDoNothing();
+      }
+      const finalGroupIds = Array.from(
+        new Set([...Array.from(targetGroupSet), ...groupsToAdd])
+      );
+      const nextPrimaryGroupId =
+        target.deviceGroupId !== null && finalGroupIds.includes(target.deviceGroupId)
+          ? target.deviceGroupId
+          : source.deviceGroupId !== null && finalGroupIds.includes(source.deviceGroupId)
+            ? source.deviceGroupId
+            : finalGroupIds[0] ?? null;
+
+      // Transfer favorites from source -> target without duplicating
+      const favRows = await tx
+        .select({
+          username: userDeviceFavorites.username,
+          deviceDbId: userDeviceFavorites.deviceDbId,
+        })
+        .from(userDeviceFavorites)
+        .where(
+          and(
+            eq(userDeviceFavorites.ownerUid, ownerUid),
+            inArray(userDeviceFavorites.deviceDbId, [source.id, target.id])
+          )
+        );
+      const existingTargetFavUsers = new Set(
+        favRows.filter((f) => f.deviceDbId === target.id).map((f) => f.username)
+      );
+      const favUsersToCopy = Array.from(
+        new Set(
+          favRows
+            .filter(
+              (f) => f.deviceDbId === source.id && !existingTargetFavUsers.has(f.username)
+            )
+            .map((f) => f.username)
+        )
+      );
+      if (favUsersToCopy.length > 0) {
+        await tx
+          .insert(userDeviceFavorites)
+          .values(
+            favUsersToCopy.map((username) => ({
+              ownerUid,
+              username,
+              deviceDbId: target.id,
+            }))
+          )
+          .onConflictDoNothing();
+      }
+
+      // Repoint remote session history links to target device record
+      const repointedSessions = await tx
+        .update(remoteSessions)
+        .set({ deviceDbId: target.id })
+        .where(
+          and(
+            eq(remoteSessions.ownerUid, ownerUid),
+            eq(remoteSessions.deviceDbId, source.id)
+          )
+        )
+        .returning({ id: remoteSessions.id });
+
+      const latestSessionAt =
+        target.lastSessionAt && source.lastSessionAt
+          ? target.lastSessionAt >= source.lastSessionAt
+            ? target.lastSessionAt
+            : source.lastSessionAt
+          : target.lastSessionAt ?? source.lastSessionAt ?? null;
+
+      const [updatedTarget] = await tx
+        .update(devices)
+        .set({
+          deviceGroupId: nextPrimaryGroupId,
+          userFullName: target.userFullName || source.userFullName,
+          inventoryNumber: target.inventoryNumber || source.inventoryNumber,
+          assignedUserId: target.assignedUserId ?? source.assignedUserId,
+          tags: mergeTagsStrings(target.tags, source.tags),
+          requireApproval: target.requireApproval || source.requireApproval,
+          unattendedPasswordEnc:
+            target.unattendedPasswordEnc ?? source.unattendedPasswordEnc,
+          hardwareUuid: target.hardwareUuid || source.hardwareUuid,
+          macAddresses: target.macAddresses || source.macAddresses,
+          vncPortOverride: target.vncPortOverride ?? source.vncPortOverride,
+          lastSessionAt: latestSessionAt,
+        })
+        .where(and(eq(devices.id, target.id), eq(devices.ownerUid, ownerUid)))
+        .returning();
+
+      await tx
+        .delete(devices)
+        .where(and(eq(devices.id, source.id), eq(devices.ownerUid, ownerUid)));
+
+      return {
+        status: 'ok' as const,
+        source,
+        updatedTarget,
+        finalGroupIds,
+        transferredGroups: groupsToAdd.length,
+        transferredFavorites: favUsersToCopy.length,
+        transferredSessions: repointedSessions.length,
+      };
+    });
+
+    if (txResult.status !== 'ok') {
+      return txResult;
+    }
+
+    await logAudit(
+      ownerUid,
+      actorEmail,
+      'device',
+      'update',
+      `Объединение записей ПК: ${txResult.source.hostname} (ID: ${txResult.source.deviceId}) → ${txResult.updatedTarget.hostname} (ID: ${txResult.updatedTarget.deviceId}); перенесено групп: ${txResult.transferredGroups}, избранного: ${txResult.transferredFavorites}, сеансов: ${txResult.transferredSessions}`
+    );
+
+    return {
+      status: 'ok' as const,
+      mergedDevice: sanitizeDevice(txResult.updatedTarget, txResult.finalGroupIds),
+      deletedSourceId: txResult.source.id,
+      transferredGroups: txResult.transferredGroups,
+      transferredFavorites: txResult.transferredFavorites,
+      transferredSessions: txResult.transferredSessions,
+    };
+  } catch (error) {
+    wrapDbError('mergeDevices', error);
+  }
+}
+
 export async function upsertDeviceFromAgent(input: {
   deviceId: string;
   hostname: string;
@@ -2281,6 +2601,8 @@ export async function upsertDeviceFromAgent(input: {
   tags?: string;
   vncPort?: number | null;
   certFingerprint?: string;
+  hardwareUuid?: string;
+  macAddresses?: string;
 }) {
   try {
     const accounts = await db.select().from(consoleAccounts).limit(1);
@@ -2318,6 +2640,8 @@ export async function upsertDeviceFromAgent(input: {
         ? input.vncPort
         : null;
     const cleanFp = (input.certFingerprint || '').trim().slice(0, 128);
+    const cleanHardwareUuid = normalizeHardwareUuid(input.hardwareUuid);
+    const cleanMacAddresses = normalizeMacAddresses(input.macAddresses);
 
     if (existing.length > 0) {
       // Preserve existing manually assigned groups; add agent's group if specified
@@ -2342,6 +2666,8 @@ export async function upsertDeviceFromAgent(input: {
           lastSeenAt: new Date(),
           ...(validPort !== null ? { vncPortOverride: validPort } : {}),
           ...(cleanFp ? { agentCertFingerprint: cleanFp } : {}),
+          ...(cleanHardwareUuid ? { hardwareUuid: cleanHardwareUuid } : {}),
+          ...(cleanMacAddresses ? { macAddresses: cleanMacAddresses } : {}),
           ...(agentGroupId !== null && existing[0].deviceGroupId === null
             ? { deviceGroupId: agentGroupId }
             : {}),
@@ -2354,6 +2680,70 @@ export async function upsertDeviceFromAgent(input: {
         device: sanitizeDevice(updated, orderedIds),
         assignedGroupCode: agentGroupCode,
       };
+    }
+
+    // Attempt safe automatic rebind after OS reinstall when hardware UUID matches
+    // strictly one offline/stale record (prevents collapsing simultaneously active VM clones)
+    if (cleanHardwareUuid) {
+      const uuidMatches = await db
+        .select()
+        .from(devices)
+        .where(
+          and(
+            eq(devices.ownerUid, ownerUid),
+            sql`LOWER(${devices.hardwareUuid}) = ${cleanHardwareUuid}`
+          )
+        );
+      if (uuidMatches.length === 1) {
+        const candidate = uuidMatches[0];
+        const ageMs = Date.now() - candidate.lastSeenAt.getTime();
+        if (candidate.status === 'offline' || ageMs > STALE_REBIND_THRESHOLD_MS) {
+          const oldDeviceId = candidate.deviceId;
+          if (agentGroupId !== null) {
+            await db
+              .insert(deviceGroupMemberships)
+              .values({
+                ownerUid,
+                deviceId: candidate.id,
+                deviceGroupId: agentGroupId,
+              })
+              .onConflictDoNothing();
+          }
+          const [rebound] = await db
+            .update(devices)
+            .set({
+              deviceId: input.deviceId,
+              hostname: input.hostname,
+              os: input.os,
+              ipAddress: input.ipAddress,
+              clientVersion: input.clientVersion,
+              status: 'online',
+              lastSeenAt: new Date(),
+              hardwareUuid: cleanHardwareUuid,
+              ...(cleanMacAddresses ? { macAddresses: cleanMacAddresses } : {}),
+              ...(validPort !== null ? { vncPortOverride: validPort } : {}),
+              ...(cleanFp ? { agentCertFingerprint: cleanFp } : {}),
+              ...(agentGroupId !== null && candidate.deviceGroupId === null
+                ? { deviceGroupId: agentGroupId }
+                : {}),
+            })
+            .where(and(eq(devices.id, candidate.id), eq(devices.ownerUid, ownerUid)))
+            .returning();
+          const orderedIds = await getOrderedDeviceGroupIds(ownerUid, rebound);
+          await logAudit(
+            ownerUid,
+            'deskport-vnc-agent',
+            'device',
+            'update',
+            `Автоматическая перепривязка после переустановки ОС: ${rebound.hostname} (ID: ${oldDeviceId} → ${rebound.deviceId}, UUID: ${cleanHardwareUuid})`
+          );
+          return {
+            action: 'rebound' as const,
+            device: sanitizeDevice(rebound, orderedIds),
+            assignedGroupCode: agentGroupCode,
+          };
+        }
+      }
     }
 
     // Resolve group for newly registered device using workspace default settings
@@ -2398,6 +2788,8 @@ export async function upsertDeviceFromAgent(input: {
         tags: input.tags || 'vnc-agent',
         vncPortOverride: validPort,
         agentCertFingerprint: cleanFp,
+        hardwareUuid: cleanHardwareUuid,
+        macAddresses: cleanMacAddresses,
       })
       .returning();
 

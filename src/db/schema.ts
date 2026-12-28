@@ -132,6 +132,8 @@ export const devices = pgTable('devices', {
   tags: text('tags').notNull().default(''),
   vncPortOverride: integer('vnc_port_override'),
   agentCertFingerprint: text('agent_cert_fingerprint').notNull().default(''),
+  hardwareUuid: text('hardware_uuid').notNull().default(''),
+  macAddresses: text('mac_addresses').notNull().default(''),
   requireApproval: boolean('require_approval').notNull().default(false),
   unattendedPasswordEnc: text('unattended_password_enc'),
   lastSessionAt: timestamp('last_session_at'),

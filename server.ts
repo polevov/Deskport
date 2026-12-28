@@ -26,6 +26,7 @@ import {
 } from './src/db/auth-repository.ts';
 import {
   addDevicesToGroup,
+  bulkDeleteDevices,
   bulkMoveDevicesToGroup,
   bulkMoveUsersToAccessGroup,
   createAccessGroup,
@@ -43,6 +44,7 @@ import {
   getAuditEventsForExport,
   getAuditEventsPage,
   getWorkspaceData,
+  mergeDevices,
   removeDevicesFromGroup,
   runServerPocDiagnostics,
   updateAccessGroup,
@@ -1022,6 +1024,70 @@ app.post('/api/devices/bulk-move', requireAuth, requireConsolePrivileged, async 
   }
 });
 
+app.post('/api/devices/bulk-delete', requireAuth, requireConsolePrivileged, async (req: AuthRequest, res) => {
+  try {
+    const rawIds: unknown[] = Array.isArray(req.body?.deviceIds) ? req.body.deviceIds : [];
+    const parsedIds = rawIds
+      .map((v) => parsePositiveInt(v))
+      .filter((v): v is number => v !== null);
+    const deviceIds = Array.from(new Set<number>(parsedIds));
+    if (deviceIds.length === 0) {
+      res.status(400).json({ error: 'Выберите хотя бы один компьютер для удаления' });
+      return;
+    }
+    if (deviceIds.length > 500) {
+      res.status(400).json({ error: 'За один раз можно удалить не более 500 компьютеров' });
+      return;
+    }
+    const result = await bulkDeleteDevices(
+      req.session!.ownerUid,
+      req.session!.username,
+      deviceIds
+    );
+    res.json(result);
+  } catch (error) {
+    sendRouteError(res, error, 'Не удалось удалить выбранные компьютеры');
+  }
+});
+
+app.post('/api/devices/merge', requireAuth, requireConsolePrivileged, async (req: AuthRequest, res) => {
+  try {
+    const sourceId = parsePositiveInt(req.body?.sourceId);
+    const targetId = parsePositiveInt(req.body?.targetId);
+    if (!sourceId || !targetId) {
+      res.status(400).json({ error: 'Укажите исходную и целевую записи компьютеров' });
+      return;
+    }
+    if (sourceId === targetId) {
+      res.status(400).json({ error: 'Нельзя объединить компьютер сам с собой' });
+      return;
+    }
+    const result = await mergeDevices(
+      req.session!.ownerUid,
+      req.session!.username,
+      sourceId,
+      targetId
+    );
+    if (result.status === 'not_found') {
+      res.status(404).json({ error: result.error });
+      return;
+    }
+    if (result.status === 'bad_request') {
+      res.status(400).json({ error: result.error });
+      return;
+    }
+    res.json({
+      mergedDevice: result.mergedDevice,
+      deletedSourceId: result.deletedSourceId,
+      transferredGroups: result.transferredGroups,
+      transferredFavorites: result.transferredFavorites,
+      transferredSessions: result.transferredSessions,
+    });
+  } catch (error) {
+    sendRouteError(res, error, 'Не удалось объединить записи компьютеров');
+  }
+});
+
 app.post('/api/devices/bulk-add-group', requireAuth, requireConsolePrivileged, async (req: AuthRequest, res) => {
   try {
     const rawIds = Array.isArray(req.body?.deviceIds) ? req.body.deviceIds : [];
@@ -1512,6 +1578,8 @@ app.post('/api/client/heartbeat', async (req: Request, res: Response) => {
       tags: cleanStr(req.body?.tags, 200) || undefined,
       vncPort: parsedVncPort && parsedVncPort <= 65535 ? parsedVncPort : null,
       certFingerprint: cleanStr(req.body?.certFingerprint, 128) || undefined,
+      hardwareUuid: cleanStr(req.body?.hardwareUuid, 64) || undefined,
+      macAddresses: cleanStr(req.body?.macAddresses, 256) || undefined,
     });
 
     res.json({
