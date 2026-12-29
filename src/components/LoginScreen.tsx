@@ -3,7 +3,6 @@ import {
   Download,
   Eye,
   EyeOff,
-  FileCheck2,
   Lock,
   Monitor,
   Shield,
@@ -22,12 +21,8 @@ const PLATFORM_LABELS: Record<DownloadPlatform, string> = {
 
 const FORMAT_LABELS: Record<string, string> = {
   'setup.exe': 'Установщик (.exe)',
-  exe: 'Исполняемый (.exe)',
-  zip: 'Архив (.zip)',
   deb: 'Пакет (.deb)',
   rpm: 'Пакет (.rpm)',
-  'tar.gz': 'Архив (.tar.gz)',
-  bin: 'Бинарный файл',
 };
 
 function formatFileSize(bytes: number): string {
@@ -64,7 +59,6 @@ export function LoginScreen() {
 
   // Public agent/viewer downloads state
   const [downloads, setDownloads] = useState<PublicDownloadItem[]>([]);
-  const [checksumsUrl, setChecksumsUrl] = useState<string | null>(null);
   const [downloadsLoaded, setDownloadsLoaded] = useState(false);
   const [downloadsModalOpen, setDownloadsModalOpen] = useState(false);
   const [activePlatform, setActivePlatform] = useState<DownloadPlatform>(() =>
@@ -78,12 +72,10 @@ export function LoginScreen() {
       .then((res) => {
         if (!active) return;
         setDownloads(Array.isArray(res.items) ? res.items : []);
-        setChecksumsUrl(res.checksumsUrl ?? null);
       })
       .catch(() => {
         if (!active) return;
         setDownloads([]);
-        setChecksumsUrl(null);
       })
       .finally(() => {
         if (active) setDownloadsLoaded(true);
@@ -557,11 +549,6 @@ export function LoginScreen() {
                                 v{item.version}
                               </span>
                             )}
-                            {item.recommended && (
-                              <span className="rounded bg-[#e8f3fc] px-1.5 py-0.5 text-[10px] font-semibold text-[#0b66b8]">
-                                Рекомендуется
-                              </span>
-                            )}
                           </div>
                           <div className="mt-0.5 truncate font-mono text-[11px] text-slate-500">
                             {item.filename} · {formatFileSize(item.sizeBytes)}
@@ -626,21 +613,7 @@ export function LoginScreen() {
             </div>
           )}
 
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3">
-            {checksumsUrl ? (
-              <a
-                href={checksumsUrl}
-                download="SHA256SUMS.txt"
-                className="inline-flex items-center gap-1.5 text-xs font-medium text-[#0b66b8] hover:underline"
-              >
-                <FileCheck2 className="h-3.5 w-3.5" />
-                SHA256SUMS.txt
-              </a>
-            ) : (
-              <span className="text-[11px] text-slate-400">
-                Сборка пакетов: <code className="font-mono">client/build-all.sh</code>
-              </span>
-            )}
+          <div className="flex items-center justify-end border-t border-slate-100 pt-3">
             <button
               type="button"
               onClick={() => setDownloadsModalOpen(false)}

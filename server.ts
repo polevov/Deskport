@@ -1602,7 +1602,11 @@ const ALLOWED_DOWNLOAD_PLATFORMS = ['windows', 'ubuntu', 'opensuse'] as const;
 type DownloadPlatform = (typeof ALLOWED_DOWNLOAD_PLATFORMS)[number];
 const ALLOWED_DOWNLOAD_PLATFORM_SET = new Set<string>(ALLOWED_DOWNLOAD_PLATFORMS);
 const SAFE_DOWNLOAD_FILENAME_RE = /^[a-zA-Z0-9._-]+$/;
-const ALLOWED_DOWNLOAD_EXT_RE = /(\.exe|\.zip|\.deb|\.rpm|\.tar\.gz|\.txt)$|^deskport-vnc-viewer-[a-zA-Z0-9._-]+$/i;
+const PLATFORM_PACKAGE_RE: Record<DownloadPlatform, RegExp> = {
+  windows: /-setup\.exe$/i,
+  ubuntu: /\.deb$/i,
+  opensuse: /\.rpm$/i,
+};
 
 function getClientsDistDir(): string {
   return process.env.DESKPORT_CLIENTS_DIR
@@ -1620,12 +1624,18 @@ function resolveSafeDownloadPath(
     filename.length > 160 ||
     filename.startsWith('.') ||
     filename.includes('..') ||
-    !SAFE_DOWNLOAD_FILENAME_RE.test(filename) ||
-    !ALLOWED_DOWNLOAD_EXT_RE.test(filename)
+    !SAFE_DOWNLOAD_FILENAME_RE.test(filename)
   ) {
     return null;
   }
-  if (platform !== null && !ALLOWED_DOWNLOAD_PLATFORM_SET.has(platform)) {
+  if (platform !== null) {
+    if (!ALLOWED_DOWNLOAD_PLATFORM_SET.has(platform)) {
+      return null;
+    }
+    if (!PLATFORM_PACKAGE_RE[platform as DownloadPlatform].test(filename)) {
+      return null;
+    }
+  } else if (filename !== 'SHA256SUMS.txt') {
     return null;
   }
   try {
@@ -1655,11 +1665,8 @@ function classifyDownloadArtifact(platform: DownloadPlatform, filename: string) 
 
   let format = 'bin';
   if (lower.endsWith('-setup.exe')) format = 'setup.exe';
-  else if (lower.endsWith('.exe')) format = 'exe';
-  else if (lower.endsWith('.zip')) format = 'zip';
   else if (lower.endsWith('.deb')) format = 'deb';
   else if (lower.endsWith('.rpm')) format = 'rpm';
-  else if (lower.endsWith('.tar.gz')) format = 'tar.gz';
 
   const recommended =
     (platform === 'windows' && format === 'setup.exe') ||
