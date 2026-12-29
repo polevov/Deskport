@@ -32,6 +32,7 @@ WORKDIR /app
 ENV NODE_ENV=production
 ENV PORT=3000
 ENV DESKPORT_DIST_DIR=/app/dist
+ENV DESKPORT_CLIENTS_DIR=/app/dist-clients
 
 COPY --from=builder /workspace/server.cjs ./server.cjs
 COPY --from=builder /workspace/dist ./dist

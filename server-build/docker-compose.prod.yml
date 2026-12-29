@@ -42,7 +42,7 @@ services:
       DESKPORT_VAULT_KEY: ${DESKPORT_VAULT_KEY:-}
       DESKPORT_CLIENTS_DIR: /app/dist-clients
     volumes:
-      - ${CLIENTS_DIR:-./dist-clients}:/app/dist-clients:ro
+      - ${CLIENTS_DIR:-../dist-clients}:/app/dist-clients:ro
     ports:
       - "${BIND_HOST:-127.0.0.1}:${PORT:-3000}:3000"
 
