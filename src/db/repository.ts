@@ -274,6 +274,36 @@ export async function ensureVncSchemaMigrated(): Promise<void> {
         stmt: sql`ALTER TABLE devices ADD COLUMN IF NOT EXISTS mac_addresses TEXT NOT NULL DEFAULT '';`,
       });
     }
+    if (existingTables.has('device_groups') && !existingCols.has('device_groups.auto_update_agents')) {
+      pendingStatements.push({
+        label: 'device_groups.auto_update_agents',
+        stmt: sql`ALTER TABLE device_groups ADD COLUMN IF NOT EXISTS auto_update_agents BOOLEAN NOT NULL DEFAULT FALSE;`,
+      });
+    }
+    if (existingTables.has('workspace_settings') && !existingCols.has('workspace_settings.auto_update_agents')) {
+      pendingStatements.push({
+        label: 'workspace_settings.auto_update_agents',
+        stmt: sql`ALTER TABLE workspace_settings ADD COLUMN IF NOT EXISTS auto_update_agents BOOLEAN NOT NULL DEFAULT FALSE;`,
+      });
+    }
+    if (existingTables.has('devices') && !existingCols.has('devices.last_update_status')) {
+      pendingStatements.push({
+        label: 'devices.last_update_status',
+        stmt: sql`ALTER TABLE devices ADD COLUMN IF NOT EXISTS last_update_status TEXT NOT NULL DEFAULT '';`,
+      });
+    }
+    if (existingTables.has('devices') && !existingCols.has('devices.last_update_error')) {
+      pendingStatements.push({
+        label: 'devices.last_update_error',
+        stmt: sql`ALTER TABLE devices ADD COLUMN IF NOT EXISTS last_update_error TEXT NOT NULL DEFAULT '';`,
+      });
+    }
+    if (existingTables.has('devices') && !existingCols.has('devices.last_update_at')) {
+      pendingStatements.push({
+        label: 'devices.last_update_at',
+        stmt: sql`ALTER TABLE devices ADD COLUMN IF NOT EXISTS last_update_at TIMESTAMP;`,
+      });
+    }
 
     for (const item of pendingStatements) {
       await db.execute(item.stmt);
@@ -1180,6 +1210,7 @@ export async function getWorkspaceSettings(ownerUid: string) {
     return {
       defaultDeviceGroupId: null as number | null,
       ignoreAgentGroupCode: false,
+      autoUpdateAgents: false,
       updatedBy: '',
       updatedAt: null as string | null,
     };
@@ -1188,6 +1219,7 @@ export async function getWorkspaceSettings(ownerUid: string) {
   return {
     defaultDeviceGroupId: rows[0].defaultDeviceGroupId ?? null,
     ignoreAgentGroupCode: Boolean(rows[0].ignoreAgentGroupCode),
+    autoUpdateAgents: Boolean(rows[0].autoUpdateAgents),
     updatedBy: rows[0].updatedBy || '',
     updatedAt: rows[0].updatedAt ? rows[0].updatedAt.toISOString() : null,
   };
@@ -1199,6 +1231,7 @@ export async function updateWorkspaceSettings(
   input: {
     defaultDeviceGroupId: number | null;
     ignoreAgentGroupCode: boolean;
+    autoUpdateAgents?: boolean;
   }
 ) {
   try {
@@ -1225,6 +1258,12 @@ export async function updateWorkspaceSettings(
       targetGroupLabel = `«${grpRows[0].name}» (${grpRows[0].code})`;
     }
 
+    const existing = await getWorkspaceSettings(ownerUid);
+    const nextAutoUpdate =
+      input.autoUpdateAgents !== undefined
+        ? Boolean(input.autoUpdateAgents)
+        : existing.autoUpdateAgents;
+
     const now = new Date();
     const [saved] = await db
       .insert(workspaceSettings)
@@ -1232,6 +1271,7 @@ export async function updateWorkspaceSettings(
         ownerUid,
         defaultDeviceGroupId: input.defaultDeviceGroupId,
         ignoreAgentGroupCode: Boolean(input.ignoreAgentGroupCode),
+        autoUpdateAgents: nextAutoUpdate,
         updatedBy: actorEmail,
         updatedAt: now,
       })
@@ -1240,6 +1280,7 @@ export async function updateWorkspaceSettings(
         set: {
           defaultDeviceGroupId: input.defaultDeviceGroupId,
           ignoreAgentGroupCode: Boolean(input.ignoreAgentGroupCode),
+          autoUpdateAgents: nextAutoUpdate,
           updatedBy: actorEmail,
           updatedAt: now,
         },
@@ -1251,14 +1292,15 @@ export async function updateWorkspaceSettings(
       actorEmail,
       'settings',
       'update',
-      `Настройки авторегистрации новых ПК обновлены: группа по умолчанию — ${targetGroupLabel}${
-        saved.ignoreAgentGroupCode ? ' (принудительно, игнорируя код группы из агента)' : ''
-      }`
+      `Настройки консоли обновлены: группа по умолчанию — ${targetGroupLabel}${
+        saved.ignoreAgentGroupCode ? ' (игнорировать groupCode)' : ''
+      }, автообновление агентов — ${saved.autoUpdateAgents ? 'включено' : 'выключено'}`
     );
 
     return {
       defaultDeviceGroupId: saved.defaultDeviceGroupId ?? null,
       ignoreAgentGroupCode: Boolean(saved.ignoreAgentGroupCode),
+      autoUpdateAgents: Boolean(saved.autoUpdateAgents),
       updatedBy: saved.updatedBy || '',
       updatedAt: saved.updatedAt ? saved.updatedAt.toISOString() : null,
     };
@@ -1901,6 +1943,7 @@ export async function createDeviceGroup(
     vncPort?: number;
     silentMode?: boolean;
     require2fa: boolean;
+    autoUpdateAgents?: boolean;
     unattendedPassword?: string;
   }
 ) {
@@ -1922,6 +1965,7 @@ export async function createDeviceGroup(
         vncPort,
         silentMode: input.silentMode !== false,
         require2fa: input.require2fa,
+        autoUpdateAgents: Boolean(input.autoUpdateAgents),
         unattendedPasswordEnc: cleanPwd ? encryptVaultSecret(cleanPwd) : null,
       })
       .returning();
@@ -1953,6 +1997,7 @@ export async function updateDeviceGroup(
     vncPort?: number;
     silentMode?: boolean;
     require2fa?: boolean;
+    autoUpdateAgents?: boolean;
     unattendedPassword?: string;
     clearUnattendedPassword?: boolean;
   }
@@ -2603,6 +2648,8 @@ export async function upsertDeviceFromAgent(input: {
   certFingerprint?: string;
   hardwareUuid?: string;
   macAddresses?: string;
+  updateStatus?: string;
+  updateError?: string;
 }) {
   try {
     const accounts = await db.select().from(consoleAccounts).limit(1);
@@ -2642,6 +2689,40 @@ export async function upsertDeviceFromAgent(input: {
     const cleanFp = (input.certFingerprint || '').trim().slice(0, 128);
     const cleanHardwareUuid = normalizeHardwareUuid(input.hardwareUuid);
     const cleanMacAddresses = normalizeMacAddresses(input.macAddresses);
+    const allowedUpdateStatuses = new Set([
+      'idle',
+      'downloading',
+      'installing',
+      'ok',
+      'error',
+      'deferred_busy',
+    ]);
+    const cleanUpdateStatus =
+      input.updateStatus && allowedUpdateStatuses.has(input.updateStatus)
+        ? input.updateStatus
+        : '';
+    const cleanUpdateError = cleanUpdateStatus
+      ? (input.updateError || '').trim().slice(0, 400)
+      : '';
+    const updateStatusPatch = cleanUpdateStatus
+      ? {
+          lastUpdateStatus: cleanUpdateStatus,
+          lastUpdateError: cleanUpdateStatus === 'ok' || cleanUpdateStatus === 'idle' ? '' : cleanUpdateError,
+          lastUpdateAt: new Date(),
+        }
+      : {};
+
+    const checkAutoUpdateEligible = async (groupIds: number[]): Promise<boolean> => {
+      if (!settings.autoUpdateAgents) return false;
+      const allGrpRows = await db
+        .select({ id: deviceGroups.id, code: deviceGroups.code, autoUpdateAgents: deviceGroups.autoUpdateAgents })
+        .from(deviceGroups)
+        .where(eq(deviceGroups.ownerUid, ownerUid));
+      const groupSet = new Set(groupIds);
+      return allGrpRows.some(
+        (g) => g.autoUpdateAgents && (g.code === ALL_DEVICES_GROUP_CODE || groupSet.has(g.id))
+      );
+    };
 
     if (existing.length > 0) {
       // Preserve existing manually assigned groups; add agent's group if specified
@@ -2668,6 +2749,7 @@ export async function upsertDeviceFromAgent(input: {
           ...(cleanFp ? { agentCertFingerprint: cleanFp } : {}),
           ...(cleanHardwareUuid ? { hardwareUuid: cleanHardwareUuid } : {}),
           ...(cleanMacAddresses ? { macAddresses: cleanMacAddresses } : {}),
+          ...updateStatusPatch,
           ...(agentGroupId !== null && existing[0].deviceGroupId === null
             ? { deviceGroupId: agentGroupId }
             : {}),
@@ -2675,10 +2757,12 @@ export async function upsertDeviceFromAgent(input: {
         .where(eq(devices.id, existing[0].id))
         .returning();
       const orderedIds = await getOrderedDeviceGroupIds(ownerUid, updated);
+      const autoUpdateEligible = await checkAutoUpdateEligible(orderedIds);
       return {
         action: 'updated' as const,
         device: sanitizeDevice(updated, orderedIds),
         assignedGroupCode: agentGroupCode,
+        autoUpdateEligible,
       };
     }
 
@@ -2723,6 +2807,7 @@ export async function upsertDeviceFromAgent(input: {
               ...(cleanMacAddresses ? { macAddresses: cleanMacAddresses } : {}),
               ...(validPort !== null ? { vncPortOverride: validPort } : {}),
               ...(cleanFp ? { agentCertFingerprint: cleanFp } : {}),
+              ...updateStatusPatch,
               ...(agentGroupId !== null && candidate.deviceGroupId === null
                 ? { deviceGroupId: agentGroupId }
                 : {}),
@@ -2730,6 +2815,7 @@ export async function upsertDeviceFromAgent(input: {
             .where(and(eq(devices.id, candidate.id), eq(devices.ownerUid, ownerUid)))
             .returning();
           const orderedIds = await getOrderedDeviceGroupIds(ownerUid, rebound);
+          const autoUpdateEligible = await checkAutoUpdateEligible(orderedIds);
           await logAudit(
             ownerUid,
             'deskport-vnc-agent',
@@ -2741,6 +2827,7 @@ export async function upsertDeviceFromAgent(input: {
             action: 'rebound' as const,
             device: sanitizeDevice(rebound, orderedIds),
             assignedGroupCode: agentGroupCode,
+            autoUpdateEligible,
           };
         }
       }
@@ -2790,6 +2877,7 @@ export async function upsertDeviceFromAgent(input: {
         agentCertFingerprint: cleanFp,
         hardwareUuid: cleanHardwareUuid,
         macAddresses: cleanMacAddresses,
+        ...updateStatusPatch,
       })
       .returning();
 
@@ -2815,10 +2903,13 @@ export async function upsertDeviceFromAgent(input: {
       'create',
       `VNC-агент зарегистрировал хост ${created.hostname} (${created.os}, IP: ${created.ipAddress}, ID: ${created.deviceId}${groupAuditSuffix})`
     );
+    const createdGroupIds = newDeviceGroupId !== null ? [newDeviceGroupId] : [];
+    const autoUpdateEligible = await checkAutoUpdateEligible(createdGroupIds);
     return {
       action: 'created' as const,
-      device: sanitizeDevice(created, newDeviceGroupId !== null ? [newDeviceGroupId] : []),
+      device: sanitizeDevice(created, createdGroupIds),
       assignedGroupCode,
+      autoUpdateEligible,
     };
   } catch (error) {
     wrapDbError('upsertDeviceFromAgent', error);

@@ -79,6 +79,7 @@ interface DeviceGroupFormState {
   vncPort: string;
   silentMode: boolean;
   require2fa: boolean;
+  autoUpdateAgents: boolean;
   unattendedPassword: string;
   clearUnattendedPassword: boolean;
 }
@@ -91,6 +92,7 @@ const EMPTY_GROUP_FORM: DeviceGroupFormState = {
   vncPort: '5950',
   silentMode: true,
   require2fa: false,
+  autoUpdateAgents: false,
   unattendedPassword: '',
   clearUnattendedPassword: false,
 };
@@ -568,6 +570,7 @@ export function DeviceGroupsSection({
       vncPort: String(group.vncPort || 5950),
       silentMode: group.silentMode ?? true,
       require2fa: group.require2fa,
+      autoUpdateAgents: Boolean(group.autoUpdateAgents),
       unattendedPassword: '',
       clearUnattendedPassword: false,
     });
@@ -641,6 +644,7 @@ export function DeviceGroupsSection({
         silentMode: groupForm.silentMode,
         relayServer: `direct-lan:${safeVncPort}`,
         require2fa: groupForm.require2fa,
+        autoUpdateAgents: groupForm.autoUpdateAgents,
         ...(groupForm.unattendedPassword.trim()
           ? { unattendedPassword: groupForm.unattendedPassword }
           : {}),
@@ -1038,6 +1042,12 @@ export function DeviceGroupsSection({
                             <span className="font-medium text-amber-700">2FA</span>
                           </>
                         )}
+                        {dg.autoUpdateAgents && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="font-medium text-[#0052a5]">Автообновл.</span>
+                          </>
+                        )}
                       </div>
                     </div>
                     <div className="flex shrink-0 items-center gap-1">
@@ -1124,6 +1134,7 @@ export function DeviceGroupsSection({
                   VNC :{selectedGroupObj.vncPort || 5950}
                   {selectedGroupObj.silentMode ? ' · тихий режим' : ' · с подтверждением'}
                   {selectedGroupObj.require2fa ? ' · Требуется 2FA' : ''}
+                  {selectedGroupObj.autoUpdateAgents ? ' · Автообновление агентов' : ''}
                 </div>
               </div>
               <div className="mt-2 text-xs text-slate-500">
@@ -1380,6 +1391,32 @@ export function DeviceGroupsSection({
                             <span>Без инв. №</span>
                           )}
                           {' · '}v{device.clientVersion}
+                          {device.lastUpdateStatus === 'error' && (
+                            <span
+                              className="ml-1.5 font-medium text-red-600"
+                              title={device.lastUpdateError || 'Ошибка автообновления агента'}
+                            >
+                              · Ошибка обновления
+                            </span>
+                          )}
+                          {device.lastUpdateStatus === 'downloading' && (
+                            <span className="ml-1.5 font-medium text-[#0052a5]">
+                              · Загрузка обновления
+                            </span>
+                          )}
+                          {device.lastUpdateStatus === 'installing' && (
+                            <span className="ml-1.5 font-medium text-[#0052a5]">
+                              · Установка обновления
+                            </span>
+                          )}
+                          {device.lastUpdateStatus === 'deferred_busy' && (
+                            <span
+                              className="ml-1.5 font-medium text-amber-700"
+                              title="Обновление отложено, так как на ПК активен VNC-сеанс"
+                            >
+                              · Обновление отложено
+                            </span>
+                          )}
                           {device.tags ? ` · ${device.tags}` : ''}
                           {(() => {
                             const st = visitStats.get(device.id);
@@ -1725,6 +1762,23 @@ export function DeviceGroupsSection({
                 className="h-4 w-4 rounded border-slate-300 text-[#0052a5] focus:ring-[#0052a5]"
               />
               <span>Требовать MFA/2FA у пользователя для подключения к узлам группы</span>
+            </label>
+
+            <label className="flex items-start gap-2.5 text-sm text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={groupForm.autoUpdateAgents}
+                onChange={(e) =>
+                  setGroupForm((f) => ({ ...f, autoUpdateAgents: e.target.checked }))
+                }
+                className="mt-0.5 h-4 w-4 rounded border-slate-300 text-[#0052a5] focus:ring-[#0052a5]"
+              />
+              <span>
+                <span className="block">Автообновление хост-агентов для группы</span>
+                <span className="block text-[11px] text-slate-500">
+                  Действует при включённом глобальном переключателе в разделе «Настройки»
+                </span>
+              </span>
             </label>
           </div>
 

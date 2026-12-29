@@ -10,13 +10,26 @@ import {
 } from 'lucide-react';
 import { api } from '../lib/api.ts';
 import { getDeviceGroupIds } from '../lib/policy-engine.ts';
-import type { Device, DeviceGroup, WorkspaceSettings } from '../types.ts';
+import type {
+  AvailableAgentUpdate,
+  Device,
+  DeviceGroup,
+  DownloadPlatform,
+  WorkspaceSettings,
+} from '../types.ts';
 import type { NavSection } from './OverviewSection.tsx';
+
+const UPDATE_PLATFORM_LABELS: Record<DownloadPlatform, string> = {
+  windows: 'Windows',
+  ubuntu: 'Ubuntu',
+  opensuse: 'openSUSE',
+};
 
 interface SettingsSectionProps {
   settings: WorkspaceSettings;
   deviceGroups: DeviceGroup[];
   devices: Device[];
+  availableAgentUpdates?: AvailableAgentUpdate[];
   onRefresh: () => Promise<void>;
   onNotify: (message: string) => void;
   onNavigate: (section: NavSection) => void;
@@ -26,6 +39,7 @@ export function SettingsSection({
   settings,
   deviceGroups,
   devices,
+  availableAgentUpdates = [],
   onRefresh,
   onNotify,
   onNavigate,
@@ -41,6 +55,9 @@ export function SettingsSection({
   const [ignoreAgentGroupCode, setIgnoreAgentGroupCode] = useState<boolean>(
     settings.ignoreAgentGroupCode
   );
+  const [autoUpdateAgents, setAutoUpdateAgents] = useState<boolean>(
+    Boolean(settings.autoUpdateAgents)
+  );
   const [saving, setSaving] = useState(false);
   const [assigning, setAssigning] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -51,14 +68,25 @@ export function SettingsSection({
       settings.defaultDeviceGroupId !== null ? String(settings.defaultDeviceGroupId) : ''
     );
     setIgnoreAgentGroupCode(settings.ignoreAgentGroupCode);
-  }, [settings.defaultDeviceGroupId, settings.ignoreAgentGroupCode]);
+    setAutoUpdateAgents(Boolean(settings.autoUpdateAgents));
+  }, [
+    settings.defaultDeviceGroupId,
+    settings.ignoreAgentGroupCode,
+    settings.autoUpdateAgents,
+  ]);
 
   const parsedSelectedId = selectedGroupId ? Number(selectedGroupId) : null;
   const selectedGroup = selectableGroups.find((g) => g.id === parsedSelectedId) ?? null;
 
   const isDirty =
     parsedSelectedId !== settings.defaultDeviceGroupId ||
-    ignoreAgentGroupCode !== settings.ignoreAgentGroupCode;
+    ignoreAgentGroupCode !== settings.ignoreAgentGroupCode ||
+    autoUpdateAgents !== Boolean(settings.autoUpdateAgents);
+
+  const enabledUpdateGroups = useMemo(
+    () => deviceGroups.filter((g) => Boolean(g.autoUpdateAgents)),
+    [deviceGroups]
+  );
 
   const unassignedDevices = useMemo(
     () => devices.filter((d) => getDeviceGroupIds(d).length === 0),
@@ -73,13 +101,10 @@ export function SettingsSection({
       await api.updateSettings({
         defaultDeviceGroupId: parsedSelectedId,
         ignoreAgentGroupCode,
+        autoUpdateAgents,
       });
       await onRefresh();
-      onNotify(
-        selectedGroup
-          ? `Группа по умолчанию сохранена: ${selectedGroup.name}`
-          : 'Автоматическое назначение группы отключено'
-      );
+      onNotify('Настройки консоли сохранены');
     } catch (err) {
       setError(
         err instanceof Error ? err.message : 'Не удалось сохранить настройки'
@@ -296,6 +321,43 @@ export function SettingsSection({
                 политики ко всем устройствам автоматически.
               </p>
             </div>
+
+            <div className="border-t border-[#eef2f6] pt-4">
+              <label className="flex items-start gap-3 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={autoUpdateAgents}
+                  onChange={(e) => setAutoUpdateAgents(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 rounded border-slate-300 text-[#0052a5] focus:ring-[#0052a5]"
+                />
+                <span>
+                  <span className="block text-sm font-medium text-slate-900">
+                    Включить автоматическое обновление хост-агентов (глобально)
+                  </span>
+                  <span className="mt-0.5 block text-xs text-slate-500">
+                    Агенты скачивают только пакеты (<code className="font-mono">*-setup.exe</code>,{' '}
+                    <code className="font-mono">*.deb</code>,{' '}
+                    <code className="font-mono">*.rpm</code>) из{' '}
+                    <code className="font-mono">dist-clients/</code> по HTTPS со строгой
+                    проверкой контрольной суммы из{' '}
+                    <code className="font-mono">SHA256SUMS.txt</code>, вне активных
+                    VNC-сеансов. Обновление выполняется только в тех группах компьютеров,
+                    где включён флаг автообновления (можно начать с пилотной группы).
+                  </span>
+                </span>
+              </label>
+              <div className="mt-2.5 pl-7 text-xs text-slate-500">
+                Групп с включённым автообновлением:{' '}
+                <span className="font-semibold text-slate-800 tabular-nums">
+                  {enabledUpdateGroups.length}
+                </span>
+                {enabledUpdateGroups.length > 0 && (
+                  <span className="ml-1 text-slate-500">
+                    ({enabledUpdateGroups.map((g) => g.code).join(', ')})
+                  </span>
+                )}
+              </div>
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#e5ebf2] bg-[#f8fafc] px-5 py-3.5 rounded-b-lg">
@@ -381,16 +443,41 @@ export function SettingsSection({
             </div>
           </div>
 
-          <div className="rounded-lg border border-[#d8e0eb] bg-white p-5 space-y-2">
+          <div className="rounded-lg border border-[#d8e0eb] bg-white p-5 space-y-2.5">
             <h4 className="text-xs font-semibold text-slate-900">
-              Рекомендация для корпоративной сети
+              Пакеты хост-агентов в dist-clients/
             </h4>
-            <p className="text-xs leading-relaxed text-slate-600">
-              Удобно создать отдельную группу (например,{' '}
-              <code className="font-mono text-slate-800">NEW-PENDING</code>) с ограниченными
-              правами в матрице доступа и выбрать её здесь — все новые рабочие станции будут
-              попадать туда автоматически до проверки администратором.
-            </p>
+            {availableAgentUpdates.length === 0 ? (
+              <p className="text-xs leading-relaxed text-slate-500">
+                Актуальные установщики агентов пока не найдены. После сборки через{' '}
+                <code className="font-mono text-slate-700">client-builder</code> пакеты и{' '}
+                <code className="font-mono text-slate-700">SHA256SUMS.txt</code> появятся здесь
+                автоматически.
+              </p>
+            ) : (
+              <ul className="divide-y divide-slate-100 text-xs">
+                {availableAgentUpdates.map((item) => (
+                  <li
+                    key={`${item.platform}-${item.arch}`}
+                    className="flex items-center justify-between gap-2 py-1.5"
+                  >
+                    <span className="text-slate-700">
+                      {UPDATE_PLATFORM_LABELS[item.platform]} {item.arch}
+                    </span>
+                    <span className="flex items-center gap-1.5 font-mono text-[11px]">
+                      <span className="text-slate-900">v{item.version}</span>
+                      <span
+                        className={
+                          item.hasChecksum ? 'text-emerald-700' : 'text-amber-700'
+                        }
+                      >
+                        {item.hasChecksum ? 'SHA-256' : 'нет хэша'}
+                      </span>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
         </div>
       </div>

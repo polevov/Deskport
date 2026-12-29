@@ -87,6 +87,7 @@ export const deviceGroups = pgTable('device_groups', {
   vncPort: integer('vnc_port').notNull().default(5950),
   silentMode: boolean('silent_mode').notNull().default(true),
   require2fa: boolean('require_2fa').notNull().default(false),
+  autoUpdateAgents: boolean('auto_update_agents').notNull().default(false),
   unattendedPasswordEnc: text('unattended_password_enc'),
   createdAt: timestamp('created_at').defaultNow().notNull(),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
@@ -136,6 +137,9 @@ export const devices = pgTable('devices', {
   macAddresses: text('mac_addresses').notNull().default(''),
   requireApproval: boolean('require_approval').notNull().default(false),
   unattendedPasswordEnc: text('unattended_password_enc'),
+  lastUpdateStatus: text('last_update_status').notNull().default(''),
+  lastUpdateError: text('last_update_error').notNull().default(''),
+  lastUpdateAt: timestamp('last_update_at'),
   lastSessionAt: timestamp('last_session_at'),
   lastSeenAt: timestamp('last_seen_at').defaultNow().notNull(),
   createdAt: timestamp('created_at').defaultNow().notNull(),
@@ -242,6 +246,7 @@ export const workspaceSettings = pgTable('workspace_settings', {
     { onDelete: 'set null' }
   ),
   ignoreAgentGroupCode: boolean('ignore_agent_group_code').notNull().default(false),
+  autoUpdateAgents: boolean('auto_update_agents').notNull().default(false),
   updatedBy: text('updated_by').notNull().default(''),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });

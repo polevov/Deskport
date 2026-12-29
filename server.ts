@@ -11,6 +11,10 @@ import { and, eq } from 'drizzle-orm';
 import { db } from './src/db/index.ts';
 import { auditEvents, deviceGroupMemberships, deviceGroups, devices } from './src/db/schema.ts';
 import {
+  getAvailableAgentUpdates,
+  resolveAgentUpdateForHeartbeat,
+} from './src/lib/agent-updates.ts';
+import {
   AuthRequest,
   clearSessionCookie,
   extractCookieToken,
@@ -349,6 +353,7 @@ app.get('/api/workspace', requireAuth, requireConsolePrivileged, async (req: Aut
         accountType: s.accountType,
       },
       ...data,
+      availableAgentUpdates: getAvailableAgentUpdates(getClientsDistDir()),
     });
   } catch (error) {
     sendRouteError(res, error, 'Не удалось загрузить рабочее пространство');
@@ -484,12 +489,17 @@ app.patch('/api/settings', requireAuth, requireConsolePrivileged, async (req: Au
     }
 
     const ignoreAgentGroupCode = Boolean(req.body?.ignoreAgentGroupCode);
+    const autoUpdateAgents =
+      typeof req.body?.autoUpdateAgents === 'boolean'
+        ? req.body.autoUpdateAgents
+        : undefined;
     const updated = await updateWorkspaceSettings(
       req.session!.ownerUid,
       req.session!.username,
       {
         defaultDeviceGroupId,
         ignoreAgentGroupCode,
+        ...(autoUpdateAgents !== undefined ? { autoUpdateAgents } : {}),
       }
     );
 
@@ -777,6 +787,7 @@ app.post('/api/device-groups', requireAuth, requireConsolePrivileged, async (req
         vncPort,
         silentMode: req.body?.silentMode !== false,
         require2fa: Boolean(req.body?.require2fa),
+        autoUpdateAgents: Boolean(req.body?.autoUpdateAgents),
         ...(unattendedPassword ? { unattendedPassword } : {}),
       }
     );
@@ -811,6 +822,7 @@ app.patch('/api/device-groups/:id', requireAuth, requireConsolePrivileged, async
     }
     if (req.body?.silentMode !== undefined) payload.silentMode = Boolean(req.body.silentMode);
     if (req.body?.require2fa !== undefined) payload.require2fa = Boolean(req.body.require2fa);
+    if (req.body?.autoUpdateAgents !== undefined) payload.autoUpdateAgents = Boolean(req.body.autoUpdateAgents);
     if (typeof req.body?.unattendedPassword === 'string' && req.body.unattendedPassword.trim()) {
       payload.unattendedPassword = req.body.unattendedPassword.trim().slice(0, 128);
     }
@@ -1569,19 +1581,32 @@ app.post('/api/client/heartbeat', async (req: Request, res: Response) => {
     }
 
     const parsedVncPort = parsePositiveInt(req.body?.vncPort);
+    const clientVersion = cleanStr(req.body?.clientVersion, 24) || '2.0.0';
+    const osLabel = cleanStr(req.body?.os, 80) || 'Linux';
     const result = await upsertDeviceFromAgent({
       deviceId,
       hostname,
-      os: cleanStr(req.body?.os, 80) || 'Linux',
+      os: osLabel,
       ipAddress: cleanStr(req.body?.ipAddress, 64) || getClientKey(req),
-      clientVersion: cleanStr(req.body?.clientVersion, 24) || '2.0.0',
+      clientVersion,
       groupCode: cleanStr(req.body?.groupCode, 40) || undefined,
       tags: cleanStr(req.body?.tags, 200) || undefined,
       vncPort: parsedVncPort && parsedVncPort <= 65535 ? parsedVncPort : null,
       certFingerprint: cleanStr(req.body?.certFingerprint, 128) || undefined,
       hardwareUuid: cleanStr(req.body?.hardwareUuid, 64) || undefined,
       macAddresses: cleanStr(req.body?.macAddresses, 256) || undefined,
+      updateStatus: cleanStr(req.body?.updateStatus, 32) || undefined,
+      updateError: cleanStr(req.body?.updateError, 400) || undefined,
     });
+
+    const updateOffer = result.autoUpdateEligible
+      ? resolveAgentUpdateForHeartbeat(getClientsDistDir(), {
+          currentVersion: clientVersion,
+          os: osLabel,
+          platform: cleanStr(req.body?.platform, 32) || undefined,
+          arch: cleanStr(req.body?.arch, 16) || undefined,
+        })
+      : null;
 
     res.json({
       ok: true,
@@ -1591,6 +1616,7 @@ app.post('/api/client/heartbeat', async (req: Request, res: Response) => {
       groupCode: result.assignedGroupCode,
       status: result.device.status,
       serverTime: new Date().toISOString(),
+      ...(updateOffer ? { update: updateOffer } : {}),
     });
   } catch (error) {
     sendRouteError(res, error, 'Ошибка обработки heartbeat агента');

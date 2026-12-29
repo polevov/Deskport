@@ -156,6 +156,7 @@ export const api = {
   updateSettings: (payload: {
     defaultDeviceGroupId: number | null;
     ignoreAgentGroupCode: boolean;
+    autoUpdateAgents?: boolean;
   }) =>
     apiRequest<WorkspaceSettings>('/api/settings', {
       method: 'PATCH',
@@ -343,6 +344,7 @@ export const api = {
     silentMode?: boolean;
     relayServer?: string;
     require2fa: boolean;
+    autoUpdateAgents?: boolean;
     unattendedPassword?: string;
   }) =>
     apiRequest<DeviceGroup>('/api/device-groups', {
@@ -361,6 +363,7 @@ export const api = {
       silentMode: boolean;
       relayServer: string;
       require2fa: boolean;
+      autoUpdateAgents: boolean;
       unattendedPassword: string;
       clearUnattendedPassword: boolean;
     }>

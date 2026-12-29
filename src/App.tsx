@@ -615,6 +615,7 @@ function ConsoleWorkspace() {
                   settings={workspace.workspaceSettings}
                   deviceGroups={workspace.deviceGroups}
                   devices={workspace.devices}
+                  availableAgentUpdates={workspace.availableAgentUpdates ?? []}
                   onRefresh={loadWorkspace}
                   onNotify={showToast}
                   onNavigate={handleSelectNav}

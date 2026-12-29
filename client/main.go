@@ -77,16 +77,21 @@ type HeartbeatPayload struct {
 	CertFingerprint string `json:"certFingerprint,omitempty"`
 	HardwareUUID    string `json:"hardwareUuid,omitempty"`
 	MACAddresses    string `json:"macAddresses,omitempty"`
+	Platform        string `json:"platform,omitempty"`
+	Arch            string `json:"arch,omitempty"`
+	UpdateStatus    string `json:"updateStatus,omitempty"`
+	UpdateError     string `json:"updateError,omitempty"`
 }
 
 type HeartbeatResponse struct {
-	OK         bool   `json:"ok"`
-	Action     string `json:"action"`
-	DeviceID   string `json:"deviceId"`
-	GroupCode  string `json:"groupCode,omitempty"`
-	Status     string `json:"status"`
-	ServerTime string `json:"serverTime"`
-	Error      string `json:"error,omitempty"`
+	OK         bool             `json:"ok"`
+	Action     string           `json:"action"`
+	DeviceID   string           `json:"deviceId"`
+	GroupCode  string           `json:"groupCode,omitempty"`
+	Status     string           `json:"status"`
+	ServerTime string           `json:"serverTime"`
+	Error      string           `json:"error,omitempty"`
+	Update     *AgentUpdateInfo `json:"update,omitempty"`
 }
 
 type ServerPingResponse struct {
@@ -477,10 +482,16 @@ func sendHeartbeat(
 	cfg AgentConfig,
 	deviceID string,
 	fingerprint string,
-) error {
+	updater *agentUpdater,
+) (*AgentUpdateInfo, error) {
 	hostname, err := os.Hostname()
 	if err != nil || strings.TrimSpace(hostname) == "" {
 		hostname = "unknown-host"
+	}
+
+	var updateStatus, updateErr string
+	if updater != nil {
+		updateStatus, updateErr = updater.currentReport()
 	}
 
 	payload := HeartbeatPayload{
@@ -495,37 +506,42 @@ func sendHeartbeat(
 		CertFingerprint: fingerprint,
 		HardwareUUID:    detectHardwareUUID(),
 		MACAddresses:    collectPhysicalMACAddresses(),
+		Platform:        detectAgentPlatform(),
+		Arch:            archLabel(),
+		UpdateStatus:    updateStatus,
+		UpdateError:     updateErr,
 	}
 
 	body, err := json.Marshal(payload)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	endpoint := strings.TrimRight(cfg.ServerURL, "/") + "/api/client/heartbeat"
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", fmt.Sprintf("DeskportVNCAgent/%s (%s/%s)", Version, runtime.GOOS, runtime.GOARCH))
 
 	resp, err := client.Do(req)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer resp.Body.Close()
 
 	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 	if resp.StatusCode >= 300 {
-		return fmt.Errorf("HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(respBody)))
+		return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(respBody)))
 	}
 
 	var parsed HeartbeatResponse
 	if err := json.Unmarshal(respBody, &parsed); err == nil && parsed.OK {
 		log.Printf("heartbeat OK: deviceId=%s ip=%s port=%d action=%s group=%s",
 			deviceID, payload.IPAddress, cfg.VNCPort, parsed.Action, parsed.GroupCode)
+		return parsed.Update, nil
 	}
-	return nil
+	return nil, nil
 }
 
 func normalizeHardwareUUID(raw string) string {
@@ -1070,6 +1086,8 @@ func handleVNCConnection(
 	cfg AgentConfig,
 ) {
 	defer conn.Close()
+	activeVNCSessions.Add(1)
+	defer activeVNCSessions.Add(-1)
 	_ = conn.SetDeadline(time.Now().Add(15 * time.Second))
 
 	reader := bufio.NewReader(conn)
@@ -2377,14 +2395,17 @@ func main() {
 			}
 		}
 
+		updater := newAgentUpdater(dataDir)
 		log.Printf("Запуск Дескпорт VNC-агент %s (%s) · ID: %s · Порт: %d · Сервер: %s",
 			Version, detectOSName(), deviceID, cfg.VNCPort, cfg.ServerURL)
 
-		if hbErr := sendHeartbeat(ctx, httpClient, cfg, deviceID, fingerprint); hbErr != nil {
+		if offer, hbErr := sendHeartbeat(ctx, httpClient, cfg, deviceID, fingerprint, updater); hbErr != nil {
 			log.Printf("предупреждение heartbeat: %v", hbErr)
 			if *once {
 				return hbErr
 			}
+		} else if !*once {
+			updater.handleOffer(ctx, httpClient, cfg, offer)
 		}
 		if *once {
 			return nil
@@ -2400,8 +2421,10 @@ func main() {
 				wg.Wait()
 				return nil
 			case <-ticker.C:
-				if hbErr := sendHeartbeat(ctx, httpClient, cfg, deviceID, fingerprint); hbErr != nil {
+				if offer, hbErr := sendHeartbeat(ctx, httpClient, cfg, deviceID, fingerprint, updater); hbErr != nil {
 					log.Printf("ошибка heartbeat: %v", hbErr)
+				} else {
+					updater.handleOffer(ctx, httpClient, cfg, offer)
 				}
 			}
 		}

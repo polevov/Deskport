@@ -36,6 +36,7 @@ export interface DeviceGroup {
   vncPort: number;
   silentMode: boolean;
   require2fa: boolean;
+  autoUpdateAgents?: boolean;
   hasUnattendedPassword?: boolean;
   isAllDevices?: boolean;
   createdAt: string;
@@ -78,6 +79,9 @@ export interface Device {
   macAddresses?: string;
   requireApproval?: boolean;
   hasUnattendedPassword?: boolean;
+  lastUpdateStatus?: string;
+  lastUpdateError?: string;
+  lastUpdateAt?: string | null;
   lastSessionAt: string | null;
   lastSeenAt: string;
   createdAt: string;
@@ -236,9 +240,22 @@ export interface SessionUser {
   accountType: 'console_admin' | 'managed_user' | 'env_admin';
 }
 
+export interface AvailableAgentUpdate {
+  platform: DownloadPlatform;
+  arch: 'x64' | 'x32';
+  version: string;
+  filename: string;
+  sizeBytes: number;
+  sha256: string;
+  hasChecksum: boolean;
+  downloadUrl: string;
+  updatedAt: string;
+}
+
 export interface WorkspaceSettings {
   defaultDeviceGroupId: number | null;
   ignoreAgentGroupCode: boolean;
+  autoUpdateAgents: boolean;
   updatedBy: string;
   updatedAt: string | null;
 }
@@ -255,6 +272,7 @@ export interface WorkspaceData {
   pocGates: PocGate[];
   auditAppendOnly: boolean;
   workspaceSettings: WorkspaceSettings;
+  availableAgentUpdates?: AvailableAgentUpdate[];
 }
 
 export type ActivityScope = 'all' | 'self';
