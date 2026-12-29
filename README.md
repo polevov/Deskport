@@ -68,11 +68,35 @@
 
 ## Быстрый старт
 
-### 1. Требования
+### Основной способ — Docker Compose (рекомендуется)
+
+Требования: **Docker Engine 24+** и плагин `docker compose` v2.
+
+#### 1. Настройка и запуск сервера
+```bash
+cp server-build/packaging/server.env.example server-build/.env
+# Задайте SQL_PASSWORD, DESKPORT_TICKET_SECRET и DESKPORT_VAULT_KEY
+docker compose -f server-build/docker-compose.prod.yml up -d --build
+```
+
+#### 2. Сборка клиентов (агент и просмотрщик)
+```bash
+docker compose -f client/docker-compose.build.yml run --rm --build client-builder
+```
+
+Собранные пакеты автоматически попадают в каталог `dist-clients/`, который монтируется в контейнер сервера и раздаётся на странице авторизации (доступны только установщики и пакеты: `*-setup.exe`, `*.deb`, `*.rpm`).
+
+После первого запуска откройте `http://localhost:3000`. Если `ADMIN_PASSWORD` не задан, отобразится форма первичной настройки главного администратора (после создания она автоматически блокируется).
+
+---
+
+### Альтернативный способ — локально через Node.js и PostgreSQL
+
+#### 1. Требования
 - Node.js 22+
 - PostgreSQL 14+
 
-### 2. Установка и настройка
+#### 2. Установка и настройка
 ```bash
 npm install
 cp .env.example .env
@@ -88,25 +112,24 @@ cp .env.example .env
 | `SQL_ADMIN_USER`, `SQL_ADMIN_PASSWORD` | Администратор БД (для `drizzle-kit push`) |
 | `DESKPORT_TICKET_SECRET` | *(Рекомендуется)* Постоянный ключ подписи HMAC для VNC-тикетов |
 | `DESKPORT_VAULT_KEY` | *(Рекомендуется)* Ключ шифрования AES-256-GCM |
+| `DESKPORT_CLIENTS_DIR` | *(Опционально)* Каталог с пакетами клиентов для страницы входа (по умолчанию `./dist-clients`) |
 | `VNC_WS_PROXY_ENABLED` | Включение встроенного WebSocket-шлюза `/ws/vnc` (по умолчанию `true`) |
 | `VNC_AGENT_TLS` | Шифрование TLS 1.3 до агента (по умолчанию `true`) |
 | `VNC_AGENT_PRELUDE` | Режим авторизации тикетом (`ticket` по умолчанию) |
 | `ADMIN_USERNAME`, `ADMIN_PASSWORD` | *(Опционально)* Фиксированный администратор из окружения |
 
-### 3. Применение схемы и запуск
+#### 3. Применение схемы и запуск
 ```bash
 npx drizzle-kit push --config=src/db/drizzle.config.ts
 npm run dev
 ```
 
-Промышленная сборка:
+Промышленная сборка без Docker:
 ```bash
 npm run lint
 npm run build
 NODE_ENV=production npx tsx server.ts
 ```
-
-После первого запуска откройте `http://localhost:3000`. Если `ADMIN_PASSWORD` не задан, отобразится форма первичной настройки главного администратора (после создания она автоматически блокируется).
 
 ---
 

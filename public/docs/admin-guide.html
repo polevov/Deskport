@@ -1428,15 +1428,15 @@
         </div>
         <div class="sec-body">
           <p class="sec-lead">Основные команды для обновления сервера, сборки клиентских дистрибутивов и быстрой диагностики подключений.</p>
-          <pre class="cmd"># 1. Пересобрать и перезапустить сервер (веб-консоль, API, /ws/vnc, /api/activity*)
+          <pre class="cmd"># 1. Основной способ: установка / обновление сервера через Docker Compose
+cp server-build/packaging/server.env.example server-build/.env   # при первом запуске
 docker compose -f server-build/docker-compose.prod.yml up -d --build
 
-# 2. Собрать серверные пакеты (dist-server/{windows,ubuntu,opensuse}/)
-docker compose -f server-build/docker-compose.build.yml run --rm --build server-builder
+# 2. Основная сборка клиентов (установщики и пакеты попадают в dist-clients/)
+docker compose -f client/docker-compose.build.yml run --rm --build client-builder
 
-# 3. Пересобрать хост-агент и настольный клиент (с вшитыми параметрами по умолчанию)
-DEFAULT_SERVER_URL="https://deskport.corp.local" DEFAULT_VNC_PORT=5950 DEFAULT_GROUP_CODE="WS-HQ-LAN" \
-  docker compose -f client/docker-compose.build.yml run --rm --build client-builder
+# 3. Альтернативный способ: собрать серверные пакеты (dist-server/{windows,ubuntu,opensuse}/)
+docker compose -f server-build/docker-compose.build.yml run --rm --build server-builder
 
 # 4. Диагностика агента и просмотрщика на целевой ОС
 deskport-agent --check-server          # проверка /api/client/ping

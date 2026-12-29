@@ -22,9 +22,26 @@
 
 ---
 
-## 2. Сборка серверных пакетов через Docker
+## 2. Основной способ — установка через Docker Compose
 
-### Через Docker Compose (рекомендуется)
+Запуск полного стека (**Дескпорт Сервер x64 + PostgreSQL 16**) с автоматическим подключением каталога клиентских сборок `../dist-clients`:
+
+```bash
+cp server-build/packaging/server.env.example server-build/.env
+# Задайте SQL_PASSWORD, DESKPORT_TICKET_SECRET и DESKPORT_VAULT_KEY
+docker compose -f server-build/docker-compose.prod.yml up -d --build
+```
+
+Сборка клиентских пакетов в `dist-clients/` (раздаются со страницы авторизации):
+```bash
+docker compose -f client/docker-compose.build.yml run --rm --build client-builder
+```
+
+---
+
+## 3. Альтернативный способ — сборка серверных пакетов через Docker
+
+### Через Docker Compose (`server-builder`)
 ```bash
 docker compose -f server-build/docker-compose.build.yml run --rm --build server-builder
 ```
@@ -49,29 +66,18 @@ docker run --rm \
   deskport-server-builder:x64
 ```
 
----
-
-## 3. Сборка и запуск OCI-образа сервера (`linux/amd64`)
-
+### Экспорт автономного OCI-образа (`linux/amd64`) для air-gapped контура
 ```bash
 docker build --platform linux/amd64 \
   -f server-build/Dockerfile.runtime \
   -t deskport-server:2.0.0-x64 .
 
-# Экспорт для изолированного (air-gapped) контура
 docker save deskport-server:2.0.0-x64 | gzip > deskport-server-2.0.0-linux-x64.tar.gz
-```
-
-Запуск полного стека (**Дескпорт Сервер x64 + PostgreSQL 16**):
-```bash
-cp server-build/packaging/server.env.example server-build/.env
-# Задайте SQL_PASSWORD, DESKPORT_TICKET_SECRET и DESKPORT_VAULT_KEY
-docker compose -f server-build/docker-compose.prod.yml --env-file server-build/.env up -d --build
 ```
 
 ---
 
-## 4. Установка пакетов на целевые серверы
+## 4. Альтернативный способ — установка пакетов на целевые серверы
 
 На сервере требуются **PostgreSQL 14+** и **Node.js 22 LTS (x64)**.
 

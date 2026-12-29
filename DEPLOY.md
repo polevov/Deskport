@@ -26,20 +26,44 @@
 
 ---
 
-## 2. Сборка приложения
+## 2. Основной способ развёртывания — Docker Compose
 
-### Напрямую (Node.js)
+На сервере требуются **Docker Engine 24+** и плагин `docker compose` v2 (устанавливать Node.js, PostgreSQL или Go на хост не требуется).
+
+### Запуск сервера (Дескпорт + PostgreSQL 16)
+```bash
+cp server-build/packaging/server.env.example server-build/.env
+# Отредактируйте server-build/.env: задайте SQL_PASSWORD, DESKPORT_TICKET_SECRET и DESKPORT_VAULT_KEY
+docker compose -f server-build/docker-compose.prod.yml up -d --build
+```
+
+### Сборка клиентов (агент и просмотрщик)
+```bash
+docker compose -f client/docker-compose.build.yml run --rm --build client-builder
+```
+
+Готовые дистрибутивы сохраняются в `dist-clients/`, автоматически подключаются в контейнер сервера (`../dist-clients:/app/dist-clients:ro`) и становятся доступны для скачивания со страницы входа (`*-setup.exe`, `*.deb`, `*.rpm`).
+
+### Обновление и просмотр логов
+```bash
+docker compose -f server-build/docker-compose.prod.yml up -d --build
+docker compose -f server-build/docker-compose.prod.yml logs --tail=50 deskport-server
+```
+
+---
+
+## 3. Альтернативный способ — напрямую на хосте (Node.js + PostgreSQL + systemd)
+
+Используется, если запуск контейнеров невозможен. Для готовых пакетов `.deb`/`.rpm`/`.exe` и сборки в закрытом контуре см. [`SERVER_BUILD.md`](./SERVER_BUILD.md) и [`CLIENTS_BUILD.md`](./CLIENTS_BUILD.md).
+
+### Сборка приложения (Node.js)
 ```bash
 npm install
 npm run lint
 npm run build
 ```
 
-Для готовых пакетов `.deb`/`.rpm`/`.exe` и OCI-образа используйте [`SERVER_BUILD.md`](./SERVER_BUILD.md), для хост-агента и десктопного просмотрщика — [`CLIENTS_BUILD.md`](./CLIENTS_BUILD.md).
-
----
-
-## 3. Подготовка PostgreSQL
+### Подготовка PostgreSQL
 
 ```sql
 CREATE DATABASE deskport;
@@ -64,9 +88,7 @@ ALTER DEFAULT PRIVILEGES FOR ROLE deskport_admin IN SCHEMA public
   GRANT USAGE, SELECT ON SEQUENCES TO deskport_app;
 ```
 
----
-
-## 4. Конфигурация `.env` и схема БД
+### Конфигурация `.env` и схема БД
 
 Создайте `/opt/deskport/.env` (`chmod 600 /opt/deskport/.env`):
 
@@ -107,11 +129,7 @@ npx drizzle-kit push --config=src/db/drizzle.config.ts
 
 > При старте сервера также автоматически проверяются и создаются недостающие колонки VNC и триггер `audit_events_append_only`, защищающий журнал аудита от изменения и удаления.
 
----
-
-## 5. Запуск сервиса
-
-### systemd
+### Запуск сервиса через systemd
 ```ini
 [Unit]
 Description=Deskport — Remote Access & Management Console
@@ -140,7 +158,9 @@ sudo systemctl enable --now deskport
 sudo systemctl status deskport --no-pager
 ```
 
-### Nginx (HTTPS + WebSocket `/ws/vnc`)
+---
+
+## 4. Обратный прокси Nginx (HTTPS + WebSocket `/ws/vnc`)
 
 > Секция `location /ws/vnc` с заголовками `Upgrade` и `Connection "upgrade"` **обязательна** для работы веб-клиента noVNC.
 
@@ -185,7 +205,7 @@ server {
 
 ---
 
-## 6. Первичный запуск и эксплуатация
+## 5. Первичный запуск и эксплуатация
 
 1. Откройте `https://deskport.corp.local` и создайте главного администратора (если `ADMIN_PASSWORD` не задан). После инициализации форма блокируется.
 2. Настройте группы доступа, группы компьютеров (порт VNC, тихий режим / запрос подтверждения, требование 2FA) и матрицу правил. При необходимости задайте права для встроенной группы **«Все компьютеры»** (`ALL-DEVICES`).
@@ -197,7 +217,7 @@ server {
 
 ---
 
-## 7. Проверка безопасности и типовые проблемы
+## 6. Проверка безопасности и типовые проблемы
 
 - **Веб-сессия сразу закрывается (`ws=4403`):** проверьте, что отпечаток TLS-сертификата хост-агента совпадает с сохранённым в карточке ПК (после переустановки агента обновите heartbeat или проверьте через диагностику).
 - **Нет изображения в браузере через Nginx:** убедитесь, что в Nginx добавлена секция `location /ws/vnc` с `Upgrade`, `Connection "upgrade"`, `proxy_buffering off` и длинным `proxy_read_timeout`.
@@ -207,7 +227,7 @@ server {
 
 ---
 
-## 8. Резервное копирование и восстановление
+## 7. Резервное копирование и восстановление
 
 ```bash
 # Бэкап

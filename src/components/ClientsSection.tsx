@@ -464,10 +464,10 @@ export function ClientsSection({
   const serverDockerCommand = useMemo(() => {
     if (serverPlatform === 'docker') {
       return [
-        `# Запуск сервера Дескпорт (VNC-брокер + WS-прокси + PostgreSQL 16):`,
+        `# Основной способ: запуск сервера Дескпорт (VNC-брокер + WS-прокси + PostgreSQL 16):`,
         `cp server-build/packaging/server.env.example server-build/.env`,
         `# Задайте SQL_PASSWORD и DESKPORT_TICKET_SECRET`,
-        `docker compose -f server-build/docker-compose.prod.yml --env-file server-build/.env up -d --build`,
+        `docker compose -f server-build/docker-compose.prod.yml up -d --build`,
       ].join('\n');
     }
     return [

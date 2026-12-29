@@ -33,13 +33,24 @@
 
 ## 3. Сборка клиентов через Docker
 
-### Через Docker Compose (рекомендуется)
+### Основной способ — Docker Compose (рекомендуется)
 
 ```bash
 docker compose -f client/docker-compose.build.yml run --rm --build client-builder
 ```
 
-### Через `docker build` и `docker run`
+Готовые артефакты сохраняются в `dist-clients/{windows,ubuntu,opensuse}/` и автоматически раздаются сервером со страницы авторизации (установщики и пакеты `*-setup.exe`, `*.deb`, `*.rpm`).
+
+### Выборочная сборка конкретных платформ
+
+```bash
+TARGETS="windows-x64 windows-x32" \
+VERSION="2.0.0" \
+DEFAULT_SERVER_URL="https://deskport.corp.local" \
+docker compose -f client/docker-compose.build.yml run --rm --build client-builder
+```
+
+### Альтернативный способ — `docker build` и `docker run`
 
 ```bash
 docker build -f client/Dockerfile.builder -t deskport-client-builder:latest ./client
@@ -52,15 +63,6 @@ docker run --rm \
   -e DEFAULT_GROUP_CODE=WS-HQ-LAN \
   -v "$(pwd)/dist-clients:/out" \
   deskport-client-builder:latest
-```
-
-### Выборочная сборка конкретных платформ
-
-```bash
-TARGETS="windows-x64 windows-x32" \
-VERSION="2.0.0" \
-DEFAULT_SERVER_URL="https://deskport.corp.local" \
-docker compose -f client/docker-compose.build.yml run --rm --build client-builder
 ```
 
 ### Переменные сборки
