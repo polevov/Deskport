@@ -15,6 +15,7 @@ import type {
   PocDiagnosticsResponse,
   PocGate,
   PocGateStatus,
+  PublicDownloadsResponse,
   RemoteSession,
   SessionUser,
   VncFavoriteResponse,
@@ -93,6 +94,13 @@ export const api = {
   getAuthStatus: () =>
     apiRequest<{ initialized: boolean; envConfigured: boolean }>(
       '/api/auth/status',
+      { method: 'GET' },
+      { requireAuth: false }
+    ),
+
+  getPublicDownloads: () =>
+    apiRequest<PublicDownloadsResponse>(
+      '/api/public/downloads',
       { method: 'GET' },
       { requireAuth: false }
     ),

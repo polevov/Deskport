@@ -40,6 +40,9 @@ services:
       VNC_AGENT_TLS: ${VNC_AGENT_TLS:-true}
       VNC_AGENT_PRELUDE: ${VNC_AGENT_PRELUDE:-ticket}
       DESKPORT_VAULT_KEY: ${DESKPORT_VAULT_KEY:-}
+      DESKPORT_CLIENTS_DIR: /app/dist-clients
+    volumes:
+      - ${CLIENTS_DIR:-./dist-clients}:/app/dist-clients:ro
     ports:
       - "${BIND_HOST:-127.0.0.1}:${PORT:-3000}:3000"
 

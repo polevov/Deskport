@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import dgram from 'dgram';
 import express, { NextFunction, Request, Response } from 'express';
+import fs from 'fs';
 import http from 'http';
 import net from 'net';
 import path from 'path';
@@ -1594,6 +1595,179 @@ app.post('/api/client/heartbeat', async (req: Request, res: Response) => {
   } catch (error) {
     sendRouteError(res, error, 'Ошибка обработки heartbeat агента');
   }
+});
+
+// --- Public Agent & Viewer Downloads (from DESKPORT_CLIENTS_DIR or ./dist-clients) ---
+const ALLOWED_DOWNLOAD_PLATFORMS = ['windows', 'ubuntu', 'opensuse'] as const;
+type DownloadPlatform = (typeof ALLOWED_DOWNLOAD_PLATFORMS)[number];
+const ALLOWED_DOWNLOAD_PLATFORM_SET = new Set<string>(ALLOWED_DOWNLOAD_PLATFORMS);
+const SAFE_DOWNLOAD_FILENAME_RE = /^[a-zA-Z0-9._-]+$/;
+const ALLOWED_DOWNLOAD_EXT_RE = /(\.exe|\.zip|\.deb|\.rpm|\.tar\.gz|\.txt)$|^deskport-vnc-viewer-[a-zA-Z0-9._-]+$/i;
+
+function getClientsDistDir(): string {
+  return process.env.DESKPORT_CLIENTS_DIR
+    ? path.resolve(process.env.DESKPORT_CLIENTS_DIR)
+    : path.resolve(appRootDir, 'dist-clients');
+}
+
+function resolveSafeDownloadPath(
+  baseDir: string,
+  platform: string | null,
+  filename: string
+): string | null {
+  if (
+    !filename ||
+    filename.length > 160 ||
+    filename.startsWith('.') ||
+    filename.includes('..') ||
+    !SAFE_DOWNLOAD_FILENAME_RE.test(filename) ||
+    !ALLOWED_DOWNLOAD_EXT_RE.test(filename)
+  ) {
+    return null;
+  }
+  if (platform !== null && !ALLOWED_DOWNLOAD_PLATFORM_SET.has(platform)) {
+    return null;
+  }
+  try {
+    const realBase = fs.realpathSync(baseDir);
+    const candidate =
+      platform !== null
+        ? path.join(realBase, platform, filename)
+        : path.join(realBase, filename);
+    const realCandidate = fs.realpathSync(candidate);
+    if (!realCandidate.startsWith(realBase + path.sep)) {
+      return null;
+    }
+    const stat = fs.statSync(realCandidate);
+    if (!stat.isFile()) return null;
+    return realCandidate;
+  } catch {
+    return null;
+  }
+}
+
+function classifyDownloadArtifact(platform: DownloadPlatform, filename: string) {
+  const lower = filename.toLowerCase();
+  const kind: 'agent' | 'viewer' = lower.includes('viewer') ? 'viewer' : 'agent';
+  let arch: 'x64' | 'x32' | 'other' = 'other';
+  if (/(x64|amd64|x86_64)/.test(lower)) arch = 'x64';
+  else if (/(x32|i386|i586|i686)/.test(lower)) arch = 'x32';
+
+  let format = 'bin';
+  if (lower.endsWith('-setup.exe')) format = 'setup.exe';
+  else if (lower.endsWith('.exe')) format = 'exe';
+  else if (lower.endsWith('.zip')) format = 'zip';
+  else if (lower.endsWith('.deb')) format = 'deb';
+  else if (lower.endsWith('.rpm')) format = 'rpm';
+  else if (lower.endsWith('.tar.gz')) format = 'tar.gz';
+
+  const recommended =
+    (platform === 'windows' && format === 'setup.exe') ||
+    (platform === 'ubuntu' && format === 'deb') ||
+    (platform === 'opensuse' && format === 'rpm');
+
+  const versionMatch = filename.match(/(\d+\.\d+\.\d+)/);
+  return {
+    kind,
+    arch,
+    format,
+    recommended,
+    version: versionMatch ? versionMatch[1] : '',
+  };
+}
+
+app.get('/api/public/downloads', (_req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  const baseDir = getClientsDistDir();
+  const items: Array<{
+    platform: DownloadPlatform;
+    kind: 'agent' | 'viewer';
+    arch: 'x64' | 'x32' | 'other';
+    format: string;
+    recommended: boolean;
+    version: string;
+    filename: string;
+    sizeBytes: number;
+    updatedAt: string;
+    downloadUrl: string;
+  }> = [];
+
+  for (const platform of ALLOWED_DOWNLOAD_PLATFORMS) {
+    const platDir = path.join(baseDir, platform);
+    let entries: string[] = [];
+    try {
+      entries = fs.readdirSync(platDir);
+    } catch {
+      continue;
+    }
+    for (const filename of entries) {
+      const safePath = resolveSafeDownloadPath(baseDir, platform, filename);
+      if (!safePath) continue;
+      let stat: fs.Stats;
+      try {
+        stat = fs.statSync(safePath);
+      } catch {
+        continue;
+      }
+      const meta = classifyDownloadArtifact(platform, filename);
+      items.push({
+        platform,
+        ...meta,
+        filename,
+        sizeBytes: stat.size,
+        updatedAt: stat.mtime.toISOString(),
+        downloadUrl: `/api/public/downloads/${platform}/${encodeURIComponent(filename)}`,
+      });
+    }
+  }
+
+  const archOrder = { x64: 0, x32: 1, other: 2 } as const;
+  const platOrder = { windows: 0, ubuntu: 1, opensuse: 2 } as const;
+  items.sort((a, b) => {
+    if (platOrder[a.platform] !== platOrder[b.platform]) {
+      return platOrder[a.platform] - platOrder[b.platform];
+    }
+    if (a.kind !== b.kind) return a.kind === 'agent' ? -1 : 1;
+    if (a.recommended !== b.recommended) return a.recommended ? -1 : 1;
+    if (archOrder[a.arch] !== archOrder[b.arch]) {
+      return archOrder[a.arch] - archOrder[b.arch];
+    }
+    return a.filename.localeCompare(b.filename);
+  });
+
+  const hasChecksums = Boolean(
+    resolveSafeDownloadPath(baseDir, null, 'SHA256SUMS.txt')
+  );
+
+  res.json({
+    ok: true,
+    available: items.length > 0,
+    items,
+    checksumsUrl: hasChecksums ? '/api/public/downloads/SHA256SUMS.txt' : null,
+  });
+});
+
+app.get('/api/public/downloads/SHA256SUMS.txt', (_req: Request, res: Response) => {
+  const safePath = resolveSafeDownloadPath(getClientsDistDir(), null, 'SHA256SUMS.txt');
+  if (!safePath) {
+    res.status(404).json({ error: 'Файл контрольных сумм не найден' });
+    return;
+  }
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.download(safePath, 'SHA256SUMS.txt');
+});
+
+app.get('/api/public/downloads/:platform/:filename', (req: Request, res: Response) => {
+  const platform = String(req.params.platform || '').toLowerCase();
+  const filename = String(req.params.filename || '');
+  const safePath = resolveSafeDownloadPath(getClientsDistDir(), platform, filename);
+  if (!safePath) {
+    res.status(404).json({ error: 'Файл дистрибутива не найден' });
+    return;
+  }
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.download(safePath, filename);
 });
 
 // --- Deskport VNC/RFB Ticket Broker API (/api/vnc/*) ---

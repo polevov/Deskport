@@ -453,3 +453,26 @@ export interface ActivitySessionsPageResponse {
   hasMore: boolean;
 }
 
+export type DownloadPlatform = 'windows' | 'ubuntu' | 'opensuse';
+
+export interface PublicDownloadItem {
+  platform: DownloadPlatform;
+  kind: 'agent' | 'viewer';
+  arch: 'x64' | 'x32' | 'other';
+  format: string;
+  recommended: boolean;
+  version: string;
+  filename: string;
+  sizeBytes: number;
+  updatedAt: string;
+  downloadUrl: string;
+}
+
+export interface PublicDownloadsResponse {
+  ok: boolean;
+  available: boolean;
+  items: PublicDownloadItem[];
+  checksumsUrl: string | null;
+}
+
+
