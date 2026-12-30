@@ -23,8 +23,9 @@ import (
 )
 
 var (
-	Version          = "2.0.0"
-	DefaultServerURL = "https://deskport.corp.local"
+	Version                   = "2.0.0"
+	DefaultServerURL          = "https://deskport.corp.local"
+	DefaultInsecureSkipVerify = "false"
 )
 
 type Peer struct {
@@ -310,7 +311,12 @@ func main() {
 	listFlag := flag.Bool("list", false, "Показать разрешённые рабочие станции (CLI-режим)")
 	searchQuery := flag.String("search", "", "Поиск по ФИО, IP-адресу, имени хоста или инвентарному номеру (CLI-режим)")
 	connectID := flag.String("connect", "", "Проверить прямое TLS 1.3 + тикет + RFB 3.8 подключение по ID (CLI-тест)")
-	insecure := flag.Bool("insecure", false, "Пропустить проверку CA-сертификата API (для стенда)")
+	defaultInsecure := false
+	switch strings.ToLower(strings.TrimSpace(DefaultInsecureSkipVerify)) {
+	case "1", "true", "yes", "on":
+		defaultInsecure = true
+	}
+	insecure := flag.Bool("insecure", defaultInsecure, "Пропустить проверку CA-сертификата API (для стенда)")
 	guiFlag := flag.Bool("gui", false, "Запустить графический интерфейс просмотрщика (по умолчанию при запуске без CLI-флагов)")
 	cliFlag := flag.Bool("cli", false, "Принудительно использовать консольный режим")
 	installMenu := flag.Bool("install-menu", false, "Добавить ярлык «Дескпорт» в меню «Интернет» (~/.local/share/applications)")

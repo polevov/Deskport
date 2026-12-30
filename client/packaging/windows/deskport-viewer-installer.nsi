@@ -24,6 +24,9 @@
 !ifndef DEFAULT_SERVER_URL
   !define DEFAULT_SERVER_URL "https://deskport.corp.local"
 !endif
+!ifndef DEFAULT_INSECURE_FLAG
+  !define DEFAULT_INSECURE_FLAG "0"
+!endif
 !ifndef BINARY_FILE
   !define BINARY_FILE "deskport-vnc-viewer.exe"
 !endif
@@ -124,7 +127,7 @@ Function .onInit
   SetShellVarContext all
 
   StrCpy $DpServerUrl "${DEFAULT_SERVER_URL}"
-  StrCpy $DpInsecureFlag "0"
+  StrCpy $DpInsecureFlag "${DEFAULT_INSECURE_FLAG}"
   StrCpy $DpCreateDesktop "1"
   StrCpy $DpCreateStartMenu "1"
   StrCpy $DpLoadedExisting "0"

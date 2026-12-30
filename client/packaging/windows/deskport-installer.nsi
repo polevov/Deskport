@@ -30,6 +30,9 @@
 !ifndef DEFAULT_GROUP_CODE
   !define DEFAULT_GROUP_CODE ""
 !endif
+!ifndef DEFAULT_INSECURE_FLAG
+  !define DEFAULT_INSECURE_FLAG "0"
+!endif
 !ifndef CONFIG_EXAMPLE_FILE
   !define CONFIG_EXAMPLE_FILE "../config.example.json"
 !endif
@@ -224,7 +227,7 @@ Function .onInit
   StrCpy $DpServerUrl "${DEFAULT_SERVER_URL}"
   StrCpy $DpGroupCode "${DEFAULT_GROUP_CODE}"
   StrCpy $DpVncPort "${DEFAULT_VNC_PORT}"
-  StrCpy $DpInsecureFlag "0"
+  StrCpy $DpInsecureFlag "${DEFAULT_INSECURE_FLAG}"
   StrCpy $DpLoadedExisting "0"
   StrCpy $DpCheckCode ""
   StrCpy $DpCheckOutput ""

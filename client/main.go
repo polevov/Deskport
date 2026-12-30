@@ -42,11 +42,17 @@ import (
 
 // Значения, задаваемые при сборке через -ldflags в Docker.
 var (
-	Version          = "2.0.0"
-	BuildDate        = "dev"
-	DefaultServerURL = "https://deskport.corp.local"
-	DefaultVNCPort   = "5950"
-	DefaultGroupCode = ""
+	Version                   = "2.0.0"
+	BuildDate                 = "dev"
+	DefaultServerURL          = "https://deskport.corp.local"
+	DefaultVNCPort            = "5950"
+	DefaultGroupCode          = ""
+	DefaultTags               = "workstation"
+	DefaultHeartbeatInterval  = "60"
+	DefaultCACertPath         = ""
+	DefaultInsecureSkipVerify = "false"
+	DefaultSilentMode         = "true"
+	DefaultAdminPasswordHash  = ""
 )
 
 const rfbVersion = "RFB 003.008\n"
@@ -145,13 +151,30 @@ func defaultConfigPath() string {
 	return "/etc/deskport/agent.json"
 }
 
-func defaultVNCPortInt() int {
-	var p int
-	_, _ = fmt.Sscanf(DefaultVNCPort, "%d", &p)
-	if p < 1 || p > 65535 {
-		return 5950
+func parseBuildBool(raw string, fallback bool) bool {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "1", "true", "yes", "on":
+		return true
+	case "0", "false", "no", "off":
+		return false
+	default:
+		return fallback
 	}
-	return p
+}
+
+func parseBuildInt(raw string, minVal, maxVal, fallback int) int {
+	var v int
+	if _, err := fmt.Sscanf(strings.TrimSpace(raw), "%d", &v); err != nil {
+		return fallback
+	}
+	if v < minVal || (maxVal > 0 && v > maxVal) {
+		return fallback
+	}
+	return v
+}
+
+func defaultVNCPortInt() int {
+	return parseBuildInt(DefaultVNCPort, 1, 65535, 5950)
 }
 
 func archLabel() string {
@@ -302,13 +325,17 @@ func loadOrCreateDeviceID(idPath string) (string, error) {
 
 func loadConfig(path string) (AgentConfig, error) {
 	cfg := AgentConfig{
-		ServerURL:          DefaultServerURL,
-		GroupCode:          DefaultGroupCode,
-		VNCPort:            defaultVNCPortInt(),
-		SilentMode:         true,
-		IncomingOnly:       true,
-		TLSEnabled:         true,
-		HeartbeatIntervalS: 60,
+		ServerURL:                 strings.TrimSpace(DefaultServerURL),
+		GroupCode:                 strings.TrimSpace(DefaultGroupCode),
+		VNCPort:                   defaultVNCPortInt(),
+		SilentMode:                parseBuildBool(DefaultSilentMode, true),
+		IncomingOnly:              true,
+		TLSEnabled:                true,
+		AdminSettingsPasswordHash: strings.TrimSpace(DefaultAdminPasswordHash),
+		Tags:                      strings.TrimSpace(DefaultTags),
+		HeartbeatIntervalS:        parseBuildInt(DefaultHeartbeatInterval, 10, 86400, 60),
+		CACertPath:                strings.TrimSpace(DefaultCACertPath),
+		InsecureSkipVerify:        parseBuildBool(DefaultInsecureSkipVerify, false),
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {

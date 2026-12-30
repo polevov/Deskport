@@ -7,10 +7,19 @@ services:
     environment:
       # Версия клиентских пакетов
       VERSION: ${VERSION:-2.0.0}
-      # Значения по умолчанию, вшиваемые в бинарник (переопределяются agent.json)
+      # Значения по умолчанию, вшиваемые в бинарники и шаблон agent.example.json
+      # (при установке/запуске переопределяются agent.json или флагами CLI)
       DEFAULT_SERVER_URL: ${DEFAULT_SERVER_URL:-https://deskport.corp.local}
       DEFAULT_VNC_PORT: ${DEFAULT_VNC_PORT:-5950}
       DEFAULT_GROUP_CODE: ${DEFAULT_GROUP_CODE:-}
+      DEFAULT_TAGS: ${DEFAULT_TAGS:-workstation}
+      DEFAULT_HEARTBEAT_INTERVAL: ${DEFAULT_HEARTBEAT_INTERVAL:-60}
+      DEFAULT_CA_CERT_PATH: ${DEFAULT_CA_CERT_PATH:-}
+      DEFAULT_INSECURE_SKIP_VERIFY: ${DEFAULT_INSECURE_SKIP_VERIFY:-false}
+      DEFAULT_SILENT_MODE: ${DEFAULT_SILENT_MODE:-true}
+      # Необязательный SHA-256 хэш пароля локальных настроек агента:
+      # printf 'deskport-agent-settings-v1:%s' 'ПАРОЛЬ' | sha256sum | awk '{print $1}'
+      DEFAULT_ADMIN_PASSWORD_HASH: ${DEFAULT_ADMIN_PASSWORD_HASH:-}
       # Цели сборки: all или список через пробел:
       # windows-x64 windows-x32 ubuntu-x64 ubuntu-x32 opensuse-x64 opensuse-x32
       TARGETS: ${TARGETS:-all}

@@ -6,8 +6,45 @@ BUILD_DATE="${BUILD_DATE:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}"
 DEFAULT_SERVER_URL="${DEFAULT_SERVER_URL:-https://deskport.corp.local}"
 DEFAULT_VNC_PORT="${DEFAULT_VNC_PORT:-5950}"
 DEFAULT_GROUP_CODE="${DEFAULT_GROUP_CODE:-}"
+DEFAULT_TAGS="${DEFAULT_TAGS:-workstation}"
+DEFAULT_HEARTBEAT_INTERVAL="${DEFAULT_HEARTBEAT_INTERVAL:-60}"
+DEFAULT_CA_CERT_PATH="${DEFAULT_CA_CERT_PATH:-}"
+DEFAULT_INSECURE_SKIP_VERIFY="${DEFAULT_INSECURE_SKIP_VERIFY:-false}"
+DEFAULT_SILENT_MODE="${DEFAULT_SILENT_MODE:-true}"
+DEFAULT_ADMIN_PASSWORD_HASH="${DEFAULT_ADMIN_PASSWORD_HASH:-}"
 TARGETS="${TARGETS:-all}"
 OUT_DIR="${OUT_DIR:-/out}"
+
+parse_bool() {
+  case "$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')" in
+    1|true|yes|on) printf 'true' ;;
+    *) printf 'false' ;;
+  esac
+}
+
+json_escape() {
+  printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/\t/\\t/g' -e 's/\r/\\r/g' | tr '\n' ' '
+}
+
+ld_escape() {
+  printf '%s' "$1" | tr -d "'" | tr '\r\n' '  '
+}
+
+if ! printf '%s' "${DEFAULT_VNC_PORT}" | grep -Eq '^[0-9]+$' || [ "${DEFAULT_VNC_PORT}" -lt 1 ] || [ "${DEFAULT_VNC_PORT}" -gt 65535 ]; then
+  echo "ПРЕДУПРЕЖДЕНИЕ: некорректный DEFAULT_VNC_PORT='${DEFAULT_VNC_PORT}', используется 5950" >&2
+  DEFAULT_VNC_PORT="5950"
+fi
+if ! printf '%s' "${DEFAULT_HEARTBEAT_INTERVAL}" | grep -Eq '^[0-9]+$' || [ "${DEFAULT_HEARTBEAT_INTERVAL}" -lt 10 ]; then
+  echo "ПРЕДУПРЕЖДЕНИЕ: некорректный DEFAULT_HEARTBEAT_INTERVAL='${DEFAULT_HEARTBEAT_INTERVAL}', используется 60" >&2
+  DEFAULT_HEARTBEAT_INTERVAL="60"
+fi
+
+INSECURE_BOOL="$(parse_bool "${DEFAULT_INSECURE_SKIP_VERIFY}")"
+SILENT_BOOL="$(parse_bool "${DEFAULT_SILENT_MODE}")"
+INSECURE_NUM="0"
+if [ "${INSECURE_BOOL}" = "true" ]; then
+  INSECURE_NUM="1"
+fi
 
 SRC_DIR="/src"
 WORK_DIR="/tmp/deskport-build"
@@ -16,15 +53,22 @@ rm -rf "${WORK_DIR}"
 mkdir -p "${WORK_DIR}/bin" "${OUT_DIR}/windows" "${OUT_DIR}/ubuntu" "${OUT_DIR}/opensuse"
 
 AGENT_LDFLAGS="-s -w \
-  -X 'main.Version=${VERSION}' \
-  -X 'main.BuildDate=${BUILD_DATE}' \
-  -X 'main.DefaultServerURL=${DEFAULT_SERVER_URL}' \
-  -X 'main.DefaultVNCPort=${DEFAULT_VNC_PORT}' \
-  -X 'main.DefaultGroupCode=${DEFAULT_GROUP_CODE}'"
+  -X 'main.Version=$(ld_escape "${VERSION}")' \
+  -X 'main.BuildDate=$(ld_escape "${BUILD_DATE}")' \
+  -X 'main.DefaultServerURL=$(ld_escape "${DEFAULT_SERVER_URL}")' \
+  -X 'main.DefaultVNCPort=$(ld_escape "${DEFAULT_VNC_PORT}")' \
+  -X 'main.DefaultGroupCode=$(ld_escape "${DEFAULT_GROUP_CODE}")' \
+  -X 'main.DefaultTags=$(ld_escape "${DEFAULT_TAGS}")' \
+  -X 'main.DefaultHeartbeatInterval=$(ld_escape "${DEFAULT_HEARTBEAT_INTERVAL}")' \
+  -X 'main.DefaultCACertPath=$(ld_escape "${DEFAULT_CA_CERT_PATH}")' \
+  -X 'main.DefaultInsecureSkipVerify=${INSECURE_BOOL}' \
+  -X 'main.DefaultSilentMode=${SILENT_BOOL}' \
+  -X 'main.DefaultAdminPasswordHash=$(ld_escape "${DEFAULT_ADMIN_PASSWORD_HASH}")'"
 
 VIEWER_LDFLAGS="-s -w \
-  -X 'main.Version=${VERSION}' \
-  -X 'main.DefaultServerURL=${DEFAULT_SERVER_URL}'"
+  -X 'main.Version=$(ld_escape "${VERSION}")' \
+  -X 'main.DefaultServerURL=$(ld_escape "${DEFAULT_SERVER_URL}")' \
+  -X 'main.DefaultInsecureSkipVerify=${INSECURE_BOOL}'"
 
 VIEWER_WIN_LDFLAGS="-H=windowsgui ${VIEWER_LDFLAGS}"
 
@@ -33,17 +77,17 @@ VIEWER_WIN_LDFLAGS="-H=windowsgui ${VIEWER_LDFLAGS}"
 GENERATED_CONFIG="${WORK_DIR}/agent.example.json"
 cat > "${GENERATED_CONFIG}" <<EOF
 {
-  "serverUrl": "${DEFAULT_SERVER_URL}",
-  "groupCode": "${DEFAULT_GROUP_CODE}",
+  "serverUrl": "$(json_escape "${DEFAULT_SERVER_URL}")",
+  "groupCode": "$(json_escape "${DEFAULT_GROUP_CODE}")",
   "vncPort": ${DEFAULT_VNC_PORT},
-  "silentMode": true,
+  "silentMode": ${SILENT_BOOL},
   "incomingOnly": true,
   "tlsEnabled": true,
-  "adminSettingsPasswordHash": "",
-  "tags": "workstation",
-  "heartbeatIntervalSeconds": 60,
-  "caCertPath": "",
-  "insecureSkipVerify": false
+  "adminSettingsPasswordHash": "$(json_escape "${DEFAULT_ADMIN_PASSWORD_HASH}")",
+  "tags": "$(json_escape "${DEFAULT_TAGS}")",
+  "heartbeatIntervalSeconds": ${DEFAULT_HEARTBEAT_INTERVAL},
+  "caCertPath": "$(json_escape "${DEFAULT_CA_CERT_PATH}")",
+  "insecureSkipVerify": ${INSECURE_BOOL}
 }
 EOF
 
@@ -108,6 +152,7 @@ build_windows() {
       -DDEFAULT_SERVER_URL="${DEFAULT_SERVER_URL}" \
       -DDEFAULT_VNC_PORT="${DEFAULT_VNC_PORT}" \
       -DDEFAULT_GROUP_CODE="${DEFAULT_GROUP_CODE}" \
+      -DDEFAULT_INSECURE_FLAG="${INSECURE_NUM}" \
       -DCONFIG_EXAMPLE_FILE="${GENERATED_CONFIG}" \
       -DBINARY_FILE="${agent_bin}" \
       -DOUT_FILE="${setup_out}" \
@@ -122,6 +167,7 @@ build_windows() {
       -DAPP_VERSION="${VERSION}" \
       -DARCH_LABEL="${label}" \
       -DDEFAULT_SERVER_URL="${DEFAULT_SERVER_URL}" \
+      -DDEFAULT_INSECURE_FLAG="${INSECURE_NUM}" \
       -DBINARY_FILE="${viewer_bin}" \
       -DOUT_FILE="${viewer_setup_out}" \
       packaging/windows/deskport-viewer-installer.nsi
@@ -366,7 +412,16 @@ EOF
 
 echo "================================================================"
 echo " Сборка VNC-агента и просмотрщика Дескпорт v${VERSION}"
-echo " Цели: ${TARGETS} | Порт по умолчанию: ${DEFAULT_VNC_PORT}"
+echo " Цели: ${TARGETS}"
+echo " Сервер: ${DEFAULT_SERVER_URL} | Порт VNC: ${DEFAULT_VNC_PORT}"
+echo " Группа: ${DEFAULT_GROUP_CODE:-<не задана>} | Теги: ${DEFAULT_TAGS:-<пусто>}"
+echo " Heartbeat: ${DEFAULT_HEARTBEAT_INTERVAL} с | Silent: ${SILENT_BOOL} | Insecure TLS: ${INSECURE_BOOL}"
+if [ -n "${DEFAULT_CA_CERT_PATH}" ]; then
+  echo " CA-сертификат: ${DEFAULT_CA_CERT_PATH}"
+fi
+if [ -n "${DEFAULT_ADMIN_PASSWORD_HASH}" ]; then
+  echo " Хэш пароля настроек: <задан>"
+fi
 echo "================================================================"
 
 should_build "windows-x64"  && build_windows amd64 x64

@@ -41,12 +41,24 @@ docker compose -f client/docker-compose.build.yml run --rm --build client-builde
 
 Готовые артефакты сохраняются в `dist-clients/{windows,ubuntu,opensuse}/` и автоматически раздаются сервером со страницы авторизации (установщики и пакеты `*-setup.exe`, `*.deb`, `*.rpm`).
 
-### Выборочная сборка конкретных платформ
+### Значения по умолчанию при сборке (через `.env` или переменные окружения)
+
+Можно скопировать шаблон `client/.env.build.example` в `client/.env` (Docker Compose подхватит его автоматически) либо передать параметры через `--env-file`:
 
 ```bash
-TARGETS="windows-x64 windows-x32" \
+cp client/.env.build.example client/.env.build
+# отредактируйте client/.env.build
+docker compose --env-file client/.env.build -f client/docker-compose.build.yml run --rm --build client-builder
+```
+
+Или напрямую в команде сборки (например, для выборочных платформ):
+
+```bash
+TARGETS="windows-x64 opensuse-x64" \
 VERSION="2.0.0" \
 DEFAULT_SERVER_URL="https://deskport.corp.local" \
+DEFAULT_GROUP_CODE="WS-HQ-LAN" \
+DEFAULT_TAGS="workstation, office" \
 docker compose -f client/docker-compose.build.yml run --rm --build client-builder
 ```
 
@@ -61,6 +73,9 @@ docker run --rm \
   -e DEFAULT_SERVER_URL=https://deskport.corp.local \
   -e DEFAULT_VNC_PORT=5950 \
   -e DEFAULT_GROUP_CODE=WS-HQ-LAN \
+  -e DEFAULT_TAGS="workstation, office" \
+  -e DEFAULT_HEARTBEAT_INTERVAL=60 \
+  -e DEFAULT_INSECURE_SKIP_VERIFY=false \
   -v "$(pwd)/dist-clients:/out" \
   deskport-client-builder:latest
 ```
@@ -71,11 +86,17 @@ docker run --rm \
 | --- | --- | --- |
 | `VERSION` | `2.0.0` | Версия агента, просмотрщика и пакетов |
 | `TARGETS` | `all` | `all` или список через пробел (`windows-x64`, `windows-x32`, `ubuntu-x64`, `ubuntu-x32`, `opensuse-x64`, `opensuse-x32`) |
-| `DEFAULT_SERVER_URL` | `https://deskport.corp.local` | URL консоли Дескпорт, вшиваемый в бинарники |
+| `DEFAULT_SERVER_URL` | `https://deskport.corp.local` | URL консоли Дескпорт, вшиваемый в агент, просмотрщик и установщики |
+| `DEFAULT_GROUP_CODE` | *(пусто)* | Код/ключ группы компьютеров при авторегистрации (вшивается в агент, `agent.example.json` и мастер Windows NSIS) |
 | `DEFAULT_VNC_PORT` | `5950` | TCP-порт TLS 1.3 VNC-агента по умолчанию |
-| `DEFAULT_GROUP_CODE` | *(пусто)* | Код группы компьютеров при авторегистрации (вшивается в бинарники, шаблон `agent.example.json` и мастер Windows NSIS) |
+| `DEFAULT_TAGS` | `workstation` | Теги устройства по умолчанию |
+| `DEFAULT_HEARTBEAT_INTERVAL` | `60` | Интервал heartbeat в секундах (минимум `10`) |
+| `DEFAULT_CA_CERT_PATH` | *(пусто)* | Путь к корневому CA-сертификату (PEM) на клиентской машине |
+| `DEFAULT_INSECURE_SKIP_VERIFY` | `false` | Пропуск проверки TLS-сертификата (`true`/`false`, также предвыбирает флаг в установщиках NSIS и просмотрщике) |
+| `DEFAULT_SILENT_MODE` | `true` | Тихий режим агента по умолчанию (`true`/`false`) |
+| `DEFAULT_ADMIN_PASSWORD_HASH` | *(пусто)* | Готовый SHA-256 хэш пароля локальных настроек агента (генерируется командой `printf 'deskport-agent-settings-v1:%s' 'ПАРОЛЬ' \| sha256sum \| awk '{print $1}'`) |
 
-При сборке `build-all.sh` автоматически генерирует `agent.example.json` из переданных `DEFAULT_SERVER_URL`, `DEFAULT_VNC_PORT` и `DEFAULT_GROUP_CODE`. Вшитые значения всегда можно переопределить при установке, в `agent.json` или флагами CLI без пересборки.
+При сборке `build-all.sh` автоматически генерирует `agent.example.json` со всеми указанными значениями (с экранированием строк для JSON) и вшивает их в бинарники и установщики. Вшитые значения всегда можно переопределить при установке, в `agent.json` или флагами CLI без пересборки.
 
 ---
 
