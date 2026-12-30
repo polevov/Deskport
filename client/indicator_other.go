@@ -19,6 +19,7 @@ from gi.repository import Gtk, Gdk, GLib, Pango
 addr, port, token = sys.argv[1], int(sys.argv[2]), sys.argv[3]
 try:
     sock = socket.create_connection((addr, port), timeout=5)
+    sock.settimeout(None)
 except Exception:
     sys.exit(1)
 
