@@ -82,9 +82,10 @@ type x11Client struct {
 
 	replyBuf  []byte
 	reqBuf    []byte
-	prevFrame []byte
-	prevW     int
-	prevH     int
+	prevFrame  []byte
+	prevW      int
+	prevH      int
+	prevHasDst bool
 
 	monitors      []dpMonitorInfo
 	activeMonitor int // -1 = all monitors (full root screen)
@@ -458,6 +459,8 @@ func handshakeX11(conn net.Conn, display, xauthPath, authName string, authData [
 	c.initXFixesLocked()
 	if c.isLocalUnix {
 		c.initShmLocked()
+	} else {
+		log.Printf("x11-shm: отключён (не локальный unix-сокет X11: display=%s)", display)
 	}
 	if len(c.monitors) == 0 {
 		c.monitors = []dpMonitorInfo{
@@ -583,6 +586,7 @@ func (c *x11Client) nextXIDLocked() uint32 {
 func (c *x11Client) initShmLocked() {
 	ok, major := c.queryExtensionLocked("MIT-SHM")
 	if !ok {
+		log.Printf("x11-shm: расширение MIT-SHM недоступно на X-сервере, используется GetImage")
 		return
 	}
 	var req [4]byte
@@ -1178,20 +1182,6 @@ func maskShiftBits(mask uint32) (shift uint, maxVal uint32) {
 	return shift, mask
 }
 
-func normalizeAlphaFF(buf []byte) {
-	i := 0
-	n := len(buf)
-	for ; i+16 <= n; i += 16 {
-		buf[i+3] = 0xFF
-		buf[i+7] = 0xFF
-		buf[i+11] = 0xFF
-		buf[i+15] = 0xFF
-	}
-	for ; i+3 < n; i += 4 {
-		buf[i+3] = 0xFF
-	}
-}
-
 func (c *x11Client) convertImageToBGRA(src, dst []byte, w, h, srcStride int, fastBGRX bool) {
 	dstStride := w * 4
 	bytesPerPx := c.bpp / 8
@@ -1202,7 +1192,6 @@ func (c *x11Client) convertImageToBGRA(src, dst []byte, w, h, srcStride int, fas
 	if fastBGRX && srcStride == dstStride {
 		need := dstStride * h
 		copy(dst[:need], src[:need])
-		normalizeAlphaFF(dst[:need])
 		return
 	}
 	for ry := 0; ry < h; ry++ {
@@ -1210,7 +1199,6 @@ func (c *x11Client) convertImageToBGRA(src, dst []byte, w, h, srcStride int, fas
 		dRow := dst[ry*dstStride : ry*dstStride+dstStride]
 		if fastBGRX {
 			copy(dRow, sRow)
-			normalizeAlphaFF(dRow)
 			continue
 		}
 		for rx := 0; rx < w; rx++ {
@@ -1334,8 +1322,10 @@ func (c *x11Client) captureFrame(dst []byte, comparePrev bool) ([]byte, int, int
 	}
 
 	total := w * h * 4
+	reusedDst := comparePrev && c.prevHasDst && len(dst) == total && c.prevW == w && c.prevH == h
 	if cap(dst) < total {
 		dst = make([]byte, total)
+		reusedDst = false
 	} else {
 		dst = dst[:total]
 	}
@@ -1351,6 +1341,63 @@ func (c *x11Client) captureFrame(dst []byte, comparePrev bool) ([]byte, int, int
 		c.visual.redMask == 0x00FF0000 &&
 		c.visual.greenMask == 0x0000FF00 &&
 		c.visual.blueMask == 0x000000FF
+
+	syncDiff := func(src []byte, copyChangedToDst bool) bool {
+		if !comparePrev {
+			if copyChangedToDst {
+				copy(dst, src)
+			}
+			c.prevHasDst = false
+			return false
+		}
+		if len(c.prevFrame) == total && c.prevW == w && c.prevH == h {
+			if copyChangedToDst && reusedDst {
+				anyChanged := false
+				for off := 0; off < total; off += dstStride {
+					end := off + dstStride
+					sRow := src[off:end]
+					pRow := c.prevFrame[off:end]
+					if bytes.Equal(sRow, pRow) {
+						continue
+					}
+					anyChanged = true
+					copy(pRow, sRow)
+					copy(dst[off:end], sRow)
+				}
+				c.prevHasDst = true
+				return !anyChanged
+			}
+			if bytes.Equal(src, c.prevFrame) {
+				c.prevHasDst = reusedDst
+				return true
+			}
+			if copyChangedToDst {
+				copy(dst, src)
+			}
+			for off := 0; off < total; off += dstStride {
+				end := off + dstStride
+				sRow := src[off:end]
+				pRow := c.prevFrame[off:end]
+				if !bytes.Equal(sRow, pRow) {
+					copy(pRow, sRow)
+				}
+			}
+			c.prevHasDst = true
+			return false
+		}
+		if copyChangedToDst {
+			copy(dst, src)
+		}
+		if cap(c.prevFrame) < total {
+			c.prevFrame = make([]byte, total)
+		} else {
+			c.prevFrame = c.prevFrame[:total]
+		}
+		copy(c.prevFrame, src)
+		c.prevW, c.prevH = w, h
+		c.prevHasDst = true
+		return false
+	}
 
 	// 1. Быстрый путь MIT-SHM: один запрос ShmGetImage прямо в общую память (без пересылки 8–33 МБ по сокету).
 	shmNeed := srcStride * h
@@ -1379,38 +1426,14 @@ func (c *x11Client) captureFrame(dst []byte, comparePrev bool) ([]byte, int, int
 		if err == nil {
 			if fastBGRX && srcStride == dstStride {
 				buf := c.shmData[:total]
-				normalizeAlphaFF(buf)
 				c.drawCursorOverlayLocked(buf, x0, y0, w, h)
-				if comparePrev && len(c.prevFrame) == total && c.prevW == w && c.prevH == h && bytes.Equal(buf, c.prevFrame) {
-					return dst, w, h, true, nil
-				}
-				copy(dst, buf)
-				if comparePrev {
-					if cap(c.prevFrame) < total {
-						c.prevFrame = make([]byte, total)
-					} else {
-						c.prevFrame = c.prevFrame[:total]
-					}
-					copy(c.prevFrame, buf)
-					c.prevW, c.prevH = w, h
-				}
-				return dst, w, h, false, nil
+				unchanged := syncDiff(buf, true)
+				return dst, w, h, unchanged, nil
 			}
 			c.convertImageToBGRA(c.shmData[:shmNeed], dst, w, h, srcStride, fastBGRX)
 			c.drawCursorOverlayLocked(dst, x0, y0, w, h)
-			if comparePrev {
-				if len(c.prevFrame) == total && c.prevW == w && c.prevH == h && bytes.Equal(dst, c.prevFrame) {
-					return dst, w, h, true, nil
-				}
-				if cap(c.prevFrame) < total {
-					c.prevFrame = make([]byte, total)
-				} else {
-					c.prevFrame = c.prevFrame[:total]
-				}
-				copy(c.prevFrame, dst)
-				c.prevW, c.prevH = w, h
-			}
-			return dst, w, h, false, nil
+			unchanged := syncDiff(dst, false)
+			return dst, w, h, unchanged, nil
 		}
 		var pe *x11ProtocolError
 		if errors.As(err, &pe) && (pe.code == 10 || pe.code == 17 || pe.code >= 128) {
@@ -1489,24 +1512,10 @@ func (c *x11Client) captureFrame(dst []byte, comparePrev bool) ([]byte, int, int
 		}
 		c.convertImageToBGRA(extra[:need], dst[st.rowOff*dstStride:], w, st.rows, srcStride, fastBGRX)
 	}
-	if directRead {
-		normalizeAlphaFF(dst[:total])
-	}
 
 	c.drawCursorOverlayLocked(dst, x0, y0, w, h)
-	if comparePrev {
-		if len(c.prevFrame) == total && c.prevW == w && c.prevH == h && bytes.Equal(dst, c.prevFrame) {
-			return dst, w, h, true, nil
-		}
-		if cap(c.prevFrame) < total {
-			c.prevFrame = make([]byte, total)
-		} else {
-			c.prevFrame = c.prevFrame[:total]
-		}
-		copy(c.prevFrame, dst)
-		c.prevW, c.prevH = w, h
-	}
-	return dst, w, h, false, nil
+	unchanged := syncDiff(dst, false)
+	return dst, w, h, unchanged, nil
 }
 
 func (c *x11Client) sendFakeInputLocked(evType, detail byte, rootX, rootY int) error {

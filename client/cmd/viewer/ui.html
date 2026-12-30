@@ -2391,8 +2391,11 @@
         else if (phase === 'rect_jpeg') {
           if (q.len < curRect.jpegLen) return;
           const jpg = q.read(curRect.jpegLen).slice(); const r = curRect;
+          const bmpPromise = createImageBitmap(new Blob([jpg], { type: 'image/jpeg' })).catch(() => null);
           sess.drawChain = sess.drawChain.then(async () => {
-            try { const bmp = await createImageBitmap(new Blob([jpg], { type: 'image/jpeg' })); ctx.drawImage(bmp, r.x, r.y, r.w, r.h); bmp.close(); } catch (_) {}
+            const bmp = await bmpPromise;
+            if (!bmp) return;
+            try { ctx.drawImage(bmp, r.x, r.y, r.w, r.h); } finally { bmp.close(); }
           });
           rectsLeft--; if (rectsLeft === 0) { finishUpdate(); phase = 'running'; } else phase = 'rect_hdr';
         }
@@ -2400,11 +2403,12 @@
         else if (phase === 'rect_zlib') {
           if (q.len < curRect.zlibLen) return;
           const zBytes = q.read(curRect.zlibLen).slice(); const r = curRect;
+          const rawPromise = new Response(new Blob([zBytes]).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer().catch(() => null);
           sess.drawChain = sess.drawChain.then(async () => {
             try {
-              const rawBuf = await new Response(new Blob([zBytes]).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer();
+              const rawBuf = await rawPromise;
               const need = r.w * r.h * 4;
-              if (rawBuf.byteLength >= need) {
+              if (rawBuf && rawBuf.byteLength >= need) {
                 const copy = new Uint8ClampedArray(rawBuf, 0, need);
                 for (let i = 3; i < need; i += 4) copy[i] = 255;
                 ctx.putImageData(new ImageData(copy, r.w, r.h), r.x, r.y);

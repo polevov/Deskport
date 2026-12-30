@@ -1002,26 +1002,76 @@ func encodeRectPixels(srcBGRA []byte, srcW, x0, y0, rectW, rectH int, pf rfbPixe
 	return dst
 }
 
-func encodeRectJPEG(srcBGRA []byte, srcW, x0, y0, rectW, rectH, quality int, img *image.RGBA, buf *bytes.Buffer) (*image.RGBA, []byte, error) {
+func encodeRectJPEG(srcBGRA []byte, srcW, x0, y0, rectW, rectH, quality int, img *image.YCbCr, buf *bytes.Buffer) (*image.YCbCr, []byte, error) {
 	if quality < 20 {
 		quality = 20
 	} else if quality > 95 {
 		quality = 95
 	}
-	if img == nil || img.Bounds().Dx() != rectW || img.Bounds().Dy() != rectH {
-		img = image.NewRGBA(image.Rect(0, 0, rectW, rectH))
+	if rectW <= 0 || rectH <= 0 {
+		return img, nil, nil
 	}
-	pix := img.Pix
-	for row := 0; row < rectH; row++ {
-		sOff := ((y0+row)*srcW + x0) * 4
-		dOff := row * img.Stride
-		for x := 0; x < rectW; x++ {
-			pix[dOff+0] = srcBGRA[sOff+2] // R
-			pix[dOff+1] = srcBGRA[sOff+1] // G
-			pix[dOff+2] = srcBGRA[sOff+0] // B
-			pix[dOff+3] = 0xFF
-			sOff += 4
-			dOff += 4
+	if img == nil || img.Rect.Dx() != rectW || img.Rect.Dy() != rectH || img.SubsampleRatio != image.YCbCrSubsampleRatio420 {
+		img = image.NewYCbCr(image.Rect(0, 0, rectW, rectH), image.YCbCrSubsampleRatio420)
+	}
+	yPlane := img.Y
+	cbPlane := img.Cb
+	crPlane := img.Cr
+	yStride := img.YStride
+	cStride := img.CStride
+	srcStride := srcW * 4
+	xByteOff := x0 * 4
+
+	for row := 0; row < rectH; row += 2 {
+		r1 := row + 1
+		if r1 >= rectH {
+			r1 = row
+		}
+		sRow0 := (y0+row)*srcStride + xByteOff
+		sRow1 := (y0+r1)*srcStride + xByteOff
+		yRow0 := row * yStride
+		yRow1 := r1 * yStride
+		cRow := (row >> 1) * cStride
+
+		for x := 0; x < rectW; x += 2 {
+			x1 := x + 1
+			if x1 >= rectW {
+				x1 = x
+			}
+			p00 := sRow0 + x*4
+			p01 := sRow0 + x1*4
+			p10 := sRow1 + x*4
+			p11 := sRow1 + x1*4
+
+			b00, g00, r00 := int32(srcBGRA[p00]), int32(srcBGRA[p00+1]), int32(srcBGRA[p00+2])
+			b01, g01, r01 := int32(srcBGRA[p01]), int32(srcBGRA[p01+1]), int32(srcBGRA[p01+2])
+			b10, g10, r10 := int32(srcBGRA[p10]), int32(srcBGRA[p10+1]), int32(srcBGRA[p10+2])
+			b11, g11, r11 := int32(srcBGRA[p11]), int32(srcBGRA[p11+1]), int32(srcBGRA[p11+2])
+
+			yPlane[yRow0+x] = byte((19595*r00 + 38470*g00 + 7471*b00 + 1<<15) >> 16)
+			yPlane[yRow0+x1] = byte((19595*r01 + 38470*g01 + 7471*b01 + 1<<15) >> 16)
+			yPlane[yRow1+x] = byte((19595*r10 + 38470*g10 + 7471*b10 + 1<<15) >> 16)
+			yPlane[yRow1+x1] = byte((19595*r11 + 38470*g11 + 7471*b11 + 1<<15) >> 16)
+
+			rAvg := (r00 + r01 + r10 + r11 + 2) >> 2
+			gAvg := (g00 + g01 + g10 + g11 + 2) >> 2
+			bAvg := (b00 + b01 + b10 + b11 + 2) >> 2
+
+			cb := (-11056*rAvg - 21712*gAvg + 32768*bAvg + 257<<15) >> 16
+			if cb < 0 {
+				cb = 0
+			} else if cb > 255 {
+				cb = 255
+			}
+			cr := (32768*rAvg - 27440*gAvg - 5328*bAvg + 257<<15) >> 16
+			if cr < 0 {
+				cr = 0
+			} else if cr > 255 {
+				cr = 255
+			}
+			cx := x >> 1
+			cbPlane[cRow+cx] = byte(cb)
+			crPlane[cRow+cx] = byte(cr)
 		}
 	}
 	buf.Reset()
@@ -1367,7 +1417,8 @@ func handleVNCConnection(
 			curFrame      []byte
 			prevFrame     []byte
 			encBuf        []byte
-			jpgImg        *image.RGBA
+			frameOutBuf   []byte
+			jpgImg        *image.YCbCr
 			jpgBuf        bytes.Buffer
 			zStreamBuf    bytes.Buffer
 			zStream       *zlib.Writer
@@ -1381,6 +1432,7 @@ func handleVNCConnection(
 			lastFullSend  time.Time
 			lastFastSend  time.Time
 			lastChangeAt  = time.Now()
+			lastSlowLogAt time.Time
 			lastCursorX   int
 			lastCursorY   int
 			hasLastCur    bool
@@ -1505,11 +1557,13 @@ func handleVNCConnection(
 					unchanged bool
 					capErr    error
 				)
+				capStart := time.Now()
 				if hasDiffDesk {
 					frame, w, h, unchanged, capErr = diffDesk.CaptureBGRADiff(curFrame)
 				} else {
 					frame, w, h, capErr = desktop.CaptureBGRA(curFrame)
 				}
+				capDur := time.Since(capStart)
 				if capErr != nil {
 					log.Printf("vnc[%s]: ошибка захвата экрана: %v", conn.RemoteAddr(), capErr)
 					resetWait(250 * time.Millisecond)
@@ -1623,21 +1677,42 @@ func handleVNCConnection(
 					lastCursorX, lastCursorY, hasLastCur = curX, curY, true
 				} else {
 					bandHeight := 64
+					tileW := sendW
 					if wantJPEG || wantZlib {
 						bandHeight = 128
+						if wantFull {
+							tileW = 512
+						} else {
+							tileW = 256
+						}
 					}
-					rects = make([]dirtyRect, 0, (sendH+bandHeight-1)/bandHeight)
+					if tileW < 1 {
+						tileW = sendW
+					}
+					tilesPerBand := (sendW + tileW - 1) / tileW
+					rects = make([]dirtyRect, 0, ((sendH+bandHeight-1)/bandHeight)*tilesPerBand)
 					for y0 := 0; y0 < sendH; y0 += bandHeight {
 						rows := bandHeight
 						if y0+rows > sendH {
 							rows = sendH - y0
 						}
-						if wantFull {
-							rects = append(rects, dirtyRect{x: 0, y: y0, w: sendW, h: rows})
-							continue
-						}
-						if dr, changed := findDirtyRectInBox(curFrame, prevFrame, stride, 0, y0, sendW, rows); changed {
-							rects = append(rects, dr)
+						bandStart := len(rects)
+						for x0 := 0; x0 < sendW; x0 += tileW {
+							tw := tileW
+							if x0+tw > sendW {
+								tw = sendW - x0
+							}
+							if wantFull {
+								rects = append(rects, dirtyRect{x: x0, y: y0, w: tw, h: rows})
+								continue
+							}
+							if dr, changed := findDirtyRectInBox(curFrame, prevFrame, stride, x0, y0, tw, rows); changed {
+								if len(rects) > bandStart && rectsOverlapOrTouch(rects[len(rects)-1], dr) {
+									rects[len(rects)-1] = unionRect(rects[len(rects)-1], dr)
+								} else {
+									rects = append(rects, dr)
+								}
+							}
 						}
 					}
 					if curHasCursor {
@@ -1677,156 +1752,111 @@ func handleVNCConnection(
 
 				lastChangeAt = nowAfterCap
 				writeStart := time.Now()
-				var sentFrameBytes int64
 				frameCodec := "raw"
 
-				var hdr [4]byte
-				hdr[0] = 0 // FramebufferUpdate
-				hdr[1] = 0 // padding
-				binary.BigEndian.PutUint16(hdr[2:4], uint16(len(rects)))
+				frameOutBuf = append(frameOutBuf[:0], 0, 0, byte(len(rects)>>8), byte(len(rects)))
+				var rectHdr [12]byte
+				var lenHdr [4]byte
+				for _, r := range rects {
+					binary.BigEndian.PutUint16(rectHdr[0:2], uint16(r.x))
+					binary.BigEndian.PutUint16(rectHdr[2:4], uint16(r.y))
+					binary.BigEndian.PutUint16(rectHdr[4:6], uint16(r.w))
+					binary.BigEndian.PutUint16(rectHdr[6:8], uint16(r.h))
+					if hasTight && !hasDPJPEG {
+						if rC, gC, bC, isSolid := uniformBGRX(curFrame, stride, r); isSolid {
+							// Tight Solid Fill (0x80): всего 4 байта вместо JPEG/Zlib
+							binary.BigEndian.PutUint32(rectHdr[8:12], uint32(rfbEncTight))
+							frameOutBuf = append(frameOutBuf, rectHdr[:]...)
+							frameOutBuf = append(frameOutBuf, 0x80, rC, gC, bC)
+							frameCodec = "tight-fill"
+							continue
+						}
+					}
 
-				writeMu.Lock()
-				_, wErr := conn.Write(hdr[:])
-				sentFrameBytes += int64(len(hdr))
-				if wErr == nil {
-					var rectHdr [12]byte
-					var lenHdr [4]byte
-					for _, r := range rects {
-						binary.BigEndian.PutUint16(rectHdr[0:2], uint16(r.x))
-						binary.BigEndian.PutUint16(rectHdr[2:4], uint16(r.y))
-						binary.BigEndian.PutUint16(rectHdr[4:6], uint16(r.w))
-						binary.BigEndian.PutUint16(rectHdr[6:8], uint16(r.h))
-						if hasTight && !hasDPJPEG {
-							if rC, gC, bC, isSolid := uniformBGRX(curFrame, stride, r); isSolid {
-								// Tight Solid Fill (0x80): всего 4 байта вместо JPEG/Zlib
+					if wantJPEG {
+						var jpgBytes []byte
+						var jErr error
+						jpgImg, jpgBytes, jErr = encodeRectJPEG(curFrame, w, r.x, r.y, r.w, r.h, effJPEGQ, jpgImg, &jpgBuf)
+						if jErr == nil && len(jpgBytes) > 0 {
+							if hasDPJPEG {
+								binary.BigEndian.PutUint32(rectHdr[8:12], dpEncJPEGWire)
+								binary.BigEndian.PutUint32(lenHdr[:], uint32(len(jpgBytes)))
+								frameOutBuf = append(frameOutBuf, rectHdr[:]...)
+								frameOutBuf = append(frameOutBuf, lenHdr[:]...)
+								frameOutBuf = append(frameOutBuf, jpgBytes...)
+								frameCodec = "jpeg"
+								continue
+							} else if hasTight && len(jpgBytes) <= 0x3FFFFF {
+								// Стандартный RFB Tight (код 7) с JPEG subencoding (0x90) и compact length (1–3 байта)
 								binary.BigEndian.PutUint32(rectHdr[8:12], uint32(rfbEncTight))
-								if _, wErr = conn.Write(rectHdr[:]); wErr != nil {
-									break
-								}
-								fillPkt := [4]byte{0x80, rC, gC, bC}
-								if _, wErr = conn.Write(fillPkt[:]); wErr != nil {
-									break
-								}
-								sentFrameBytes += int64(len(rectHdr) + len(fillPkt))
-								frameCodec = "tight-fill"
+								tHdr := appendTightCompactLen(append(tightHdrBuf[:0], 0x90), len(jpgBytes))
+								frameOutBuf = append(frameOutBuf, rectHdr[:]...)
+								frameOutBuf = append(frameOutBuf, tHdr...)
+								frameOutBuf = append(frameOutBuf, jpgBytes...)
+								frameCodec = "tight-jpeg"
 								continue
 							}
 						}
-
-						if wantJPEG {
-							var jpgBytes []byte
-							var jErr error
-							jpgImg, jpgBytes, jErr = encodeRectJPEG(curFrame, w, r.x, r.y, r.w, r.h, effJPEGQ, jpgImg, &jpgBuf)
-							if jErr == nil && len(jpgBytes) > 0 {
-								if hasDPJPEG {
-									binary.BigEndian.PutUint32(rectHdr[8:12], dpEncJPEGWire)
-									if _, wErr = conn.Write(rectHdr[:]); wErr != nil {
-										break
-									}
-									binary.BigEndian.PutUint32(lenHdr[:], uint32(len(jpgBytes)))
-									if _, wErr = conn.Write(lenHdr[:]); wErr != nil {
-										break
-									}
-									if _, wErr = conn.Write(jpgBytes); wErr != nil {
-										break
-									}
-									sentFrameBytes += int64(len(rectHdr) + len(lenHdr) + len(jpgBytes))
-									frameCodec = "jpeg"
-									continue
-								} else if hasTight && len(jpgBytes) <= 0x3FFFFF {
-									// Стандартный RFB Tight (код 7) с JPEG subencoding (0x90) и compact length (1–3 байта)
-									binary.BigEndian.PutUint32(rectHdr[8:12], uint32(rfbEncTight))
-									if _, wErr = conn.Write(rectHdr[:]); wErr != nil {
-										break
-									}
-									tHdr := appendTightCompactLen(append(tightHdrBuf[:0], 0x90), len(jpgBytes))
-									if _, wErr = conn.Write(tHdr); wErr != nil {
-										break
-									}
-									if _, wErr = conn.Write(jpgBytes); wErr != nil {
-										break
-									}
-									sentFrameBytes += int64(len(rectHdr) + len(tHdr) + len(jpgBytes))
-									frameCodec = "tight-jpeg"
-									continue
-								}
-							}
-						}
-
-						encBuf = encodeRectPixels(curFrame, w, r.x, r.y, r.w, r.h, activePF, encBuf)
-						if activePF.bpp == 32 && (hasDPZlib || hasStdZlib) {
-							if hasDPZlib {
-								zRectBuf.Reset()
-								var zErr error
-								if zRectWriter == nil {
-									zRectWriter, zErr = zlib.NewWriterLevel(&zRectBuf, zlib.BestSpeed)
-								} else {
-									zRectWriter.Reset(&zRectBuf)
-								}
-								if zErr == nil {
-									_, zErr = zRectWriter.Write(encBuf)
-									if cErr := zRectWriter.Close(); zErr == nil {
-										zErr = cErr
-									}
-								}
-								if zErr == nil && zRectBuf.Len() > 0 && zRectBuf.Len() < len(encBuf) {
-									binary.BigEndian.PutUint32(rectHdr[8:12], dpEncZlibWire)
-									if _, wErr = conn.Write(rectHdr[:]); wErr != nil {
-										break
-									}
-									binary.BigEndian.PutUint32(lenHdr[:], uint32(zRectBuf.Len()))
-									if _, wErr = conn.Write(lenHdr[:]); wErr != nil {
-										break
-									}
-									if _, wErr = conn.Write(zRectBuf.Bytes()); wErr != nil {
-										break
-									}
-									sentFrameBytes += int64(len(rectHdr) + len(lenHdr) + zRectBuf.Len())
-									frameCodec = "zlib"
-									continue
-								}
-							} else if hasStdZlib {
-								if zStream == nil {
-									zStream, _ = zlib.NewWriterLevel(&zStreamBuf, zlib.BestSpeed)
-								}
-								if zStream != nil {
-									zStreamBuf.Reset()
-									if _, zErr := zStream.Write(encBuf); zErr != nil {
-										wErr = zErr
-										break
-									}
-									if zErr := zStream.Flush(); zErr != nil {
-										wErr = zErr
-										break
-									}
-									binary.BigEndian.PutUint32(rectHdr[8:12], uint32(rfbEncZlib))
-									if _, wErr = conn.Write(rectHdr[:]); wErr != nil {
-										break
-									}
-									binary.BigEndian.PutUint32(lenHdr[:], uint32(zStreamBuf.Len()))
-									if _, wErr = conn.Write(lenHdr[:]); wErr != nil {
-										break
-									}
-									if _, wErr = conn.Write(zStreamBuf.Bytes()); wErr != nil {
-										break
-									}
-									sentFrameBytes += int64(len(rectHdr) + len(lenHdr) + zStreamBuf.Len())
-									frameCodec = "zlib"
-									continue
-								}
-							}
-						}
-
-						binary.BigEndian.PutUint32(rectHdr[8:12], 0) // Raw encoding
-						if _, wErr = conn.Write(rectHdr[:]); wErr != nil {
-							break
-						}
-						if _, wErr = conn.Write(encBuf); wErr != nil {
-							break
-						}
-						sentFrameBytes += int64(len(rectHdr) + len(encBuf))
 					}
+
+					encBuf = encodeRectPixels(curFrame, w, r.x, r.y, r.w, r.h, activePF, encBuf)
+					if activePF.bpp == 32 && (hasDPZlib || hasStdZlib) {
+						if hasDPZlib {
+							zRectBuf.Reset()
+							var zErr error
+							if zRectWriter == nil {
+								zRectWriter, zErr = zlib.NewWriterLevel(&zRectBuf, zlib.BestSpeed)
+							} else {
+								zRectWriter.Reset(&zRectBuf)
+							}
+							if zErr == nil {
+								_, zErr = zRectWriter.Write(encBuf)
+								if cErr := zRectWriter.Close(); zErr == nil {
+									zErr = cErr
+								}
+							}
+							if zErr == nil && zRectBuf.Len() > 0 && zRectBuf.Len() < len(encBuf) {
+								binary.BigEndian.PutUint32(rectHdr[8:12], dpEncZlibWire)
+								binary.BigEndian.PutUint32(lenHdr[:], uint32(zRectBuf.Len()))
+								frameOutBuf = append(frameOutBuf, rectHdr[:]...)
+								frameOutBuf = append(frameOutBuf, lenHdr[:]...)
+								frameOutBuf = append(frameOutBuf, zRectBuf.Bytes()...)
+								frameCodec = "zlib"
+								continue
+							}
+						} else if hasStdZlib {
+							if zStream == nil {
+								zStream, _ = zlib.NewWriterLevel(&zStreamBuf, zlib.BestSpeed)
+							}
+							if zStream != nil {
+								zStreamBuf.Reset()
+								if _, zErr := zStream.Write(encBuf); zErr != nil {
+									_ = conn.Close()
+									return
+								}
+								if zErr := zStream.Flush(); zErr != nil {
+									_ = conn.Close()
+									return
+								}
+								binary.BigEndian.PutUint32(rectHdr[8:12], uint32(rfbEncZlib))
+								binary.BigEndian.PutUint32(lenHdr[:], uint32(zStreamBuf.Len()))
+								frameOutBuf = append(frameOutBuf, rectHdr[:]...)
+								frameOutBuf = append(frameOutBuf, lenHdr[:]...)
+								frameOutBuf = append(frameOutBuf, zStreamBuf.Bytes()...)
+								frameCodec = "zlib"
+								continue
+							}
+						}
+					}
+
+					binary.BigEndian.PutUint32(rectHdr[8:12], 0) // Raw encoding
+					frameOutBuf = append(frameOutBuf, rectHdr[:]...)
+					frameOutBuf = append(frameOutBuf, encBuf...)
 				}
+
+				sentFrameBytes := int64(len(frameOutBuf))
+				writeMu.Lock()
+				_, wErr := conn.Write(frameOutBuf)
 				writeMu.Unlock()
 				if wErr != nil {
 					_ = conn.Close()
@@ -1834,6 +1864,11 @@ func handleVNCConnection(
 				}
 
 				writeDurMs := float64(time.Since(writeStart).Microseconds()) / 1000.0
+				if capDur > 80*time.Millisecond && time.Since(lastSlowLogAt) >= 10*time.Second {
+					lastSlowLogAt = time.Now()
+					log.Printf("vnc[%s]: медленный кадр capture=%dms encode+write=%.1fms %dx%d codec=%s rects=%d bytes=%d",
+						conn.RemoteAddr(), capDur.Milliseconds(), writeDurMs, sendW, sendH, frameCodec, len(rects), sentFrameBytes)
+				}
 				if smoothWriteMs == 0 {
 					smoothWriteMs = writeDurMs
 				} else {
@@ -2194,6 +2229,7 @@ func startVNCListener(
 	addr := fmt.Sprintf("0.0.0.0:%d", cfg.VNCPort)
 	var (
 		ln          net.Listener
+		tlsCfg      *tls.Config
 		fingerprint string
 		err         error
 	)
@@ -2204,14 +2240,12 @@ func startVNCListener(
 			return "", fmt.Errorf("не удалось инициализировать TLS-сертификат: %w", certErr)
 		}
 		fingerprint = fp
-		tlsCfg := &tls.Config{
+		tlsCfg = &tls.Config{
 			Certificates: []tls.Certificate{cert},
 			MinVersion:   tls.VersionTLS13,
 		}
-		ln, err = tls.Listen("tcp", addr, tlsCfg)
-	} else {
-		ln, err = net.Listen("tcp", addr)
 	}
+	ln, err = net.Listen("tcp", addr)
 	if err != nil {
 		return "", fmt.Errorf("не удалось открыть порт %s: %w", addr, err)
 	}
@@ -2233,6 +2267,12 @@ func startVNCListener(
 					return
 				}
 				continue
+			}
+			if tc, ok := conn.(*net.TCPConn); ok {
+				_ = tc.SetNoDelay(true)
+			}
+			if tlsCfg != nil {
+				conn = tls.Server(conn, tlsCfg)
 			}
 			go handleVNCConnection(ctx, conn, httpClient, cfg)
 		}
