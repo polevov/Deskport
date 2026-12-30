@@ -15,6 +15,10 @@ func runSessionIndicator(_operator string, _canControl bool) int {
 	return 0
 }
 
+func runInputLockedBanner(_aboveIndicator bool) int {
+	return 0
+}
+
 func startSessionIndicator(
 	ctx context.Context,
 	_operator string,
@@ -83,6 +87,68 @@ func startSessionIndicator(
 			}
 		}
 		onDisconnect()
+	}()
+
+	return func() {
+		once.Do(func() {
+			indCancel()
+		})
+	}
+}
+
+func startInputLockedBanner(ctx context.Context, aboveIndicator bool) func() {
+	sess := discoverLinuxSession()
+	if sess.display == "" && sess.waylandDisplay == "" {
+		return func() {}
+	}
+
+	title := "Дескпорт"
+	msg := "Ввод заблокирован"
+	geometry := "-12-12"
+	if aboveIndicator {
+		geometry = "-12-62"
+	}
+
+	indCtx, indCancel := context.WithCancel(ctx)
+	var cmd *exec.Cmd
+	if bin, err := exec.LookPath("zenity"); err == nil {
+		cmd = exec.CommandContext(indCtx, bin,
+			"--info",
+			"--no-wrap",
+			"--title="+title,
+			"--text="+msg,
+		)
+	} else if bin, err := exec.LookPath("kdialog"); err == nil {
+		cmd = exec.CommandContext(indCtx, bin,
+			"--title", title,
+			"--msgbox", msg,
+		)
+	} else if bin, err := exec.LookPath("xmessage"); err == nil {
+		cmd = exec.CommandContext(indCtx, bin,
+			"-buttons", "",
+			"-bg", "#0f172a",
+			"-fg", "#ffffff",
+			"-bd", "#2a3b4b",
+			"-bw", "1",
+			"-title", title,
+			"-geometry", geometry,
+			msg,
+		)
+	} else {
+		indCancel()
+		return func() {}
+	}
+	sess.applyToCmd(cmd)
+
+	if err := cmd.Start(); err != nil {
+		log.Printf("input-lock-banner: не удалось запустить уведомление: %v", err)
+		indCancel()
+		return func() {}
+	}
+
+	var once sync.Once
+	go func() {
+		_ = cmd.Wait()
 	}()
 
 	return func() {

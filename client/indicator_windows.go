@@ -60,6 +60,7 @@ const (
 	indicatorColorBtnRedDown = 0x001C1CB9 // COLORREF BGR for #b91c1c
 	indicatorColorTextWhite  = 0x00FFFFFF
 	indicatorColorDotEmerald = 0x0099D334 // COLORREF BGR for #34d399
+	indicatorColorDotAmber   = 0x000B9EF5 // COLORREF BGR for #f59e0b
 )
 
 type winWndClassExW struct {
@@ -99,6 +100,26 @@ type winDrawItemStruct struct {
 	ItemData   uintptr
 }
 
+type indicatorWinState struct {
+	bg             uintptr
+	border         uintptr
+	btn            uintptr
+	btnDown        uintptr
+	btnFont        uintptr
+	dotHwnd        uintptr
+	dotColor       uintptr
+	showDisconnect bool
+	byUser         bool
+}
+
+type indicatorBarOptions struct {
+	text           string
+	dotColor       uintptr
+	showDisconnect bool
+	baseWidth      int
+	bottomMargin   int
+}
+
 var (
 	procGetModuleHandleW     = modKernel32.NewProc("GetModuleHandleW")
 	procRegisterClassExW     = modUser32.NewProc("RegisterClassExW")
@@ -125,17 +146,11 @@ var (
 	procSetBkMode        = modGdi32.NewProc("SetBkMode")
 	procGetDeviceCaps    = modGdi32.NewProc("GetDeviceCaps")
 
-	indicatorStateMu       sync.Mutex
-	indicatorActiveBg      uintptr
-	indicatorActiveBorder  uintptr
-	indicatorActiveBtn     uintptr
-	indicatorActiveBtnDown uintptr
-	indicatorActiveBtnFont uintptr
-	indicatorActiveDot     uintptr
-	indicatorByUser        bool
-	indicatorWndProcCB     uintptr
-	indicatorRegOnce       sync.Once
-	indicatorClassNameP    *uint16
+	indicatorStateMu    sync.Mutex
+	indicatorWindows    = make(map[uintptr]*indicatorWinState)
+	indicatorWndProcCB  uintptr
+	indicatorRegOnce    sync.Once
+	indicatorClassNameP *uint16
 )
 
 func scaleDPI(px, dpi int) int {
@@ -149,6 +164,13 @@ func scaleDPI(px, dpi int) int {
 	return v
 }
 
+func getIndicatorState(hwnd uintptr) *indicatorWinState {
+	indicatorStateMu.Lock()
+	st := indicatorWindows[hwnd]
+	indicatorStateMu.Unlock()
+	return st
+}
+
 func ensureIndicatorWindowClass(hInst uintptr) error {
 	var regErr error
 	indicatorRegOnce.Do(func() {
@@ -157,10 +179,13 @@ func ensureIndicatorWindowClass(hInst uintptr) error {
 			case winWMEraseBkgnd:
 				var rc winRect
 				if ok, _, _ := procGetClientRect.Call(hwnd, uintptr(unsafe.Pointer(&rc))); ok != 0 {
-					indicatorStateMu.Lock()
-					bg := indicatorActiveBg
-					border := indicatorActiveBorder
-					indicatorStateMu.Unlock()
+					var bg, border uintptr
+					if st := getIndicatorState(hwnd); st != nil {
+						indicatorStateMu.Lock()
+						bg = st.bg
+						border = st.border
+						indicatorStateMu.Unlock()
+					}
 					if bg != 0 {
 						_, _, _ = procFillRect.Call(wParam, uintptr(unsafe.Pointer(&rc)), bg)
 					}
@@ -174,13 +199,16 @@ func ensureIndicatorWindowClass(hInst uintptr) error {
 					dis := (*winDrawItemStruct)(unsafe.Pointer(lParam))
 					if dis.CtlID == indicatorBtnDisconnectID {
 						pressed := (dis.ItemState & winODSSelected) != 0
-						indicatorStateMu.Lock()
-						btnBrush := indicatorActiveBtn
-						if pressed && indicatorActiveBtnDown != 0 {
-							btnBrush = indicatorActiveBtnDown
+						var btnBrush, font uintptr
+						if st := getIndicatorState(hwnd); st != nil {
+							indicatorStateMu.Lock()
+							btnBrush = st.btn
+							if pressed && st.btnDown != 0 {
+								btnBrush = st.btnDown
+							}
+							font = st.btnFont
+							indicatorStateMu.Unlock()
 						}
-						font := indicatorActiveBtnFont
-						indicatorStateMu.Unlock()
 						if btnBrush != 0 {
 							_, _, _ = procFillRect.Call(dis.HDC, uintptr(unsafe.Pointer(&dis.RcItem)), btnBrush)
 						}
@@ -209,22 +237,28 @@ func ensureIndicatorWindowClass(hInst uintptr) error {
 				id := int(wParam & 0xFFFF)
 				notify := int((wParam >> 16) & 0xFFFF)
 				if id == indicatorBtnDisconnectID && notify == winBNClicked {
-					indicatorStateMu.Lock()
-					indicatorByUser = true
-					indicatorStateMu.Unlock()
-					_, _, _ = procDestroyWindow.Call(hwnd)
-					return 0
+					if st := getIndicatorState(hwnd); st != nil && st.showDisconnect {
+						indicatorStateMu.Lock()
+						st.byUser = true
+						indicatorStateMu.Unlock()
+						_, _, _ = procDestroyWindow.Call(hwnd)
+						return 0
+					}
 				}
 			case winWMAppClose:
 				_, _, _ = procDestroyWindow.Call(hwnd)
 				return 0
 			case winWMCtlColorStat:
-				indicatorStateMu.Lock()
-				bg := indicatorActiveBg
-				dotHwnd := indicatorActiveDot
-				indicatorStateMu.Unlock()
-				if lParam == dotHwnd {
-					_, _, _ = procSetTextColor.Call(wParam, indicatorColorDotEmerald)
+				var bg, dotHwnd, dotColor uintptr
+				if st := getIndicatorState(hwnd); st != nil {
+					indicatorStateMu.Lock()
+					bg = st.bg
+					dotHwnd = st.dotHwnd
+					dotColor = st.dotColor
+					indicatorStateMu.Unlock()
+				}
+				if dotHwnd != 0 && lParam == dotHwnd {
+					_, _, _ = procSetTextColor.Call(wParam, dotColor)
 				} else {
 					_, _, _ = procSetTextColor.Call(wParam, indicatorColorTextWhite)
 				}
@@ -237,9 +271,12 @@ func ensureIndicatorWindowClass(hInst uintptr) error {
 				}
 				return r
 			case winWMClose:
-				// Не позволяем случайно скрыть индикатор через Alt+F4 при активной сессии.
+				// Не позволяем случайно скрыть индикатор через Alt+F4 при активном сеансе или блокировке ввода.
 				return 0
 			case winWMDestroy:
+				indicatorStateMu.Lock()
+				delete(indicatorWindows, hwnd)
+				indicatorStateMu.Unlock()
 				_, _, _ = procPostQuitMessage.Call(0)
 				return 0
 			}
@@ -275,13 +312,45 @@ func runSessionIndicator(_operator string, canControl bool) int {
 }
 
 func runSessionIndicatorWithContext(ctx context.Context, canControl bool) int {
+	statusText := "Удалённый просмотр"
+	if canControl {
+		statusText = "Удалённое управление"
+	}
+	return runIndicatorBar(ctx, indicatorBarOptions{
+		text:           statusText,
+		dotColor:       indicatorColorDotEmerald,
+		showDisconnect: true,
+		baseWidth:      312,
+		bottomMargin:   12,
+	})
+}
+
+func runInputLockedBanner(aboveIndicator bool) int {
+	return runInputLockedBannerWithContext(context.Background(), aboveIndicator)
+}
+
+func runInputLockedBannerWithContext(ctx context.Context, aboveIndicator bool) int {
+	bottomMargin := 12
+	if aboveIndicator {
+		bottomMargin = 62 // 12 (отступ индикатора) + 42 (высота индикатора) + 8 (зазор)
+	}
+	return runIndicatorBar(ctx, indicatorBarOptions{
+		text:           "Ввод заблокирован",
+		dotColor:       indicatorColorDotAmber,
+		showDisconnect: false,
+		baseWidth:      208,
+		bottomMargin:   bottomMargin,
+	})
+}
+
+func runIndicatorBar(ctx context.Context, opts indicatorBarOptions) int {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 
 	_, _, _ = procSetProcessDPIAware.Call()
 	hInst, _, _ := procGetModuleHandleW.Call(0)
 	if err := ensureIndicatorWindowClass(hInst); err != nil {
-		log.Printf("session-indicator: %v", err)
+		log.Printf("indicator: %v", err)
 		return 0
 	}
 
@@ -295,8 +364,11 @@ func runSessionIndicatorWithContext(ctx context.Context, canControl bool) int {
 
 	bgBrush, _, _ := procCreateSolidBrush.Call(indicatorColorBg)
 	borderBrush, _, _ := procCreateSolidBrush.Call(indicatorColorBorder)
-	btnBrush, _, _ := procCreateSolidBrush.Call(indicatorColorBtnRed)
-	btnDownBrush, _, _ := procCreateSolidBrush.Call(indicatorColorBtnRedDown)
+	var btnBrush, btnDownBrush uintptr
+	if opts.showDisconnect {
+		btnBrush, _, _ = procCreateSolidBrush.Call(indicatorColorBtnRed)
+		btnDownBrush, _, _ = procCreateSolidBrush.Call(indicatorColorBtnRedDown)
+	}
 	defer func() {
 		for _, b := range []uintptr{bgBrush, borderBrush, btnBrush, btnDownBrush} {
 			if b != 0 {
@@ -313,12 +385,15 @@ func runSessionIndicatorWithContext(ctx context.Context, canControl bool) int {
 		winDefaultCharset, 0, 0, winClearTypeQuality, 0,
 		uintptr(unsafe.Pointer(fontNamePtr)),
 	)
-	btnFont, _, _ := procCreateFontW.Call(
-		uintptr(fontHeight), 0, 0, 0,
-		winFWNormal, 0, 0, 0,
-		winDefaultCharset, 0, 0, winClearTypeQuality, 0,
-		uintptr(unsafe.Pointer(fontNamePtr)),
-	)
+	var btnFont uintptr
+	if opts.showDisconnect {
+		btnFont, _, _ = procCreateFontW.Call(
+			uintptr(fontHeight), 0, 0, 0,
+			winFWNormal, 0, 0, 0,
+			winDefaultCharset, 0, 0, winClearTypeQuality, 0,
+			uintptr(unsafe.Pointer(fontNamePtr)),
+		)
+	}
 	defer func() {
 		if textFont != 0 {
 			_, _, _ = procDeleteObject.Call(textFont)
@@ -333,10 +408,10 @@ func runSessionIndicatorWithContext(ctx context.Context, canControl bool) int {
 		wa = winRect{Left: 0, Top: 0, Right: 1280, Bottom: 720}
 	}
 
-	winW := scaleDPI(312, dpi)
+	winW := scaleDPI(opts.baseWidth, dpi)
 	winH := scaleDPI(42, dpi)
 	posX := int(wa.Right) - winW - scaleDPI(12, dpi)
-	posY := int(wa.Bottom) - winH - scaleDPI(12, dpi)
+	posY := int(wa.Bottom) - winH - scaleDPI(opts.bottomMargin, dpi)
 	if posX < int(wa.Left) {
 		posX = int(wa.Left) + scaleDPI(8, dpi)
 	}
@@ -344,15 +419,15 @@ func runSessionIndicatorWithContext(ctx context.Context, canControl bool) int {
 		posY = int(wa.Top) + scaleDPI(8, dpi)
 	}
 
-	indicatorStateMu.Lock()
-	indicatorByUser = false
-	indicatorActiveBg = bgBrush
-	indicatorActiveBorder = borderBrush
-	indicatorActiveBtn = btnBrush
-	indicatorActiveBtnDown = btnDownBrush
-	indicatorActiveBtnFont = btnFont
-	indicatorActiveDot = 0
-	indicatorStateMu.Unlock()
+	state := &indicatorWinState{
+		bg:             bgBrush,
+		border:         borderBrush,
+		btn:            btnBrush,
+		btnDown:        btnDownBrush,
+		btnFont:        btnFont,
+		dotColor:       opts.dotColor,
+		showDisconnect: opts.showDisconnect,
+	}
 
 	titlePtr, _ := syscall.UTF16PtrFromString("Дескпорт")
 	hwnd, _, callErr := procCreateWindowExW.Call(
@@ -364,9 +439,13 @@ func runSessionIndicatorWithContext(ctx context.Context, canControl bool) int {
 		0, 0, hInst, 0,
 	)
 	if hwnd == 0 {
-		log.Printf("session-indicator: CreateWindowExW: %v", callErr)
+		log.Printf("indicator: CreateWindowExW: %v", callErr)
 		return 0
 	}
+
+	indicatorStateMu.Lock()
+	indicatorWindows[hwnd] = state
+	indicatorStateMu.Unlock()
 
 	staticClassPtr, _ := syscall.UTF16PtrFromString("STATIC")
 	dotPtr, _ := syscall.UTF16PtrFromString("●")
@@ -380,23 +459,36 @@ func runSessionIndicatorWithContext(ctx context.Context, canControl bool) int {
 		hwnd, 0, hInst, 0,
 	)
 	indicatorStateMu.Lock()
-	indicatorActiveDot = dotHwnd
+	state.dotHwnd = dotHwnd
 	indicatorStateMu.Unlock()
 	if dotHwnd != 0 && textFont != 0 {
 		_, _, _ = procSendMessageW.Call(dotHwnd, winWMSetFont, textFont, 1)
 	}
 
-	statusText := "Удалённый просмотр"
-	if canControl {
-		statusText = "Удалённое управление"
-	}
-	statusPtr, _ := syscall.UTF16PtrFromString(statusText)
-	btnW := scaleDPI(92, dpi)
-	btnH := scaleDPI(26, dpi)
-	btnX := winW - btnW - scaleDPI(10, dpi)
-	btnY := (winH - btnH) / 2
+	statusPtr, _ := syscall.UTF16PtrFromString(opts.text)
 	lblX := scaleDPI(27, dpi)
-	lblW := btnX - lblX - scaleDPI(8, dpi)
+	var lblW int
+	if opts.showDisconnect {
+		btnW := scaleDPI(92, dpi)
+		btnH := scaleDPI(26, dpi)
+		btnX := winW - btnW - scaleDPI(10, dpi)
+		btnY := (winH - btnH) / 2
+		lblW = btnX - lblX - scaleDPI(8, dpi)
+
+		buttonClassPtr, _ := syscall.UTF16PtrFromString("BUTTON")
+		btnTextPtr, _ := syscall.UTF16PtrFromString("Завершить")
+		_, _, _ = procCreateWindowExW.Call(
+			0,
+			uintptr(unsafe.Pointer(buttonClassPtr)),
+			uintptr(unsafe.Pointer(btnTextPtr)),
+			winWSChild|winWSVisible|winBSOwnerDraw,
+			uintptr(btnX), uintptr(btnY),
+			uintptr(btnW), uintptr(btnH),
+			hwnd, indicatorBtnDisconnectID, hInst, 0,
+		)
+	} else {
+		lblW = winW - lblX - scaleDPI(12, dpi)
+	}
 
 	lblHwnd, _, _ := procCreateWindowExW.Call(
 		0,
@@ -410,18 +502,6 @@ func runSessionIndicatorWithContext(ctx context.Context, canControl bool) int {
 	if lblHwnd != 0 && textFont != 0 {
 		_, _, _ = procSendMessageW.Call(lblHwnd, winWMSetFont, textFont, 1)
 	}
-
-	buttonClassPtr, _ := syscall.UTF16PtrFromString("BUTTON")
-	btnTextPtr, _ := syscall.UTF16PtrFromString("Завершить")
-	_, _, _ = procCreateWindowExW.Call(
-		0,
-		uintptr(unsafe.Pointer(buttonClassPtr)),
-		uintptr(unsafe.Pointer(btnTextPtr)),
-		winWSChild|winWSVisible|winBSOwnerDraw,
-		uintptr(btnX), uintptr(btnY),
-		uintptr(btnW), uintptr(btnH),
-		hwnd, indicatorBtnDisconnectID, hInst, 0,
-	)
 
 	_, _, _ = procShowWindow.Call(hwnd, winSWShowNoActivate)
 
@@ -446,14 +526,8 @@ func runSessionIndicatorWithContext(ctx context.Context, canControl bool) int {
 	close(watchDone)
 
 	indicatorStateMu.Lock()
-	byUser := indicatorByUser
-	indicatorByUser = false
-	indicatorActiveDot = 0
-	indicatorActiveBg = 0
-	indicatorActiveBorder = 0
-	indicatorActiveBtn = 0
-	indicatorActiveBtnDown = 0
-	indicatorActiveBtnFont = 0
+	delete(indicatorWindows, hwnd)
+	byUser := state.byUser
 	indicatorStateMu.Unlock()
 	if byUser {
 		return sessionIndicatorDisconnectExitCode
@@ -461,7 +535,7 @@ func runSessionIndicatorWithContext(ctx context.Context, canControl bool) int {
 	return 0
 }
 
-func spawnSessionIndicatorProcess(sessionID uint32, canControl bool) (syscall.Handle, error) {
+func spawnIndicatorProcess(sessionID uint32, extraArgs string) (syscall.Handle, error) {
 	exePath, err := os.Executable()
 	if err != nil {
 		return 0, err
@@ -503,10 +577,7 @@ func spawnSessionIndicatorProcess(sessionID uint32, canControl bool) (syscall.Ha
 		return 0, fmt.Errorf("SetTokenInformation(SessionId=%d): %v", sessionID, callErr)
 	}
 
-	args := fmt.Sprintf(`%s --session-indicator`, syscall.EscapeArg(exePath))
-	if canControl {
-		args += " --indicator-control"
-	}
+	args := fmt.Sprintf(`%s %s`, syscall.EscapeArg(exePath), extraArgs)
 	cmdPtr, err := syscall.UTF16PtrFromString(args)
 	if err != nil {
 		return 0, err
@@ -549,7 +620,11 @@ func startSessionIndicator(
 	activeSess := activeConsoleSessionID()
 
 	if mySess == 0 && activeSess != 0 && activeSess != invalidSessionID {
-		proc, err := spawnSessionIndicatorProcess(activeSess, canControl)
+		extraArgs := "--session-indicator"
+		if canControl {
+			extraArgs += " --indicator-control"
+		}
+		proc, err := spawnIndicatorProcess(activeSess, extraArgs)
 		if err != nil {
 			log.Printf("session-indicator: не удалось запустить индикатор в Session %d: %v", activeSess, err)
 			return func() {}
@@ -595,6 +670,59 @@ func startSessionIndicator(
 		if indCtx.Err() == nil && code == sessionIndicatorDisconnectExitCode {
 			onDisconnect()
 		}
+	}()
+	return func() {
+		once.Do(func() {
+			indCancel()
+		})
+	}
+}
+
+func startInputLockedBanner(ctx context.Context, aboveIndicator bool) func() {
+	mySess := currentSessionID()
+	activeSess := activeConsoleSessionID()
+
+	if mySess == 0 && activeSess != 0 && activeSess != invalidSessionID {
+		extraArgs := "--input-locked-indicator"
+		if aboveIndicator {
+			extraArgs += " --indicator-above"
+		}
+		proc, err := spawnIndicatorProcess(activeSess, extraArgs)
+		if err != nil {
+			log.Printf("input-lock-banner: не удалось запустить уведомление в Session %d: %v", activeSess, err)
+			return func() {}
+		}
+
+		var (
+			mu      sync.Mutex
+			stopped bool
+			once    sync.Once
+		)
+		go func() {
+			_, _ = syscall.WaitForSingleObject(proc, syscall.INFINITE)
+			mu.Lock()
+			stopped = true
+			_ = syscall.CloseHandle(proc)
+			mu.Unlock()
+		}()
+
+		return func() {
+			once.Do(func() {
+				mu.Lock()
+				alreadyDone := stopped
+				stopped = true
+				if !alreadyDone {
+					_, _, _ = procTerminateProcess.Call(uintptr(proc), 0)
+				}
+				mu.Unlock()
+			})
+		}
+	}
+
+	indCtx, indCancel := context.WithCancel(ctx)
+	var once sync.Once
+	go func() {
+		_ = runInputLockedBannerWithContext(indCtx, aboveIndicator)
 	}()
 	return func() {
 		once.Do(func() {

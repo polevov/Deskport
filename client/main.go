@@ -1194,6 +1194,14 @@ func handleVNCConnection(
 		defer stopIndicator()
 	}
 
+	var stopInputLockBanner func()
+	defer func() {
+		if stopInputLockBanner != nil {
+			stopInputLockBanner()
+			stopInputLockBanner = nil
+		}
+	}()
+
 	fbW, fbH := desktop.Size()
 	if fbW <= 0 || fbH <= 0 {
 		log.Printf("vnc[%s]: получено некорректное разрешение экрана %dx%d", conn.RemoteAddr(), fbW, fbH)
@@ -2105,6 +2113,14 @@ func handleVNCConnection(
 					if err := desktop.SetLocalInputBlocked(pv.Enabled); err != nil {
 						_ = writeDPMessage(dpSubActionResult, dpActionResultMsg{Action: "privacy", OK: false, Message: err.Error()})
 					} else {
+						if pv.Enabled {
+							if stopInputLockBanner == nil {
+								stopInputLockBanner = startInputLockedBanner(sessCtx, requiresApproval)
+							}
+						} else if stopInputLockBanner != nil {
+							stopInputLockBanner()
+							stopInputLockBanner = nil
+						}
 						msg := "Локальный ввод разблокирован."
 						if pv.Enabled {
 							msg = "Локальный ввод пользователя заблокирован."
@@ -2218,6 +2234,8 @@ func main() {
 	sessionIndicator := flag.Bool("session-indicator", false, "Внутренний режим индикатора активного сеанса")
 	indicatorOperator := flag.String("indicator-operator", "", "Имя оператора для индикатора активного сеанса")
 	indicatorControl := flag.Bool("indicator-control", false, "Признак режима управления для индикатора активного сеанса")
+	inputLockedIndicator := flag.Bool("input-locked-indicator", false, "Внутренний режим уведомления о блокировке локального ввода")
+	indicatorAbove := flag.Bool("indicator-above", false, "Сместить уведомление вверх над индикатором активного сеанса")
 	flag.Parse()
 
 	if *desktopHelper {
@@ -2230,6 +2248,14 @@ func main() {
 
 	if *sessionIndicator {
 		code := runSessionIndicator(*indicatorOperator, *indicatorControl)
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
+
+	if *inputLockedIndicator {
+		code := runInputLockedBanner(*indicatorAbove)
 		if code != 0 {
 			os.Exit(code)
 		}

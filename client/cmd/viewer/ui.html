@@ -2105,7 +2105,8 @@
         sess.statsEl.classList.remove('hidden');
       } else if (subType === DP_SUB_ACTION_RESULT) {
         if (obj.action === 'privacy' && obj.ok) {
-          sess.privacyOn = String(obj.message || '').includes('заблокирован');
+          const pvMsg = String(obj.message || '').toLowerCase();
+          sess.privacyOn = pvMsg.includes('заблокирован') && !pvMsg.includes('разблокирован');
           sess.syncModeUI();
         }
         showToast(obj.message || (obj.ok ? 'Выполнено' : 'Ошибка'), obj.ok ? 'ok' : 'err');

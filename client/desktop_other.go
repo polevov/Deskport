@@ -723,6 +723,7 @@ type linuxDesktop struct {
 	lastAttachAt time.Time
 	lastWarnMsg  string
 	lastBtnMask  byte
+	grabbedInput []*os.File
 	closed       bool
 }
 
@@ -814,7 +815,7 @@ func (d *linuxDesktop) attachLocked(force bool) {
 			used    string
 		)
 		for _, authFile := range authCandidates {
-			c, err := dialX11(sess.display, authFile)
+			c, err := dialX11(sess.display, authFile, sess.uid, sess.gid, sess.hasUID)
 			if err == nil {
 				xc = c
 				used = authFile
@@ -937,6 +938,37 @@ func (d *linuxDesktop) CaptureBGRA(dst []byte) ([]byte, int, int, error) {
 		dst[i+3] = 0xff // A
 	}
 	return dst, w, h, nil
+}
+
+func (d *linuxDesktop) CaptureBGRADiff(dst []byte) ([]byte, int, int, bool, error) {
+	d.mu.Lock()
+	if d.closed {
+		d.mu.Unlock()
+		return nil, 0, 0, false, errors.New("захват экрана остановлен")
+	}
+	if d.x11 == nil && d.cliMode == cliCapNone {
+		d.attachLocked(false)
+	}
+	xc := d.x11
+	d.mu.Unlock()
+
+	if xc != nil {
+		frame, fw, fh, unchanged, err := xc.CaptureBGRADiff(dst)
+		if err == nil {
+			d.mu.Lock()
+			d.w, d.h = fw, fh
+			d.mu.Unlock()
+			return frame, fw, fh, unchanged, nil
+		}
+		log.Printf("linux-capture: ошибка кадра X11 (%v), переподключение...", err)
+		d.mu.Lock()
+		d.attachLocked(false)
+		d.mu.Unlock()
+		return nil, 0, 0, false, err
+	}
+
+	frame, fw, fh, err := d.CaptureBGRA(dst)
+	return frame, fw, fh, false, err
 }
 
 func (d *linuxDesktop) PointerEvent(x, y int, mask byte) {
@@ -1135,8 +1167,166 @@ func (d *linuxDesktop) LockScreen() error {
 	return errors.New("не найдена команда блокировки экрана (loginctl/xdg-screensaver)")
 }
 
-func (d *linuxDesktop) SetLocalInputBlocked(_blocked bool) error {
-	return errors.New("блокировка локального ввода поддерживается только на Windows")
+const linuxEVIOCGRAB = 0x40044590 // _IOW('E', 0x90, int)
+
+func readSysfsHexLastWord(path string) (uint64, bool) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return 0, false
+	}
+	fields := strings.Fields(string(raw))
+	if len(fields) == 0 {
+		return 0, false
+	}
+	v, err := strconv.ParseUint(fields[len(fields)-1], 16, 64)
+	if err != nil {
+		return 0, false
+	}
+	return v, true
+}
+
+func isPhysicalInputEventDevice(eventDir string) bool {
+	devDir := filepath.Join(eventDir, "device")
+	if nameBytes, err := os.ReadFile(filepath.Join(devDir, "name")); err == nil {
+		name := strings.ToLower(strings.TrimSpace(string(nameBytes)))
+		skipSubstrings := []string{
+			"power button",
+			"sleep button",
+			"lid switch",
+			"video bus",
+			"pc speaker",
+			"hda ",
+			"hd-audio",
+			"hdmi",
+			"alsa",
+			"accelerometer",
+			"gyroscope",
+			"joystick",
+			"gamepad",
+			"deskport",
+		}
+		for _, sub := range skipSubstrings {
+			if strings.Contains(name, sub) {
+				return false
+			}
+		}
+	}
+
+	evMask, ok := readSysfsHexLastWord(filepath.Join(devDir, "capabilities", "ev"))
+	if !ok {
+		return false
+	}
+	const (
+		evKeyBit = uint64(1 << 1) // EV_KEY
+		evRelBit = uint64(1 << 2) // EV_REL
+		evAbsBit = uint64(1 << 3) // EV_ABS
+	)
+	if (evMask & evKeyBit) == 0 {
+		return false
+	}
+
+	// Клавиатура: основной ряд клавиш Q..P (биты 16..25) или цифры 1..0 (биты 2..11).
+	if keyMask, kok := readSysfsHexLastWord(filepath.Join(devDir, "capabilities", "key")); kok {
+		if (keyMask&0x03FF0000) == 0x03FF0000 || (keyMask&0x00000FFC) == 0x00000FFC {
+			return true
+		}
+	}
+	// Мышь / трекбол: EV_KEY + EV_REL (REL_X, REL_Y).
+	if (evMask & evRelBit) != 0 {
+		if relMask, rok := readSysfsHexLastWord(filepath.Join(devDir, "capabilities", "rel")); rok && (relMask&0x03) == 0x03 {
+			return true
+		}
+	}
+	// Тачпад / сенсорный экран / планшет ВМ (QEMU/VirtualBox): EV_KEY + EV_ABS (ABS_X, ABS_Y).
+	if (evMask & evAbsBit) != 0 {
+		if absMask, aok := readSysfsHexLastWord(filepath.Join(devDir, "capabilities", "abs")); aok && (absMask&0x03) == 0x03 {
+			return true
+		}
+	}
+	return false
+}
+
+func (d *linuxDesktop) releaseInputGrabLocked() {
+	for _, f := range d.grabbedInput {
+		if f == nil {
+			continue
+		}
+		_, _, _ = syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), linuxEVIOCGRAB, 0)
+		_ = f.Close()
+	}
+	d.grabbedInput = nil
+}
+
+func (d *linuxDesktop) SetLocalInputBlocked(blocked bool) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	if !blocked {
+		d.releaseInputGrabLocked()
+		return nil
+	}
+	if len(d.grabbedInput) > 0 {
+		return nil
+	}
+	if d.closed {
+		return errors.New("захват экрана остановлен")
+	}
+
+	entries, err := filepath.Glob("/sys/class/input/event*")
+	if err != nil || len(entries) == 0 {
+		return errors.New("не найдены устройства ввода /dev/input/event* для блокировки")
+	}
+	sort.Strings(entries)
+
+	var (
+		grabbed  []*os.File
+		permErr  bool
+		lastErr  error
+		matched  int
+	)
+	for _, eventDir := range entries {
+		if !isPhysicalInputEventDevice(eventDir) {
+			continue
+		}
+		matched++
+		devPath := filepath.Join("/dev/input", filepath.Base(eventDir))
+		f, oerr := os.OpenFile(devPath, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+		if oerr != nil {
+			if errors.Is(oerr, os.ErrPermission) || errors.Is(oerr, syscall.EACCES) || errors.Is(oerr, syscall.EPERM) {
+				permErr = true
+			}
+			lastErr = oerr
+			continue
+		}
+		// В ядре Linux (drivers/input/evdev.c) аргумент EVIOCGRAB — значение (1=захват, 0=снять), не указатель.
+		_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), linuxEVIOCGRAB, 1)
+		if errno != 0 {
+			if errno == syscall.EACCES || errno == syscall.EPERM {
+				permErr = true
+			}
+			lastErr = fmt.Errorf("EVIOCGRAB %s: %v", devPath, errno)
+			_ = f.Close()
+			continue
+		}
+		grabbed = append(grabbed, f)
+	}
+
+	if len(grabbed) == 0 {
+		if permErr {
+			return errors.New("для блокировки ввода на Linux требуются права root (systemd) или доступ к /dev/input/event*")
+		}
+		if matched == 0 {
+			return errors.New("не найдено физических клавиатур или мышей в /dev/input/event*")
+		}
+		if lastErr != nil {
+			return fmt.Errorf("не удалось заблокировать устройства ввода: %w", lastErr)
+		}
+		return errors.New("не удалось заблокировать устройства ввода")
+	}
+
+	d.grabbedInput = grabbed
+	log.Printf("linux-input: локальный ввод заблокирован (evdev grab: %d устр.)", len(grabbed))
+	return nil
 }
 
 func (d *linuxDesktop) RebootSystem() error {
@@ -1153,6 +1343,7 @@ func (d *linuxDesktop) Close() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.closed = true
+	d.releaseInputGrabLocked()
 	d.closeBackendLocked()
 }
 

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"os"
 	"path/filepath"
@@ -59,12 +60,31 @@ type x11Client struct {
 	hasRANDR    bool
 	xfixesMajor byte
 	hasXFixes   bool
+	shmMajor    byte
+	hasShm      bool
+	shmSegID    uint32
+	shmID       int
+	shmData     []byte
+	shmFailed   bool
+	ridBase     uint32
+	ridMask     uint32
+	ridCounter  uint32
+	isLocalUnix bool
+	ownerUID    uint32
+	ownerGID    uint32
+	hasOwnerUID bool
 	minKeycode  byte
 	maxKeycode  byte
 	keyMap      map[uint32]x11KeyMapping
 	shiftKey    byte
 	lastBtnMask byte
 	hasBtnState bool
+
+	replyBuf  []byte
+	reqBuf    []byte
+	prevFrame []byte
+	prevW     int
+	prevH     int
 
 	monitors      []dpMonitorInfo
 	activeMonitor int // -1 = all monitors (full root screen)
@@ -224,11 +244,12 @@ func pickXAuthCookies(path, host, displayNum string) [][]byte {
 	return res
 }
 
-func dialX11(display, xauthPath string) (*x11Client, error) {
+func dialX11(display, xauthPath string, ownerUID, ownerGID uint32, hasOwnerUID bool) (*x11Client, error) {
 	host, displayNum, socketPath, err := parseDisplaySpec(display)
 	if err != nil {
 		return nil, err
 	}
+	isLocalUnix := socketPath != ""
 
 	// Формируем список кандидатов авторизации: сначала cookies из XAUTHORITY, затем без авторизации.
 	type authCand struct {
@@ -254,7 +275,7 @@ func dialX11(display, xauthPath string) (*x11Client, error) {
 			return nil, fmt.Errorf("подключение к X11 %s не удалось: %w", display, err)
 		}
 
-		c, hErr := handshakeX11(conn, display, xauthPath, cand.name, cand.data)
+		c, hErr := handshakeX11(conn, display, xauthPath, cand.name, cand.data, isLocalUnix, ownerUID, ownerGID, hasOwnerUID)
 		if hErr == nil {
 			return c, nil
 		}
@@ -267,7 +288,7 @@ func dialX11(display, xauthPath string) (*x11Client, error) {
 	return nil, lastErr
 }
 
-func handshakeX11(conn net.Conn, display, xauthPath, authName string, authData []byte) (*x11Client, error) {
+func handshakeX11(conn net.Conn, display, xauthPath, authName string, authData []byte, isLocalUnix bool, ownerUID, ownerGID uint32, hasOwnerUID bool) (*x11Client, error) {
 	_ = conn.SetDeadline(time.Now().Add(4 * time.Second))
 	defer func() { _ = conn.SetDeadline(time.Time{}) }()
 
@@ -317,6 +338,8 @@ func handshakeX11(conn net.Conn, display, xauthPath, authName string, authData [
 		return nil, errors.New("слишком короткий ответ X11 setup")
 	}
 
+	ridBase := binary.LittleEndian.Uint32(body[4:8])
+	ridMask := binary.LittleEndian.Uint32(body[8:12])
 	vendorLen := int(binary.LittleEndian.Uint16(body[16:18]))
 	numScreens := int(body[20])
 	numFormats := int(body[21])
@@ -406,6 +429,13 @@ func handshakeX11(conn net.Conn, display, xauthPath, authName string, authData [
 		scanlinePad:   scanPad,
 		imgByteOrder:  imgByteOrder,
 		visual:        visual,
+		shmID:         -1,
+		ridBase:       ridBase,
+		ridMask:       ridMask,
+		isLocalUnix:   isLocalUnix,
+		ownerUID:      ownerUID,
+		ownerGID:      ownerGID,
+		hasOwnerUID:   hasOwnerUID,
 		minKeycode:    minKeycode,
 		maxKeycode:    maxKeycode,
 		keyMap:        make(map[uint32]x11KeyMapping),
@@ -426,6 +456,9 @@ func handshakeX11(conn net.Conn, display, xauthPath, authName string, authData [
 		c.refreshMonitorsLocked()
 	}
 	c.initXFixesLocked()
+	if c.isLocalUnix {
+		c.initShmLocked()
+	}
 	if len(c.monitors) == 0 {
 		c.monitors = []dpMonitorInfo{
 			{Index: 0, Label: "Монитор 1", X: 0, Y: 0, Width: rootW, Height: rootH, Primary: true},
@@ -441,6 +474,14 @@ func (c *x11Client) nextSeq() uint16 {
 }
 
 func (c *x11Client) readReplyLocked(wantSeq uint16) ([32]byte, []byte, error) {
+	hdr, extra, err := c.readReplyIntoLocked(wantSeq, c.replyBuf)
+	if len(extra) > 0 && cap(extra) >= cap(c.replyBuf) {
+		c.replyBuf = extra
+	}
+	return hdr, extra, err
+}
+
+func (c *x11Client) readReplyIntoLocked(wantSeq uint16, buf []byte) ([32]byte, []byte, error) {
 	var hdr [32]byte
 	for {
 		if _, err := io.ReadFull(c.conn, hdr[:]); err != nil {
@@ -463,9 +504,13 @@ func (c *x11Client) readReplyLocked(wantSeq uint16) ([32]byte, []byte, error) {
 			if extraUnits > 32*1024*1024 {
 				return hdr, nil, fmt.Errorf("слишком большой ответ X11: %d слов", extraUnits)
 			}
+			need := int(extraUnits) * 4
 			var extra []byte
-			if extraUnits > 0 {
-				extra = make([]byte, int(extraUnits)*4)
+			if need > 0 {
+				if cap(buf) < need {
+					buf = make([]byte, need)
+				}
+				extra = buf[:need]
 				if _, err := io.ReadFull(c.conn, extra); err != nil {
 					return hdr, nil, err
 				}
@@ -477,6 +522,157 @@ func (c *x11Client) readReplyLocked(wantSeq uint16) ([32]byte, []byte, error) {
 		}
 		// Любое событие (32 байта) уже вычитано — пропускаем.
 	}
+}
+
+func (c *x11Client) syncExpectNoErrorLocked(checkSeq uint16) error {
+	var req [4]byte
+	req[0] = 43 // GetInputFocus (лёгкий sync без побочных эффектов)
+	binary.LittleEndian.PutUint16(req[2:4], 1)
+	if _, err := c.conn.Write(req[:]); err != nil {
+		return err
+	}
+	wantSeq := c.nextSeq()
+	var hdr [32]byte
+	var checkErr error
+	for {
+		if _, err := io.ReadFull(c.conn, hdr[:]); err != nil {
+			return err
+		}
+		typ := hdr[0]
+		seq := binary.LittleEndian.Uint16(hdr[2:4])
+		if typ == 0 {
+			if seq == checkSeq {
+				checkErr = &x11ProtocolError{
+					code:  hdr[1],
+					major: hdr[10],
+					minor: binary.LittleEndian.Uint16(hdr[8:10]),
+				}
+			}
+			continue
+		}
+		if typ == 1 {
+			extraUnits := binary.LittleEndian.Uint32(hdr[4:8])
+			if extraUnits > 32*1024*1024 {
+				return fmt.Errorf("слишком большой ответ X11: %d слов", extraUnits)
+			}
+			need := int(extraUnits) * 4
+			if need > 0 {
+				if cap(c.replyBuf) < need {
+					c.replyBuf = make([]byte, need)
+				}
+				if _, err := io.ReadFull(c.conn, c.replyBuf[:need]); err != nil {
+					return err
+				}
+			}
+			if seq == wantSeq {
+				return checkErr
+			}
+		}
+	}
+}
+
+func (c *x11Client) nextXIDLocked() uint32 {
+	c.ridCounter++
+	step := c.ridMask & (^c.ridMask + 1)
+	if step == 0 {
+		step = 1
+	}
+	return c.ridBase | ((c.ridCounter * step) & c.ridMask)
+}
+
+func (c *x11Client) initShmLocked() {
+	ok, major := c.queryExtensionLocked("MIT-SHM")
+	if !ok {
+		return
+	}
+	var req [4]byte
+	req[0] = major
+	req[1] = 0 // X_ShmQueryVersion
+	binary.LittleEndian.PutUint16(req[2:4], 1)
+	_ = c.conn.SetDeadline(time.Now().Add(2 * time.Second))
+	defer func() { _ = c.conn.SetDeadline(time.Time{}) }()
+	if _, err := c.conn.Write(req[:]); err != nil {
+		return
+	}
+	if _, _, err := c.readReplyLocked(c.nextSeq()); err != nil {
+		return
+	}
+	c.shmMajor = major
+	c.hasShm = true
+}
+
+func (c *x11Client) releaseShmLocked(sendDetach bool) {
+	if c.shmSegID != 0 {
+		if sendDetach && !c.closed && c.conn != nil {
+			var req [8]byte
+			req[0] = c.shmMajor
+			req[1] = 2 // X_ShmDetach
+			binary.LittleEndian.PutUint16(req[2:4], 2)
+			binary.LittleEndian.PutUint32(req[4:8], c.shmSegID)
+			_ = c.conn.SetWriteDeadline(time.Now().Add(500 * time.Millisecond))
+			_, _ = c.conn.Write(req[:])
+			_ = c.conn.SetWriteDeadline(time.Time{})
+			_ = c.nextSeq()
+		}
+		c.shmSegID = 0
+	}
+	if len(c.shmData) > 0 {
+		sysvShmDetach(c.shmData)
+		c.shmData = nil
+	}
+	if c.shmID >= 0 {
+		sysvShmRemove(c.shmID)
+		c.shmID = -1
+	}
+}
+
+func (c *x11Client) ensureShmLocked(need int) bool {
+	if !c.hasShm || c.shmFailed || need <= 0 {
+		return false
+	}
+	if len(c.shmData) >= need && c.shmSegID != 0 {
+		return true
+	}
+	c.releaseShmLocked(true)
+
+	shmID, data, err := sysvShmAlloc(need, c.ownerUID, c.ownerGID, c.hasOwnerUID)
+	if err != nil {
+		log.Printf("x11-shm: недоступен (%v), используется GetImage", err)
+		c.shmFailed = true
+		return false
+	}
+	segID := c.nextXIDLocked()
+	var req [16]byte
+	req[0] = c.shmMajor
+	req[1] = 1 // X_ShmAttach
+	binary.LittleEndian.PutUint16(req[2:4], 4)
+	binary.LittleEndian.PutUint32(req[4:8], segID)
+	binary.LittleEndian.PutUint32(req[8:12], uint32(shmID))
+	req[12] = 0 // readOnly = false (Xorg пишет кадр в сегмент)
+
+	_ = c.conn.SetDeadline(time.Now().Add(2 * time.Second))
+	defer func() { _ = c.conn.SetDeadline(time.Time{}) }()
+	if _, err := c.conn.Write(req[:]); err != nil {
+		sysvShmDetach(data)
+		sysvShmRemove(shmID)
+		c.shmFailed = true
+		return false
+	}
+	attachSeq := c.nextSeq()
+	if err := c.syncExpectNoErrorLocked(attachSeq); err != nil {
+		log.Printf("x11-shm: X_ShmAttach отклонён (%v), переключение на GetImage", err)
+		sysvShmDetach(data)
+		sysvShmRemove(shmID)
+		c.shmFailed = true
+		return false
+	}
+	// После успешного ShmAttach помечаем сегмент IPC_RMID — ядро Linux автоматически освободит его при выходе/сбое.
+	sysvShmRemove(shmID)
+	c.shmID = -1
+	c.shmSegID = segID
+	c.shmData = data
+	log.Printf("x11-shm: активирован быстрый захват MIT-SHM (%d КБ)", need/1024)
+	return true
 }
 
 func (c *x11Client) queryExtensionLocked(name string) (bool, byte) {
@@ -967,6 +1163,7 @@ func (c *x11Client) SelectMonitor(index int) (int, int, error) {
 	c.captureY = cy
 	c.captureW = cw
 	c.captureH = ch
+	c.prevW, c.prevH = 0, 0
 	return cw, ch, nil
 }
 
@@ -981,11 +1178,151 @@ func maskShiftBits(mask uint32) (shift uint, maxVal uint32) {
 	return shift, mask
 }
 
+func normalizeAlphaFF(buf []byte) {
+	i := 0
+	n := len(buf)
+	for ; i+16 <= n; i += 16 {
+		buf[i+3] = 0xFF
+		buf[i+7] = 0xFF
+		buf[i+11] = 0xFF
+		buf[i+15] = 0xFF
+	}
+	for ; i+3 < n; i += 4 {
+		buf[i+3] = 0xFF
+	}
+}
+
+func (c *x11Client) convertImageToBGRA(src, dst []byte, w, h, srcStride int, fastBGRX bool) {
+	dstStride := w * 4
+	bytesPerPx := c.bpp / 8
+	rShift, rMax := maskShiftBits(c.visual.redMask)
+	gShift, gMax := maskShiftBits(c.visual.greenMask)
+	bShift, bMax := maskShiftBits(c.visual.blueMask)
+
+	if fastBGRX && srcStride == dstStride {
+		need := dstStride * h
+		copy(dst[:need], src[:need])
+		normalizeAlphaFF(dst[:need])
+		return
+	}
+	for ry := 0; ry < h; ry++ {
+		sRow := src[ry*srcStride : ry*srcStride+w*bytesPerPx]
+		dRow := dst[ry*dstStride : ry*dstStride+dstStride]
+		if fastBGRX {
+			copy(dRow, sRow)
+			normalizeAlphaFF(dRow)
+			continue
+		}
+		for rx := 0; rx < w; rx++ {
+			sp := rx * bytesPerPx
+			var pix uint32
+			switch bytesPerPx {
+			case 4:
+				if c.imgByteOrder == 0 {
+					pix = binary.LittleEndian.Uint32(sRow[sp : sp+4])
+				} else {
+					pix = binary.BigEndian.Uint32(sRow[sp : sp+4])
+				}
+			case 3:
+				if c.imgByteOrder == 0 {
+					pix = uint32(sRow[sp]) | uint32(sRow[sp+1])<<8 | uint32(sRow[sp+2])<<16
+				} else {
+					pix = uint32(sRow[sp])<<16 | uint32(sRow[sp+1])<<8 | uint32(sRow[sp+2])
+				}
+			case 2:
+				if c.imgByteOrder == 0 {
+					pix = uint32(binary.LittleEndian.Uint16(sRow[sp : sp+2]))
+				} else {
+					pix = uint32(binary.BigEndian.Uint16(sRow[sp : sp+2]))
+				}
+			}
+			dp := rx * 4
+			dRow[dp+0] = byte(((pix & c.visual.blueMask) >> bShift) * 255 / bMax)
+			dRow[dp+1] = byte(((pix & c.visual.greenMask) >> gShift) * 255 / gMax)
+			dRow[dp+2] = byte(((pix & c.visual.redMask) >> rShift) * 255 / rMax)
+			dRow[dp+3] = 0xFF
+		}
+	}
+}
+
+func (c *x11Client) readGetImageReplyIntoLocked(wantSeq uint16, dst []byte, need int) error {
+	var hdr [32]byte
+	for {
+		if _, err := io.ReadFull(c.conn, hdr[:]); err != nil {
+			return err
+		}
+		typ := hdr[0]
+		seq := binary.LittleEndian.Uint16(hdr[2:4])
+		if typ == 0 {
+			if seq != wantSeq {
+				continue
+			}
+			return &x11ProtocolError{
+				code:  hdr[1],
+				major: hdr[10],
+				minor: binary.LittleEndian.Uint16(hdr[8:10]),
+			}
+		}
+		if typ == 1 {
+			extraUnits := binary.LittleEndian.Uint32(hdr[4:8])
+			if extraUnits > 32*1024*1024 {
+				return fmt.Errorf("слишком большой ответ X11: %d слов", extraUnits)
+			}
+			extraLen := int(extraUnits) * 4
+			if seq != wantSeq {
+				if extraLen > 0 {
+					if cap(c.replyBuf) < extraLen {
+						c.replyBuf = make([]byte, extraLen)
+					}
+					if _, err := io.ReadFull(c.conn, c.replyBuf[:extraLen]); err != nil {
+						return err
+					}
+				}
+				continue
+			}
+			if extraLen < need {
+				if extraLen > 0 {
+					if _, err := io.ReadFull(c.conn, dst[:extraLen]); err != nil {
+						return err
+					}
+				}
+				return fmt.Errorf("неполный ответ X11 GetImage: %d < %d", extraLen, need)
+			}
+			if _, err := io.ReadFull(c.conn, dst[:need]); err != nil {
+				return err
+			}
+			rem := extraLen - need
+			for rem > 0 {
+				var drain [4096]byte
+				chunk := rem
+				if chunk > len(drain) {
+					chunk = len(drain)
+				}
+				n, err := io.ReadFull(c.conn, drain[:chunk])
+				if err != nil {
+					return err
+				}
+				rem -= n
+			}
+			return nil
+		}
+	}
+}
+
 func (c *x11Client) CaptureBGRA(dst []byte) ([]byte, int, int, error) {
+	frame, w, h, _, err := c.captureFrame(dst, false)
+	return frame, w, h, err
+}
+
+func (c *x11Client) CaptureBGRADiff(dst []byte) ([]byte, int, int, bool, error) {
+	return c.captureFrame(dst, true)
+}
+
+func (c *x11Client) captureFrame(dst []byte, comparePrev bool) ([]byte, int, int, bool, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.closed {
-		return nil, 0, 0, errors.New("X11-соединение закрыто")
+		return nil, 0, 0, false, errors.New("X11-соединение закрыто")
 	}
 
 	x0 := c.captureX
@@ -993,7 +1330,7 @@ func (c *x11Client) CaptureBGRA(dst []byte) ([]byte, int, int, error) {
 	w := c.captureW
 	h := c.captureH
 	if w <= 0 || h <= 0 || x0 < 0 || y0 < 0 || x0+w > c.rootW || y0+h > c.rootH {
-		return nil, 0, 0, fmt.Errorf("некорректная область захвата X11: %dx%d+%d+%d", w, h, x0, y0)
+		return nil, 0, 0, false, fmt.Errorf("некорректная область захвата X11: %dx%d+%d+%d", w, h, x0, y0)
 	}
 
 	total := w * h * 4
@@ -1003,14 +1340,89 @@ func (c *x11Client) CaptureBGRA(dst []byte) ([]byte, int, int, error) {
 		dst = dst[:total]
 	}
 
-	bytesPerPx := c.bpp / 8
 	padBits := c.scanlinePad
 	if padBits <= 0 {
 		padBits = 32
 	}
 	srcStride := ((w*c.bpp + padBits - 1) / padBits) * (padBits / 8)
+	dstStride := w * 4
 
-	// Запрашиваем горизонтальными полосами (~1.5 МБ за ответ) — стабильно работает и на 4K, и на Xwayland.
+	fastBGRX := c.bpp == 32 && c.imgByteOrder == 0 &&
+		c.visual.redMask == 0x00FF0000 &&
+		c.visual.greenMask == 0x0000FF00 &&
+		c.visual.blueMask == 0x000000FF
+
+	// 1. Быстрый путь MIT-SHM: один запрос ShmGetImage прямо в общую память (без пересылки 8–33 МБ по сокету).
+	shmNeed := srcStride * h
+	shmReady := c.ensureShmLocked(shmNeed)
+	_ = c.conn.SetDeadline(time.Now().Add(4 * time.Second))
+	defer func() { _ = c.conn.SetDeadline(time.Time{}) }()
+	if shmReady {
+		var sreq [32]byte
+		sreq[0] = c.shmMajor
+		sreq[1] = 4 // X_ShmGetImage
+		binary.LittleEndian.PutUint16(sreq[2:4], 8)
+		binary.LittleEndian.PutUint32(sreq[4:8], c.root)
+		binary.LittleEndian.PutUint16(sreq[8:10], uint16(int16(x0)))
+		binary.LittleEndian.PutUint16(sreq[10:12], uint16(int16(y0)))
+		binary.LittleEndian.PutUint16(sreq[12:14], uint16(w))
+		binary.LittleEndian.PutUint16(sreq[14:16], uint16(h))
+		binary.LittleEndian.PutUint32(sreq[16:20], 0xFFFFFFFF)
+		sreq[20] = 2 // ZPixmap
+		binary.LittleEndian.PutUint32(sreq[24:28], c.shmSegID)
+		binary.LittleEndian.PutUint32(sreq[28:32], 0) // offset
+
+		if _, err := c.conn.Write(sreq[:]); err != nil {
+			return nil, 0, 0, false, err
+		}
+		_, _, err := c.readReplyLocked(c.nextSeq())
+		if err == nil {
+			if fastBGRX && srcStride == dstStride {
+				buf := c.shmData[:total]
+				normalizeAlphaFF(buf)
+				c.drawCursorOverlayLocked(buf, x0, y0, w, h)
+				if comparePrev && len(c.prevFrame) == total && c.prevW == w && c.prevH == h && bytes.Equal(buf, c.prevFrame) {
+					return dst, w, h, true, nil
+				}
+				copy(dst, buf)
+				if comparePrev {
+					if cap(c.prevFrame) < total {
+						c.prevFrame = make([]byte, total)
+					} else {
+						c.prevFrame = c.prevFrame[:total]
+					}
+					copy(c.prevFrame, buf)
+					c.prevW, c.prevH = w, h
+				}
+				return dst, w, h, false, nil
+			}
+			c.convertImageToBGRA(c.shmData[:shmNeed], dst, w, h, srcStride, fastBGRX)
+			c.drawCursorOverlayLocked(dst, x0, y0, w, h)
+			if comparePrev {
+				if len(c.prevFrame) == total && c.prevW == w && c.prevH == h && bytes.Equal(dst, c.prevFrame) {
+					return dst, w, h, true, nil
+				}
+				if cap(c.prevFrame) < total {
+					c.prevFrame = make([]byte, total)
+				} else {
+					c.prevFrame = c.prevFrame[:total]
+				}
+				copy(c.prevFrame, dst)
+				c.prevW, c.prevH = w, h
+			}
+			return dst, w, h, false, nil
+		}
+		var pe *x11ProtocolError
+		if errors.As(err, &pe) && (pe.code == 10 || pe.code == 17 || pe.code >= 128) {
+			log.Printf("x11-shm: ошибка ShmGetImage (%v), переключение на GetImage", err)
+			c.releaseShmLocked(true)
+			c.shmFailed = true
+		} else {
+			return nil, 0, 0, false, err
+		}
+	}
+
+	// 2. Резервный путь GetImage с конвейеризацией (один Write всех полос + прямое чтение в dst без аллокаций).
 	const maxStripBytes = 1536 * 1024
 	stripRows := maxStripBytes / srcStride
 	if stripRows < 16 {
@@ -1023,106 +1435,78 @@ func (c *x11Client) CaptureBGRA(dst []byte) ([]byte, int, int, error) {
 		stripRows = h
 	}
 
-	fastBGRX := c.bpp == 32 && c.imgByteOrder == 0 &&
-		c.visual.redMask == 0x00FF0000 &&
-		c.visual.greenMask == 0x0000FF00 &&
-		c.visual.blueMask == 0x000000FF
-	rShift, rMax := maskShiftBits(c.visual.redMask)
-	gShift, gMax := maskShiftBits(c.visual.greenMask)
-	bShift, bMax := maskShiftBits(c.visual.blueMask)
+	type stripMeta struct {
+		rowOff int
+		rows   int
+		seq    uint16
+	}
+	numStrips := (h + stripRows - 1) / stripRows
+	reqTotal := numStrips * 20
+	if cap(c.reqBuf) < reqTotal {
+		c.reqBuf = make([]byte, reqTotal)
+	}
+	reqs := c.reqBuf[:reqTotal]
+	strips := make([]stripMeta, 0, numStrips)
 
-	_ = c.conn.SetDeadline(time.Now().Add(4 * time.Second))
-	defer func() { _ = c.conn.SetDeadline(time.Time{}) }()
-
-	var req [20]byte
-	req[0] = 73 // GetImage
-	req[1] = 2  // ZPixmap
-	binary.LittleEndian.PutUint16(req[2:4], 5)
-	binary.LittleEndian.PutUint32(req[4:8], c.root)
-	binary.LittleEndian.PutUint32(req[16:20], 0xFFFFFFFF)
-
-	dstStride := w * 4
-	for rowOff := 0; rowOff < h; rowOff += stripRows {
+	for rowOff, si := 0, 0; rowOff < h; rowOff, si = rowOff+stripRows, si+1 {
 		rows := stripRows
 		if rowOff+rows > h {
 			rows = h - rowOff
 		}
-		binary.LittleEndian.PutUint16(req[8:10], uint16(int16(x0)))
-		binary.LittleEndian.PutUint16(req[10:12], uint16(int16(y0+rowOff)))
-		binary.LittleEndian.PutUint16(req[12:14], uint16(w))
-		binary.LittleEndian.PutUint16(req[14:16], uint16(rows))
+		off := si * 20
+		reqs[off+0] = 73 // GetImage
+		reqs[off+1] = 2  // ZPixmap
+		binary.LittleEndian.PutUint16(reqs[off+2:off+4], 5)
+		binary.LittleEndian.PutUint32(reqs[off+4:off+8], c.root)
+		binary.LittleEndian.PutUint16(reqs[off+8:off+10], uint16(int16(x0)))
+		binary.LittleEndian.PutUint16(reqs[off+10:off+12], uint16(int16(y0+rowOff)))
+		binary.LittleEndian.PutUint16(reqs[off+12:off+14], uint16(w))
+		binary.LittleEndian.PutUint16(reqs[off+14:off+16], uint16(rows))
+		binary.LittleEndian.PutUint32(reqs[off+16:off+20], 0xFFFFFFFF)
+		strips = append(strips, stripMeta{rowOff: rowOff, rows: rows, seq: c.nextSeq()})
+	}
 
-		if _, err := c.conn.Write(req[:]); err != nil {
-			return nil, 0, 0, err
-		}
-		_, extra, err := c.readReplyLocked(c.nextSeq())
-		if err != nil {
-			return nil, 0, 0, err
-		}
-		need := srcStride * rows
-		if len(extra) < need {
-			return nil, 0, 0, fmt.Errorf("неполный ответ X11 GetImage: %d < %d", len(extra), need)
-		}
+	if _, err := c.conn.Write(reqs); err != nil {
+		return nil, 0, 0, false, err
+	}
 
-		if fastBGRX && srcStride == dstStride {
-			dStart := rowOff * dstStride
-			copy(dst[dStart:dStart+need], extra[:need])
-			// Нормализуем альфа-канал в 0xFF, чтобы мусор в 4-м байте не вызывал ложные dirty rects
-			dEnd := dStart + need
-			for i := dStart + 3; i < dEnd; i += 4 {
-				dst[i] = 0xFF
+	directRead := fastBGRX && srcStride == dstStride
+	for _, st := range strips {
+		need := srcStride * st.rows
+		if directRead {
+			dStart := st.rowOff * dstStride
+			if err := c.readGetImageReplyIntoLocked(st.seq, dst[dStart:dStart+need], need); err != nil {
+				return nil, 0, 0, false, err
 			}
 			continue
 		}
-
-		for ry := 0; ry < rows; ry++ {
-			sRow := extra[ry*srcStride : ry*srcStride+w*bytesPerPx]
-			dRow := dst[(rowOff+ry)*dstStride : (rowOff+ry)*dstStride+dstStride]
-			if fastBGRX {
-				copy(dRow, sRow)
-				for i := 3; i < len(dRow); i += 4 {
-					dRow[i] = 0xFF
-				}
-				continue
-			}
-			for rx := 0; rx < w; rx++ {
-				sp := rx * bytesPerPx
-				var pix uint32
-				switch bytesPerPx {
-				case 4:
-					if c.imgByteOrder == 0 {
-						pix = binary.LittleEndian.Uint32(sRow[sp : sp+4])
-					} else {
-						pix = binary.BigEndian.Uint32(sRow[sp : sp+4])
-					}
-				case 3:
-					if c.imgByteOrder == 0 {
-						pix = uint32(sRow[sp]) | uint32(sRow[sp+1])<<8 | uint32(sRow[sp+2])<<16
-					} else {
-						pix = uint32(sRow[sp])<<16 | uint32(sRow[sp+1])<<8 | uint32(sRow[sp+2])
-					}
-				case 2:
-					if c.imgByteOrder == 0 {
-						pix = uint32(binary.LittleEndian.Uint16(sRow[sp : sp+2]))
-					} else {
-						pix = uint32(binary.BigEndian.Uint16(sRow[sp : sp+2]))
-					}
-				}
-				rVal := byte(((pix & c.visual.redMask) >> rShift) * 255 / rMax)
-				gVal := byte(((pix & c.visual.greenMask) >> gShift) * 255 / gMax)
-				bVal := byte(((pix & c.visual.blueMask) >> bShift) * 255 / bMax)
-				dp := rx * 4
-				dRow[dp+0] = bVal
-				dRow[dp+1] = gVal
-				dRow[dp+2] = rVal
-				dRow[dp+3] = 0xFF
-			}
+		_, extra, err := c.readReplyLocked(st.seq)
+		if err != nil {
+			return nil, 0, 0, false, err
 		}
+		if len(extra) < need {
+			return nil, 0, 0, false, fmt.Errorf("неполный ответ X11 GetImage: %d < %d", len(extra), need)
+		}
+		c.convertImageToBGRA(extra[:need], dst[st.rowOff*dstStride:], w, st.rows, srcStride, fastBGRX)
+	}
+	if directRead {
+		normalizeAlphaFF(dst[:total])
 	}
 
 	c.drawCursorOverlayLocked(dst, x0, y0, w, h)
-
-	return dst, w, h, nil
+	if comparePrev {
+		if len(c.prevFrame) == total && c.prevW == w && c.prevH == h && bytes.Equal(dst, c.prevFrame) {
+			return dst, w, h, true, nil
+		}
+		if cap(c.prevFrame) < total {
+			c.prevFrame = make([]byte, total)
+		} else {
+			c.prevFrame = c.prevFrame[:total]
+		}
+		copy(c.prevFrame, dst)
+		c.prevW, c.prevH = w, h
+	}
+	return dst, w, h, false, nil
 }
 
 func (c *x11Client) sendFakeInputLocked(evType, detail byte, rootX, rootY int) error {
@@ -1267,6 +1651,7 @@ func (c *x11Client) Close() {
 	if c.closed {
 		return
 	}
+	c.releaseShmLocked(true)
 	c.closed = true
 	if c.conn != nil {
 		_ = c.conn.Close()
