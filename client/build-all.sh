@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-VERSION="${VERSION:-2.0.0.1}"
+VERSION="${VERSION:-2.0.0.2}"
 BUILD_DATE="${BUILD_DATE:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}"
 DEFAULT_SERVER_URL="${DEFAULT_SERVER_URL:-https://deskport.corp.local}"
 DEFAULT_VNC_PORT="${DEFAULT_VNC_PORT:-5950}"
@@ -28,6 +28,10 @@ json_escape() {
 
 ld_escape() {
   printf '%s' "$1" | tr -d "'" | tr '\r\n' '  '
+}
+
+desktop_exec_escape() {
+  printf '%s' "$1" | tr -d '\r\n' | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/\$/\\$/g' -e 's/`/\\`/g' -e 's/%/%%/g'
 }
 
 if ! printf '%s' "${DEFAULT_VNC_PORT}" | grep -Eq '^[0-9]+$' || [ "${DEFAULT_VNC_PORT}" -lt 1 ] || [ "${DEFAULT_VNC_PORT}" -gt 65535 ]; then
@@ -89,6 +93,35 @@ cat > "${GENERATED_CONFIG}" <<EOF
   "caCertPath": "$(json_escape "${DEFAULT_CA_CERT_PATH}")",
   "insecureSkipVerify": ${INSECURE_BOOL}
 }
+EOF
+
+# Генерируем deskport-viewer.desktop с фактическими значениями сборки
+# (serverUrl и insecureSkipVerify), чтобы ярлыки .deb/.rpm/.tar.gz сразу имели нужные defaults.
+VIEWER_DESKTOP_ARGS="--gui"
+if [ -n "${DEFAULT_SERVER_URL}" ]; then
+  VIEWER_DESKTOP_ARGS="${VIEWER_DESKTOP_ARGS} --server \"$(desktop_exec_escape "${DEFAULT_SERVER_URL}")\""
+fi
+VIEWER_DESKTOP_ARGS="${VIEWER_DESKTOP_ARGS} --insecure=${INSECURE_BOOL}"
+
+GENERATED_VIEWER_DESKTOP="${WORK_DIR}/deskport-viewer.desktop"
+cat > "${GENERATED_VIEWER_DESKTOP}" <<EOF
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Deskport
+Name[ru]=Дескпорт
+GenericName=Remote Desktop Client
+GenericName[ru]=Клиент удалённого рабочего стола
+Comment=Корпоративный удалённый доступ Дескпорт (VNC/RFB TLS 1.3)
+Comment[ru]=Корпоративный удалённый доступ Дескпорт (VNC/RFB TLS 1.3)
+Exec=/usr/bin/deskport-vnc-viewer ${VIEWER_DESKTOP_ARGS}
+TryExec=/usr/bin/deskport-vnc-viewer
+Icon=deskport-viewer
+Terminal=false
+StartupNotify=true
+StartupWMClass=deskport-viewer
+Categories=Network;RemoteAccess;
+Keywords=vnc;rfb;remote;desktop;deskport;дескпорт;удалённый;доступ;
 EOF
 
 should_build() {
@@ -224,7 +257,7 @@ EOF
     "${vpkg_root}/usr/share/icons/hicolor/scalable/apps"
 
   install -m 0755 "${viewer_bin}" "${vpkg_root}/usr/bin/deskport-vnc-viewer"
-  install -m 0644 "${SRC_DIR}/packaging/linux/deskport-viewer.desktop" "${vpkg_root}/usr/share/applications/deskport-viewer.desktop"
+  install -m 0644 "${GENERATED_VIEWER_DESKTOP}" "${vpkg_root}/usr/share/applications/deskport-viewer.desktop"
   install -m 0644 "${SRC_DIR}/cmd/viewer/deskport-viewer.svg" "${vpkg_root}/usr/share/icons/hicolor/scalable/apps/deskport-viewer.svg"
   install -m 0755 "${SRC_DIR}/packaging/scripts/postinstall-viewer.sh" "${vpkg_root}/DEBIAN/postinst"
   install -m 0755 "${SRC_DIR}/packaging/scripts/postinstall-viewer.sh" "${vpkg_root}/DEBIAN/postrm"
@@ -250,9 +283,9 @@ EOF
   local tar_out="${OUT_DIR}/ubuntu/deskport-agent-${VERSION}-ubuntu-${label}.tar.gz"
   tar -czf "${tar_out}" \
     -C "${WORK_DIR}/bin" "deskport-agent-linux-${label}" "deskport-vnc-viewer-linux-${label}" \
-    -C "${WORK_DIR}" agent.example.json \
+    -C "${WORK_DIR}" agent.example.json deskport-viewer.desktop \
     -C "${SRC_DIR}/packaging" deskport-agent.service \
-    -C "${SRC_DIR}/packaging/linux" deskport-viewer.desktop install-viewer.sh \
+    -C "${SRC_DIR}/packaging/linux" install-viewer.sh \
     -C "${SRC_DIR}/cmd/viewer" deskport-viewer.svg
   echo "    [+] ${tar_out}"
 }
@@ -274,7 +307,7 @@ build_opensuse_rpm() {
   cp "${GENERATED_CONFIG}" "${rpm_top}/SOURCES/agent.example.json"
   cp "${SRC_DIR}/packaging/deskport-agent.service" "${rpm_top}/SOURCES/deskport-agent.service"
   cp "${viewer_bin}" "${rpm_top}/SOURCES/deskport-vnc-viewer"
-  cp "${SRC_DIR}/packaging/linux/deskport-viewer.desktop" "${rpm_top}/SOURCES/deskport-viewer.desktop"
+  cp "${GENERATED_VIEWER_DESKTOP}" "${rpm_top}/SOURCES/deskport-viewer.desktop"
   cp "${SRC_DIR}/cmd/viewer/deskport-viewer.svg" "${rpm_top}/SOURCES/deskport-viewer.svg"
 
   local post_script preremove_script viewer_post_script
@@ -403,9 +436,9 @@ EOF
   local tar_out="${OUT_DIR}/opensuse/deskport-agent-${VERSION}-opensuse-${label}.tar.gz"
   tar -czf "${tar_out}" \
     -C "${WORK_DIR}/bin" "deskport-agent-linux-${label}" "deskport-vnc-viewer-linux-${label}" \
-    -C "${WORK_DIR}" agent.example.json \
+    -C "${WORK_DIR}" agent.example.json deskport-viewer.desktop \
     -C "${SRC_DIR}/packaging" deskport-agent.service \
-    -C "${SRC_DIR}/packaging/linux" deskport-viewer.desktop install-viewer.sh \
+    -C "${SRC_DIR}/packaging/linux" install-viewer.sh \
     -C "${SRC_DIR}/cmd/viewer" deskport-viewer.svg
   echo "    [+] ${tar_out}"
 }

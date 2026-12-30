@@ -129,7 +129,7 @@ export const devices = pgTable('devices', {
   }),
   userFullName: text('user_full_name').notNull().default(''),
   inventoryNumber: text('inventory_number').notNull().default(''),
-  clientVersion: text('client_version').notNull().default('2.0.0.1'),
+  clientVersion: text('client_version').notNull().default('2.0.0.2'),
   tags: text('tags').notNull().default(''),
   vncPortOverride: integer('vnc_port_override'),
   agentCertFingerprint: text('agent_cert_fingerprint').notNull().default(''),

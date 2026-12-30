@@ -5,7 +5,7 @@
 ; регистрирует удаление в «Установленных приложениях» Windows.
 ;
 ; Тихая установка:
-;   deskport-vnc-viewer-2.0.0.1-windows-x64-setup.exe /S /SERVER=https://deskport.corp.local /NODESKTOP=1 /NOSTARTMENU=1 /INSECURE=1
+;   deskport-vnc-viewer-2.0.0.2-windows-x64-setup.exe /S /SERVER=https://deskport.corp.local /NODESKTOP=1 /NOSTARTMENU=1 /INSECURE=1
 
 !include "MUI2.nsh"
 !include "nsDialogs.nsh"
@@ -13,7 +13,7 @@
 !include "FileFunc.nsh"
 
 !ifndef APP_VERSION
-  !define APP_VERSION "2.0.0.1"
+  !define APP_VERSION "2.0.0.2"
 !endif
 !ifndef APP_VERSION_QUAD
   !define APP_VERSION_QUAD "${APP_VERSION}"
@@ -143,6 +143,8 @@ Function .onInit
   ReadRegStr $0 HKLM "${DP_UNINST_KEY}" "InsecureTls"
   ${If} $0 == "1"
     StrCpy $DpInsecureFlag "1"
+  ${ElseIf} $0 == "0"
+    StrCpy $DpInsecureFlag "0"
   ${EndIf}
 
   ; Аргументы командной строки (для тихой установки /S) имеют приоритет
@@ -261,7 +263,9 @@ Section "Deskport Viewer"
     StrCpy $DpLaunchArgs '$DpLaunchArgs --server "$DpServerUrl"'
   ${EndIf}
   ${If} $DpInsecureFlag == "1"
-    StrCpy $DpLaunchArgs "$DpLaunchArgs --insecure"
+    StrCpy $DpLaunchArgs "$DpLaunchArgs --insecure=true"
+  ${Else}
+    StrCpy $DpLaunchArgs "$DpLaunchArgs --insecure=false"
   ${EndIf}
 
   ${If} $DpCreateStartMenu == "1"

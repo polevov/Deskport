@@ -1,4 +1,4 @@
-# Сборка серверной части «Дескпорт» (v2.0.0.1) через Docker (только x64)
+# Сборка серверной части «Дескпорт» (v2.0.0.2) через Docker (только x64)
 
 Сборочный конвейер серверной части (`server-build/`) ориентирован **исключительно на 64-разрядные серверные ОС (`x64` / `amd64` / `x86_64`)**.
 
@@ -48,7 +48,7 @@ docker compose -f server-build/docker-compose.build.yml run --rm --build server-
 
 ### Выборочная сборка нужных ОС
 ```bash
-VERSION="2.0.0.1" TARGETS="ubuntu-x64 opensuse-x64" \
+VERSION="2.0.0.2" TARGETS="ubuntu-x64 opensuse-x64" \
   docker compose -f server-build/docker-compose.build.yml run --rm --build server-builder
 ```
 
@@ -60,7 +60,7 @@ docker build --platform linux/amd64 \
 
 mkdir -p ./dist-server
 docker run --rm \
-  -e VERSION=2.0.0.1 \
+  -e VERSION=2.0.0.2 \
   -e TARGETS="all" \
   -v "$(pwd)/dist-server:/out" \
   deskport-server-builder:x64
@@ -70,9 +70,9 @@ docker run --rm \
 ```bash
 docker build --platform linux/amd64 \
   -f server-build/Dockerfile.runtime \
-  -t deskport-server:2.0.0.1-x64 .
+  -t deskport-server:2.0.0.2-x64 .
 
-docker save deskport-server:2.0.0.1-x64 | gzip > deskport-server-2.0.0.1-linux-x64.tar.gz
+docker save deskport-server:2.0.0.2-x64 | gzip > deskport-server-2.0.0.2-linux-x64.tar.gz
 ```
 
 ---
@@ -83,7 +83,7 @@ docker save deskport-server:2.0.0.1-x64 | gzip > deskport-server-2.0.0.1-linux-x
 
 ### Linux Ubuntu x64
 ```bash
-sudo apt-get update && sudo apt-get install -y nodejs ./deskport-server_2.0.0.1_amd64.deb
+sudo apt-get update && sudo apt-get install -y nodejs ./deskport-server_2.0.0.2_amd64.deb
 psql -h 127.0.0.1 -U deskport_admin -d deskport -f /opt/deskport/db/schema.sql
 sudo nano /etc/deskport/server.env
 sudo systemctl enable --now deskport-server.service
@@ -92,7 +92,7 @@ sudo systemctl status deskport-server --no-pager
 
 ### Linux openSUSE x64
 ```bash
-sudo zypper --no-gpg-checks install -y nodejs22 ./deskport-server-2.0.0.1-1.opensuse.x86_64.rpm
+sudo zypper --no-gpg-checks install -y nodejs22 ./deskport-server-2.0.0.2-1.opensuse.x86_64.rpm
 psql -h 127.0.0.1 -U deskport_admin -d deskport -f /opt/deskport/db/schema.sql
 sudo nano /etc/deskport/server.env
 sudo systemctl enable --now deskport-server.service
@@ -101,7 +101,7 @@ sudo systemctl status deskport-server --no-pager
 
 ### Windows Server / 10 / 11 (x64)
 ```powershell
-.\deskport-server-2.0.0.1-windows-x64-setup.exe /S
+.\deskport-server-2.0.0.2-windows-x64-setup.exe /S
 psql -h 127.0.0.1 -U deskport_admin -d deskport -f "$env:ProgramFiles\Deskport Server\db\schema.sql"
 # Отредактируйте C:\ProgramData\DeskportServer\server.env
 Start-ScheduledTask -TaskName "DeskportServer"

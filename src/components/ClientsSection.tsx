@@ -13,6 +13,7 @@ import {
   Terminal,
 } from 'lucide-react';
 import { api } from '../lib/api.ts';
+import { AGENT_VERSION, APP_VERSION } from '../lib/version.ts';
 import type { DeviceGroup, PocGate, PocGateStatus } from '../types.ts';
 
 interface ClientsSectionProps {
@@ -245,13 +246,14 @@ export function ClientsSection({
     deviceGroups[0] ? String(deviceGroups[0].id) : ''
   );
   const [serverUrl, setServerUrl] = useState(defaultOrigin);
-  const [version, setVersion] = useState('2.0.0.1');
+  const [version, setVersion] = useState(AGENT_VERSION);
   const [tags, setTags] = useState('workstation');
   const [incomingOnly, setIncomingOnly] = useState(true);
+  const [insecureSkipVerify, setInsecureSkipVerify] = useState(false);
 
   // Server config state
   const [serverPlatform, setServerPlatform] = useState<ServerPlatformKey>('docker');
-  const [serverVersion, setServerVersion] = useState('2.0.0.1');
+  const [serverVersion, setServerVersion] = useState(APP_VERSION);
   const [serverPort, setServerPort] = useState('3000');
   const [sqlHost, setSqlHost] = useState('postgres');
   const [sqlDbName, setSqlDbName] = useState('deskport');
@@ -297,8 +299,8 @@ export function ClientsSection({
     [serverPlatform]
   );
 
-  const safeVersion = version.trim() || '2.0.0.1';
-  const safeServerVersion = serverVersion.trim() || '2.0.0.1';
+  const safeVersion = version.trim() || AGENT_VERSION;
+  const safeServerVersion = serverVersion.trim() || APP_VERSION;
   const vncPort = selectedGroup?.vncPort || 5950;
   const silentMode = selectedGroup?.silentMode ?? true;
   const groupCode = selectedGroup?.code || '';
@@ -315,12 +317,12 @@ export function ClientsSection({
         tags: tags.trim(),
         heartbeatIntervalSeconds: 60,
         caCertPath: '',
-        insecureSkipVerify: false,
+        insecureSkipVerify,
       },
       null,
       2
     );
-  }, [serverUrl, groupCode, vncPort, silentMode, incomingOnly, tags]);
+  }, [serverUrl, groupCode, vncPort, silentMode, incomingOnly, tags, insecureSkipVerify]);
 
   const clientDockerCommand = useMemo(() => {
     const targetParam = buildAllTargets ? 'all' : activeTarget.id;
@@ -330,9 +332,11 @@ export function ClientsSection({
       `DEFAULT_SERVER_URL="${serverUrl.trim() || 'https://deskport.corp.local'}" \\`,
       `DEFAULT_VNC_PORT="${vncPort}" \\`,
       ...(groupCode ? [`DEFAULT_GROUP_CODE="${groupCode}" \\`] : []),
+      ...(tags.trim() && tags.trim() !== 'workstation' ? [`DEFAULT_TAGS="${tags.trim()}" \\`] : []),
+      `DEFAULT_INSECURE_SKIP_VERIFY="${insecureSkipVerify ? 'true' : 'false'}" \\`,
       `docker compose -f client/docker-compose.build.yml run --rm --build client-builder`,
     ].join('\n');
-  }, [buildAllTargets, activeTarget.id, safeVersion, serverUrl, vncPort, groupCode]);
+  }, [buildAllTargets, activeTarget.id, safeVersion, serverUrl, vncPort, groupCode, tags, insecureSkipVerify]);
 
   const agentInstallCommand = useMemo(() => {
     const file = activeTarget.agentArtifact(safeVersion);
@@ -340,13 +344,14 @@ export function ClientsSection({
     const safeUrl = serverUrl.trim() || defaultOrigin;
     const groupFlag = groupCode ? ` /GROUP="${groupCode}"` : '';
     const groupEnv = groupCode ? ` \\\n  DESKPORT_GROUP_CODE="${groupCode}"` : '';
+    const insecureWinFlag = insecureSkipVerify ? ' /INSECURE=1' : ' /INSECURE=0';
+    const insecureEnv = ` \\\n  DESKPORT_INSECURE_TLS="${insecureSkipVerify ? '1' : '0'}"`;
 
     if (selectedPlatform === 'windows') {
       return [
         `# 1. Тихая установка службы DeskportAgent (${selectedArch}) от администратора:`,
-        `#    (при запуске без /S откроется мастер с полями сервера, группы и порта)`,
-        `.\\${filename} /S /SERVER="${safeUrl}"${groupFlag} /PORT=${vncPort}`,
-        `#    Для самоподписанного TLS-сертификата на стенде добавьте: /INSECURE=1`,
+        `#    (при запуске без /S откроется мастер с полями сервера, группы, порта и TLS)`,
+        `.\\${filename} /S /SERVER="${safeUrl}"${groupFlag} /PORT=${vncPort}${insecureWinFlag}`,
         ``,
         `# 2. Диагностика связи, ID и статуса службы:`,
         `& "$env:ProgramFiles\\Deskport\\deskport-agent.exe" --check-server`,
@@ -363,16 +368,16 @@ export function ClientsSection({
       return [
         `# 1. Установка DEB-пакета агента (${activeTarget.pkgArch}) с автоконфигурацией:`,
         `sudo DESKPORT_SERVER_URL="${safeUrl}"${groupEnv} \\`,
-        `  DESKPORT_VNC_PORT="${vncPort}" \\`,
+        `  DESKPORT_VNC_PORT="${vncPort}"${insecureEnv} \\`,
         `  apt-get install -y ./${filename}`,
-        `#    (Для самоподписанного TLS на стенде добавьте DESKPORT_INSECURE_TLS=1)`,
         ``,
         `# 2. Проверка связи и службы systemd:`,
         `sudo deskport-agent --check-server`,
         `sudo systemctl status deskport-agent.service --no-pager`,
         ``,
         `# 3. (Опционально) Установка десктопного просмотрщика на этом же ПК:`,
-        `sudo apt-get install -y ./${viewerPkg}`,
+        `sudo DESKPORT_SERVER_URL="${safeUrl}"${insecureEnv} \\`,
+        `  apt-get install -y ./${viewerPkg}`,
       ].join('\n');
     }
     const viewerRpm = activeTarget.viewerPackage
@@ -381,41 +386,46 @@ export function ClientsSection({
     return [
       `# 1. Установка RPM-пакета агента openSUSE (${activeTarget.pkgArch}) с автоконфигурацией:`,
       `sudo DESKPORT_SERVER_URL="${safeUrl}"${groupEnv} \\`,
-      `  DESKPORT_VNC_PORT="${vncPort}" \\`,
+      `  DESKPORT_VNC_PORT="${vncPort}"${insecureEnv} \\`,
       `  zypper --no-gpg-checks install -y ./${filename}`,
-      `#    (Для самоподписанного TLS на стенде добавьте DESKPORT_INSECURE_TLS=1)`,
       ``,
       `# 2. Проверка связи и службы systemd:`,
       `sudo deskport-agent --check-server`,
       `sudo systemctl status deskport-agent.service --no-pager`,
       ``,
       `# 3. (Опционально) Установка десктопного просмотрщика на этом же ПК:`,
-      `sudo zypper --no-gpg-checks install -y ./${viewerRpm}`,
+      `sudo DESKPORT_SERVER_URL="${safeUrl}"${insecureEnv} \\`,
+      `  zypper --no-gpg-checks install -y ./${viewerRpm}`,
     ].join('\n');
-  }, [activeTarget, safeVersion, selectedPlatform, selectedArch, serverUrl, defaultOrigin, groupCode, vncPort]);
+  }, [activeTarget, safeVersion, selectedPlatform, selectedArch, serverUrl, defaultOrigin, groupCode, vncPort, insecureSkipVerify]);
 
   const viewerLaunchCommand = useMemo(() => {
     const safeUrl = serverUrl.trim() || defaultOrigin;
     const bin = selectedPlatform === 'windows' ? `.\\deskport-vnc-viewer-${safeVersion}-windows-${selectedArch}.exe` : `deskport-vnc-viewer`;
+    const insecureWinFlag = insecureSkipVerify ? ' /INSECURE=1' : ' /INSECURE=0';
+    const insecureEnv = `DESKPORT_INSECURE_TLS="${insecureSkipVerify ? '1' : '0'}"`;
+    const insecureCli = insecureSkipVerify ? ' --insecure' : '';
     const installHint =
       selectedPlatform === 'windows'
         ? [
             `# 0. Установка просмотрщика (создаёт ярлыки в меню «Пуск» и на рабочем столе):`,
             `#    Интерактивно — запустите setup.exe; тихое развёртывание:`,
-            `.\\deskport-vnc-viewer-${safeVersion}-windows-${selectedArch}-setup.exe /S /SERVER="${safeUrl}"`,
-            `#    Дополнительно: /NODESKTOP=1 /NOSTARTMENU=1 /INSECURE=1`,
+            `.\\deskport-vnc-viewer-${safeVersion}-windows-${selectedArch}-setup.exe /S /SERVER="${safeUrl}"${insecureWinFlag}`,
+            `#    Дополнительно: /NODESKTOP=1 /NOSTARTMENU=1`,
             ``,
           ]
         : selectedPlatform === 'ubuntu'
           ? [
-              `# 0. Установка пакета (добавляет ярлык «Дескпорт» в меню приложений):`,
-              `sudo apt-get install -y ./deskport-viewer_${safeVersion}_${activeTarget.pkgArch}.deb`,
+              `# 0. Установка пакета (добавляет ярлык «Дескпорт» в меню приложений с параметрами по умолчанию):`,
+              `sudo DESKPORT_SERVER_URL="${safeUrl}" ${insecureEnv} \\`,
+              `  apt-get install -y ./deskport-viewer_${safeVersion}_${activeTarget.pkgArch}.deb`,
               ``,
             ]
           : selectedPlatform === 'opensuse'
             ? [
-                `# 0. Установка пакета (добавляет ярлык «Дескпорт» в меню приложений):`,
-                `sudo zypper --no-gpg-checks install -y ./deskport-viewer-${safeVersion}-1.opensuse.${activeTarget.pkgArch}.rpm`,
+                `# 0. Установка пакета (добавляет ярлык «Дескпорт» в меню приложений с параметрами по умолчанию):`,
+                `sudo DESKPORT_SERVER_URL="${safeUrl}" ${insecureEnv} \\`,
+                `  zypper --no-gpg-checks install -y ./deskport-viewer-${safeVersion}-1.opensuse.${activeTarget.pkgArch}.rpm`,
                 ``,
               ]
             : [];
@@ -436,12 +446,12 @@ export function ClientsSection({
       ``,
       ...linuxMenuHint,
       `# 2. CLI: список доступных рабочих станций:`,
-      `${bin} --cli --server "${safeUrl}" --user operator --list`,
+      `${bin} --cli --server "${safeUrl}"${insecureCli} --user operator --list`,
       ``,
       `# 3. CLI: тест прямого TLS 1.3 + одноразовый билет + RFB 3.8 рукопожатия (без окна):`,
-      `${bin} --cli --server "${safeUrl}" --user operator --connect "418 290 614"`,
+      `${bin} --cli --server "${safeUrl}"${insecureCli} --user operator --connect "418 290 614"`,
     ].join('\n');
-  }, [selectedPlatform, selectedArch, serverUrl, defaultOrigin, safeVersion, activeTarget.pkgArch]);
+  }, [selectedPlatform, selectedArch, serverUrl, defaultOrigin, safeVersion, activeTarget.pkgArch, insecureSkipVerify]);
 
   const serverEnvContent = useMemo(() => {
     return [
@@ -1186,6 +1196,17 @@ export function ClientsSection({
                   <label className="flex items-center gap-2.5 text-xs text-slate-700 cursor-pointer">
                     <input
                       type="checkbox"
+                      checked={insecureSkipVerify}
+                      onChange={(e) => setInsecureSkipVerify(e.target.checked)}
+                      className="h-4 w-4 rounded border-slate-300 text-[#0052a5] focus:ring-[#0052a5]"
+                    />
+                    <span>
+                      Пропускать проверку TLS-сертификата (<code className="font-mono">insecureSkipVerify</code> — для самоподписанного стенда)
+                    </span>
+                  </label>
+                  <label className="flex items-center gap-2.5 text-xs text-slate-700 cursor-pointer">
+                    <input
+                      type="checkbox"
                       checked={buildAllTargets}
                       onChange={(e) => setBuildAllTargets(e.target.checked)}
                       className="h-4 w-4 rounded border-slate-300 text-[#0052a5] focus:ring-[#0052a5]"
@@ -1425,6 +1446,17 @@ export function ClientsSection({
                   ))}
                 </div>
               </div>
+              <label className="flex items-center gap-2.5 text-xs text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={insecureSkipVerify}
+                  onChange={(e) => setInsecureSkipVerify(e.target.checked)}
+                  className="h-4 w-4 rounded border-slate-300 text-[#0052a5] focus:ring-[#0052a5]"
+                />
+                <span>
+                  Пропускать проверку TLS-сертификата (<code className="font-mono">insecureSkipVerify</code>)
+                </span>
+              </label>
             </div>
           </section>
 

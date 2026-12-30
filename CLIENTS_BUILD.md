@@ -1,4 +1,4 @@
-# Сборка и развертывание клиентов «Дескпорт» (v2.0.0.1) через Docker
+# Сборка и развертывание клиентов «Дескпорт» (v2.0.0.2) через Docker
 
 Клиентский комплект **Дескпорт** написан на Go 1.23 с использованием только стандартной библиотеки (`CGO_ENABLED=0`) и включает два бинарника:
 
@@ -55,7 +55,7 @@ docker compose --env-file client/.env.build -f client/docker-compose.build.yml r
 
 ```bash
 TARGETS="windows-x64 opensuse-x64" \
-VERSION="2.0.0.1" \
+VERSION="2.0.0.2" \
 DEFAULT_SERVER_URL="https://deskport.corp.local" \
 DEFAULT_GROUP_CODE="WS-HQ-LAN" \
 DEFAULT_TAGS="workstation, office" \
@@ -69,7 +69,7 @@ docker build -f client/Dockerfile.builder -t deskport-client-builder:latest ./cl
 
 mkdir -p ./dist-clients
 docker run --rm \
-  -e VERSION=2.0.0.1 \
+  -e VERSION=2.0.0.2 \
   -e DEFAULT_SERVER_URL=https://deskport.corp.local \
   -e DEFAULT_VNC_PORT=5950 \
   -e DEFAULT_GROUP_CODE=WS-HQ-LAN \
@@ -84,7 +84,7 @@ docker run --rm \
 
 | Переменная | По умолчанию | Назначение |
 | --- | --- | --- |
-| `VERSION` | `2.0.0.1` | Версия агента, просмотрщика и пакетов |
+| `VERSION` | `2.0.0.2` | Версия агента, просмотрщика и пакетов |
 | `TARGETS` | `all` | `all` или список через пробел (`windows-x64`, `windows-x32`, `ubuntu-x64`, `ubuntu-x32`, `opensuse-x64`, `opensuse-x32`) |
 | `DEFAULT_SERVER_URL` | `https://deskport.corp.local` | URL консоли Дескпорт, вшиваемый в агент, просмотрщик и установщики |
 | `DEFAULT_GROUP_CODE` | *(пусто)* | Код/ключ группы компьютеров при авторегистрации (вшивается в агент, `agent.example.json` и мастер Windows NSIS) |
@@ -112,7 +112,7 @@ docker load < deskport-client-builder.tar.gz
 docker run --rm \
   -v "$(pwd)/client:/src:ro" \
   -v "$(pwd)/dist-clients:/out" \
-  -e VERSION=2.0.0.1 \
+  -e VERSION=2.0.0.2 \
   -e DEFAULT_SERVER_URL=https://deskport.corp.local \
   -e DEFAULT_VNC_PORT=5950 \
   deskport-client-builder:latest
@@ -144,14 +144,14 @@ DESKPORT_TICKET_SECRET=<сгенерированный_секрет_тикето
 
 ```powershell
 # Тихая установка службы DeskportAgent от имени администратора
-.\deskport-vnc-agent-2.0.0.1-windows-x64-setup.exe /S `
+.\deskport-vnc-agent-2.0.0.2-windows-x64-setup.exe /S `
   /SERVER="https://deskport.corp.local" `
   /GROUP="WS-HQ-LAN" `
   /PORT=5950
 # Для самоподписанного TLS-сертификата на стенде добавьте: /INSECURE=1
 ```
 
-Также доступна установка из ZIP через `install-service.ps1` (в интерактивном режиме запрашивает URL сервера и необязательный код группы) либо через CLI-команду:
+Также доступна установка из ZIP через `install-service.ps1` (подтягивает значения по умолчанию из `agent.example.json` или существующего `agent.json`, включая `serverUrl`, `groupCode`, `vncPort`, `caCertPath` и `insecureSkipVerify`) либо через CLI-команду:
 
 ```powershell
 & "$env:ProgramFiles\Deskport\deskport-agent.exe" --install-service `
@@ -175,7 +175,7 @@ Get-Service DeskportAgent
 
 ```powershell
 # Интерактивный мастер (без /S) или тихая установка с ярлыками и адресом сервера:
-.\deskport-vnc-viewer-2.0.0.1-windows-x64-setup.exe /S `
+.\deskport-vnc-viewer-2.0.0.2-windows-x64-setup.exe /S `
   /SERVER="https://deskport.corp.local"
 # Необязательные параметры: /NODESKTOP=1 /NOSTARTMENU=1 /INSECURE=1
 ```
@@ -190,14 +190,17 @@ Get-Service DeskportAgent
 sudo DESKPORT_SERVER_URL="https://deskport.corp.local" \
   DESKPORT_GROUP_CODE="WS-HQ-LAN" \
   DESKPORT_VNC_PORT="5950" \
-  apt-get install -y ./deskport-agent_2.0.0.1_amd64.deb
+  apt-get install -y ./deskport-agent_2.0.0.2_amd64.deb
 # Для самоподписанного TLS на стенде добавьте DESKPORT_INSECURE_TLS=1
 
 sudo deskport-agent --check-server
 sudo systemctl status deskport-agent.service --no-pager
 
-# Установка десктопного просмотрщика (создаёт ярлык «Дескпорт» в меню приложений):
-sudo apt-get install -y ./deskport-viewer_2.0.0.1_amd64.deb
+# Установка десктопного просмотрщика (ярлык «Дескпорт» получает параметры сборки по умолчанию;
+# при необходимости их можно переопределить переменными окружения):
+sudo DESKPORT_SERVER_URL="https://deskport.corp.local" \
+  DESKPORT_INSECURE_TLS="0" \
+  apt-get install -y ./deskport-viewer_2.0.0.2_amd64.deb
 ```
 
 ### 6.3. Linux openSUSE (x64 `x86_64` и x32 `i586`)
@@ -206,14 +209,17 @@ sudo apt-get install -y ./deskport-viewer_2.0.0.1_amd64.deb
 sudo DESKPORT_SERVER_URL="https://deskport.corp.local" \
   DESKPORT_GROUP_CODE="WS-HQ-LAN" \
   DESKPORT_VNC_PORT="5950" \
-  zypper --no-gpg-checks install -y ./deskport-agent-2.0.0.1-1.opensuse.x86_64.rpm
+  zypper --no-gpg-checks install -y ./deskport-agent-2.0.0.2-1.opensuse.x86_64.rpm
 # Для самоподписанного TLS на стенде добавьте DESKPORT_INSECURE_TLS=1
 
 sudo deskport-agent --check-server
 sudo systemctl status deskport-agent.service --no-pager
 
-# Установка десктопного просмотрщика (создаёт ярлык «Дескпорт» в меню приложений):
-sudo zypper --no-gpg-checks install -y ./deskport-viewer-2.0.0.1-1.opensuse.x86_64.rpm
+# Установка десктопного просмотрщика (ярлык «Дескпорт» получает параметры сборки по умолчанию;
+# при необходимости их можно переопределить переменными окружения):
+sudo DESKPORT_SERVER_URL="https://deskport.corp.local" \
+  DESKPORT_INSECURE_TLS="0" \
+  zypper --no-gpg-checks install -y ./deskport-viewer-2.0.0.2-1.opensuse.x86_64.rpm
 ```
 
 ---

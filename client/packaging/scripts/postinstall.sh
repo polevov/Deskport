@@ -16,19 +16,36 @@ fi
 SERVER_URL="${DESKPORT_SERVER_URL:-}"
 GROUP_CODE="${DESKPORT_GROUP_CODE:-}"
 VNC_PORT="${DESKPORT_VNC_PORT:-}"
-INSECURE_TLS="${DESKPORT_INSECURE_TLS:-}"
+INSECURE_TLS="${DESKPORT_INSECURE_TLS:-${DESKPORT_INSECURE_SKIP_VERIFY:-}}"
+TAGS="${DESKPORT_TAGS:-}"
+CA_CERT_PATH="${DESKPORT_CA_CERT_PATH:-}"
+HEARTBEAT_INTERVAL="${DESKPORT_HEARTBEAT_INTERVAL:-}"
 
 # Интерактивный запрос параметров при ручной установке .deb/.rpm в терминале
 if [ -z "$SERVER_URL" ] && [ -t 0 ] && [ -z "${DEBIAN_FRONTEND:-}" ]; then
   DEFAULT_URL="https://deskport.corp.local"
   DEFAULT_GROUP=""
-  if [ -f "$CONFIG_PATH" ] && command -v python3 >/dev/null 2>&1; then
-    CURRENT_URL="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("serverUrl",""))' "$CONFIG_PATH" 2>/dev/null || true)"
-    CURRENT_GROUP="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("groupCode",""))' "$CONFIG_PATH" 2>/dev/null || true)"
+  DEFAULT_PORT="5950"
+  DEFAULT_INSECURE="n"
+  READ_SRC="$CONFIG_PATH"
+  if [ ! -f "$READ_SRC" ] && [ -f "$EXAMPLE_PATH" ]; then
+    READ_SRC="$EXAMPLE_PATH"
+  fi
+  if [ -f "$READ_SRC" ] && command -v python3 >/dev/null 2>&1; then
+    CURRENT_URL="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("serverUrl",""))' "$READ_SRC" 2>/dev/null || true)"
+    CURRENT_GROUP="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("groupCode",""))' "$READ_SRC" 2>/dev/null || true)"
+    CURRENT_PORT="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("vncPort",""))' "$READ_SRC" 2>/dev/null || true)"
+    CURRENT_INSECURE="$(python3 -c 'import json,sys; print("y" if json.load(open(sys.argv[1])).get("insecureSkipVerify",False) else "n")' "$READ_SRC" 2>/dev/null || true)"
     if [ -n "$CURRENT_URL" ]; then
       DEFAULT_URL="$CURRENT_URL"
     fi
     DEFAULT_GROUP="$CURRENT_GROUP"
+    if [ -n "$CURRENT_PORT" ]; then
+      DEFAULT_PORT="$CURRENT_PORT"
+    fi
+    if [ "$CURRENT_INSECURE" = "y" ] || [ "$CURRENT_INSECURE" = "n" ]; then
+      DEFAULT_INSECURE="$CURRENT_INSECURE"
+    fi
   fi
   printf "Адрес сервера Дескпорт [%s]: " "$DEFAULT_URL"
   read -r INPUT_URL || true
@@ -48,12 +65,27 @@ if [ -z "$SERVER_URL" ] && [ -t 0 ] && [ -z "${DEBIAN_FRONTEND:-}" ]; then
       GROUP_CODE="$INPUT_GROUP"
     fi
   fi
+  if [ -z "$VNC_PORT" ]; then
+    printf "Порт VNC (TCP) [%s]: " "$DEFAULT_PORT"
+    read -r INPUT_PORT || true
+    if [ -n "$INPUT_PORT" ]; then
+      VNC_PORT="$INPUT_PORT"
+    fi
+  fi
+  if [ -z "$INSECURE_TLS" ]; then
+    printf "Пропускать проверку TLS-сертификата (y/n) [%s]: " "$DEFAULT_INSECURE"
+    read -r INPUT_INSECURE || true
+    if [ -n "$INPUT_INSECURE" ]; then
+      INSECURE_TLS="$INPUT_INSECURE"
+    fi
+  fi
 fi
 
 # Обновление agent.json переданными параметрами
-if [ -f "$CONFIG_PATH" ] && { [ -n "$SERVER_URL" ] || [ -n "$GROUP_CODE" ] || [ -n "$VNC_PORT" ] || [ -n "$INSECURE_TLS" ]; }; then
+if [ -f "$CONFIG_PATH" ] && { [ -n "$SERVER_URL" ] || [ -n "$GROUP_CODE" ] || [ -n "$VNC_PORT" ] || [ -n "$INSECURE_TLS" ] || [ -n "$TAGS" ] || [ -n "$CA_CERT_PATH" ] || [ -n "$HEARTBEAT_INTERVAL" ]; }; then
   if command -v python3 >/dev/null 2>&1; then
     SERVER_URL="$SERVER_URL" GROUP_CODE="$GROUP_CODE" VNC_PORT="$VNC_PORT" INSECURE_TLS="$INSECURE_TLS" \
+      TAGS="$TAGS" CA_CERT_PATH="$CA_CERT_PATH" HEARTBEAT_INTERVAL="$HEARTBEAT_INTERVAL" \
       python3 - "$CONFIG_PATH" <<'PYEOF'
 import json, os, sys
 path = sys.argv[1]
@@ -62,17 +94,26 @@ with open(path, "r", encoding="utf-8") as f:
 server_url = os.environ.get("SERVER_URL", "").strip()
 group_code = os.environ.get("GROUP_CODE", "").strip()
 vnc_port = os.environ.get("VNC_PORT", "").strip()
-insecure = os.environ.get("INSECURE_TLS", "").strip()
+insecure = os.environ.get("INSECURE_TLS", "").strip().lower()
+tags = os.environ.get("TAGS", "").strip()
+ca_cert = os.environ.get("CA_CERT_PATH", "").strip()
+hb = os.environ.get("HEARTBEAT_INTERVAL", "").strip()
 if server_url:
     cfg["serverUrl"] = server_url
 if group_code:
     cfg["groupCode"] = group_code
 if vnc_port.isdigit() and 1 <= int(vnc_port) <= 65535:
     cfg["vncPort"] = int(vnc_port)
-if insecure in ("1", "true", "TRUE", "yes"):
+if insecure in ("1", "true", "yes", "on", "y", "д", "да"):
     cfg["insecureSkipVerify"] = True
-elif insecure in ("0", "false", "FALSE", "no"):
+elif insecure in ("0", "false", "no", "off", "n", "н", "нет"):
     cfg["insecureSkipVerify"] = False
+if tags:
+    cfg["tags"] = tags
+if ca_cert:
+    cfg["caCertPath"] = ca_cert
+if hb.isdigit() and int(hb) >= 10:
+    cfg["heartbeatIntervalSeconds"] = int(hb)
 with open(path, "w", encoding="utf-8") as f:
     json.dump(cfg, f, ensure_ascii=False, indent=2)
     f.write("\n")

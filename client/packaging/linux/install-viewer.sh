@@ -40,6 +40,31 @@ case "${EXEC_BIN}" in
   *) EXEC_LINE="${EXEC_BIN}" ;;
 esac
 
+SERVER_URL="${DESKPORT_SERVER_URL:-}"
+INSECURE_TLS="${DESKPORT_INSECURE_TLS:-${DESKPORT_INSECURE_SKIP_VERIFY:-}}"
+EXAMPLE_CFG="${SCRIPT_DIR}/agent.example.json"
+
+if [ -f "${EXAMPLE_CFG}" ] && command -v python3 >/dev/null 2>&1; then
+  if [ -z "${SERVER_URL}" ]; then
+    SERVER_URL="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("serverUrl",""))' "${EXAMPLE_CFG}" 2>/dev/null || true)"
+  fi
+  if [ -z "${INSECURE_TLS}" ]; then
+    INSECURE_TLS="$(python3 -c 'import json,sys; print("true" if json.load(open(sys.argv[1])).get("insecureSkipVerify",False) else "false")' "${EXAMPLE_CFG}" 2>/dev/null || true)"
+  fi
+fi
+
+DESKTOP_ARGS="--gui"
+if [ -n "${SERVER_URL}" ]; then
+  ESCAPED_SERVER="$(printf '%s' "${SERVER_URL}" | tr -d '\r\n' | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/\$/\\$/g' -e 's/`/\\`/g' -e 's/%/%%/g')"
+  DESKTOP_ARGS="${DESKTOP_ARGS} --server \"${ESCAPED_SERVER}\""
+fi
+if [ -n "${INSECURE_TLS}" ]; then
+  case "$(printf '%s' "${INSECURE_TLS}" | tr '[:upper:]' '[:lower:]')" in
+    1|true|yes|on|y|д|да) DESKTOP_ARGS="${DESKTOP_ARGS} --insecure=true" ;;
+    0|false|no|off|n|н|нет) DESKTOP_ARGS="${DESKTOP_ARGS} --insecure=false" ;;
+  esac
+fi
+
 cat > "${APP_DIR}/deskport-viewer.desktop" <<EOF
 [Desktop Entry]
 Version=1.0
@@ -50,7 +75,7 @@ GenericName=Remote Desktop Client
 GenericName[ru]=Клиент удалённого рабочего стола
 Comment=Корпоративный удалённый доступ Дескпорт (VNC/RFB TLS 1.3)
 Comment[ru]=Корпоративный удалённый доступ Дескпорт (VNC/RFB TLS 1.3)
-Exec=${EXEC_LINE} --gui
+Exec=${EXEC_LINE} ${DESKTOP_ARGS}
 TryExec=${EXEC_BIN}
 Icon=deskport-viewer
 Terminal=false
@@ -69,3 +94,6 @@ fi
 
 echo "Дескпорт установлен: ${BIN_DIR}/deskport-vnc-viewer"
 echo "Ярлык добавлен в меню «Интернет»: ${APP_DIR}/deskport-viewer.desktop"
+if [ -n "${SERVER_URL}" ]; then
+  echo "Параметры по умолчанию: сервер=${SERVER_URL}, insecure=${INSECURE_TLS:-false}"
+fi

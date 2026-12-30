@@ -23,7 +23,7 @@ import (
 )
 
 var (
-	Version                   = "2.0.0.1"
+	Version                   = "2.0.0.2"
 	DefaultServerURL          = "https://deskport.corp.local"
 	DefaultInsecureSkipVerify = "false"
 )
