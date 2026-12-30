@@ -23,7 +23,7 @@ import (
 )
 
 var (
-	Version                   = "2.0.0"
+	Version                   = "2.0.0.1"
 	DefaultServerURL          = "https://deskport.corp.local"
 	DefaultInsecureSkipVerify = "false"
 )
@@ -36,6 +36,7 @@ type Peer struct {
 	IPAddress       string `json:"ipAddress"`
 	UserFullName    string `json:"userFullName"`
 	InventoryNumber string `json:"inventoryNumber"`
+	ClientVersion   string `json:"clientVersion"`
 	VNCPort         int    `json:"vncPort"`
 	Status          string `json:"status"`
 	SilentMode      bool   `json:"silentMode"`

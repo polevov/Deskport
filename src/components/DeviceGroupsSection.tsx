@@ -128,7 +128,7 @@ const EMPTY_DEVICE_FORM: DeviceFormState = {
   status: 'online',
   deviceGroupIds: [],
   assignedUserId: '',
-  clientVersion: '2.0.0',
+  clientVersion: '2.0.0.1',
   tags: '',
   requireApproval: false,
   unattendedPassword: '',
@@ -726,7 +726,7 @@ export function DeviceGroupsSection({
         assignedUserId: deviceForm.assignedUserId
           ? Number(deviceForm.assignedUserId)
           : null,
-        clientVersion: deviceForm.clientVersion.trim() || '2.0.0',
+        clientVersion: deviceForm.clientVersion.trim() || '2.0.0.1',
         tags: deviceForm.tags.trim(),
         requireApproval: deviceForm.requireApproval,
         ...(deviceForm.unattendedPassword.trim()

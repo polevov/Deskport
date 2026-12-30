@@ -80,7 +80,7 @@ CREATE TABLE IF NOT EXISTS devices (
   status TEXT NOT NULL DEFAULT 'online',
   device_group_id INTEGER REFERENCES device_groups(id) ON DELETE SET NULL,
   assigned_user_id INTEGER REFERENCES rustdesk_users(id) ON DELETE SET NULL,
-  client_version TEXT NOT NULL DEFAULT '1.3.7',
+  client_version TEXT NOT NULL DEFAULT '2.0.0.1',
   tags TEXT NOT NULL DEFAULT '',
   unattended_password_enc TEXT,
   last_seen_at TIMESTAMP NOT NULL DEFAULT NOW(),

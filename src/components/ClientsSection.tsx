@@ -245,13 +245,13 @@ export function ClientsSection({
     deviceGroups[0] ? String(deviceGroups[0].id) : ''
   );
   const [serverUrl, setServerUrl] = useState(defaultOrigin);
-  const [version, setVersion] = useState('2.0.0');
+  const [version, setVersion] = useState('2.0.0.1');
   const [tags, setTags] = useState('workstation');
   const [incomingOnly, setIncomingOnly] = useState(true);
 
   // Server config state
   const [serverPlatform, setServerPlatform] = useState<ServerPlatformKey>('docker');
-  const [serverVersion, setServerVersion] = useState('2.0.0');
+  const [serverVersion, setServerVersion] = useState('2.0.0.1');
   const [serverPort, setServerPort] = useState('3000');
   const [sqlHost, setSqlHost] = useState('postgres');
   const [sqlDbName, setSqlDbName] = useState('deskport');
@@ -297,8 +297,8 @@ export function ClientsSection({
     [serverPlatform]
   );
 
-  const safeVersion = version.trim() || '2.0.0';
-  const safeServerVersion = serverVersion.trim() || '2.0.0';
+  const safeVersion = version.trim() || '2.0.0.1';
+  const safeServerVersion = serverVersion.trim() || '2.0.0.1';
   const vncPort = selectedGroup?.vncPort || 5950;
   const silentMode = selectedGroup?.silentMode ?? true;
   const groupCode = selectedGroup?.code || '';

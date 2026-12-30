@@ -12,8 +12,10 @@ import { db } from './src/db/index.ts';
 import { auditEvents, deviceGroupMemberships, deviceGroups, devices } from './src/db/schema.ts';
 import {
   getAvailableAgentUpdates,
+  getAvailableViewerUpdates,
   resolveAgentUpdateForHeartbeat,
 } from './src/lib/agent-updates.ts';
+import { APP_VERSION, AGENT_VERSION } from './src/lib/version.ts';
 import {
   AuthRequest,
   clearSessionCookie,
@@ -179,7 +181,7 @@ function sendRouteError(res: Response, error: unknown, fallback: string) {
 app.get('/api/auth/status', async (_req, res) => {
   try {
     const status = await getAuthStatus();
-    res.json(status);
+    res.json({ ...status, serverVersion: APP_VERSION });
   } catch (error) {
     sendRouteError(res, error, 'Не удалось проверить состояние авторизации');
   }
@@ -216,6 +218,7 @@ app.post('/api/auth/setup', async (req, res) => {
     setSessionCookie(req, res, token);
     res.status(201).json({
       token,
+      serverVersion: APP_VERSION,
       user: {
         username: session.username,
         displayName: session.displayName,
@@ -267,6 +270,7 @@ app.post('/api/auth/login', async (req, res) => {
     setSessionCookie(req, res, result.token);
     res.json({
       token: result.token,
+      serverVersion: APP_VERSION,
       user: {
         username: result.session.username,
         displayName: result.session.displayName,
@@ -288,6 +292,7 @@ app.get('/api/auth/me', requireAuth, (req: AuthRequest, res) => {
     email: s.email,
     role: s.role,
     accountType: s.accountType,
+    serverVersion: APP_VERSION,
   });
 });
 
@@ -354,7 +359,9 @@ app.get('/api/workspace', requireAuth, requireConsolePrivileged, async (req: Aut
         accountType: s.accountType,
       },
       ...data,
+      serverVersion: APP_VERSION,
       availableAgentUpdates: getAvailableAgentUpdates(getClientsDistDir()),
+      availableViewerUpdates: getAvailableViewerUpdates(getClientsDistDir()),
     });
   } catch (error) {
     sendRouteError(res, error, 'Не удалось загрузить рабочее пространство');
@@ -915,7 +922,7 @@ app.post('/api/devices', requireAuth, requireConsolePrivileged, async (req: Auth
         assignedUserId: parseNullableInt(req.body?.assignedUserId),
         userFullName: cleanStr(req.body?.userFullName, 160),
         inventoryNumber: cleanStr(req.body?.inventoryNumber, 64),
-        clientVersion: cleanStr(req.body?.clientVersion, 24) || '2.0.0',
+        clientVersion: cleanStr(req.body?.clientVersion, 24) || AGENT_VERSION,
         tags: cleanStr(req.body?.tags, 200),
         vncPortOverride,
         agentCertFingerprint: cleanStr(req.body?.agentCertFingerprint, 128),
@@ -1567,6 +1574,7 @@ app.get('/api/client/ping', (_req: Request, res: Response) => {
   res.json({
     ok: true,
     service: 'deskport',
+    serverVersion: APP_VERSION,
     serverTime: new Date().toISOString(),
   });
 });
@@ -1582,7 +1590,7 @@ app.post('/api/client/heartbeat', async (req: Request, res: Response) => {
     }
 
     const parsedVncPort = parsePositiveInt(req.body?.vncPort);
-    const clientVersion = cleanStr(req.body?.clientVersion, 24) || '2.0.0';
+    const clientVersion = cleanStr(req.body?.clientVersion, 24) || AGENT_VERSION;
     const osLabel = cleanStr(req.body?.os, 80) || 'Linux';
     const result = await upsertDeviceFromAgent({
       deviceId,
@@ -1706,7 +1714,7 @@ function classifyDownloadArtifact(platform: DownloadPlatform, filename: string) 
     (platform === 'ubuntu' && format === 'deb') ||
     (platform === 'opensuse' && format === 'rpm');
 
-  const versionMatch = filename.match(/(\d+\.\d+\.\d+)/);
+  const versionMatch = filename.match(/(\d+\.\d+\.\d+(?:\.\d+)?)/);
   return {
     kind,
     arch,

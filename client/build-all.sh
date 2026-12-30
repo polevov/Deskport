@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-VERSION="${VERSION:-2.0.0}"
+VERSION="${VERSION:-2.0.0.1}"
 BUILD_DATE="${BUILD_DATE:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}"
 DEFAULT_SERVER_URL="${DEFAULT_SERVER_URL:-https://deskport.corp.local}"
 DEFAULT_VNC_PORT="${DEFAULT_VNC_PORT:-5950}"

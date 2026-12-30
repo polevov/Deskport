@@ -272,7 +272,9 @@ export interface WorkspaceData {
   pocGates: PocGate[];
   auditAppendOnly: boolean;
   workspaceSettings: WorkspaceSettings;
+  serverVersion?: string;
   availableAgentUpdates?: AvailableAgentUpdate[];
+  availableViewerUpdates?: AvailableAgentUpdate[];
 }
 
 export type ActivityScope = 'all' | 'self';

@@ -15,7 +15,7 @@ const PLATFORM_AGENT_PACKAGE_RE: Record<DownloadPlatform, RegExp> = {
   opensuse: /\.rpm$/i,
 };
 const SHA256_HEX_RE = /^[a-f0-9]{64}$/i;
-const SEMVER_RE = /^v?(\d+)\.(\d+)\.(\d+)(?:-[a-zA-Z0-9.-]+)?$/;
+const SEMVER_RE = /^v?(\d+)\.(\d+)\.(\d+)(?:\.(\d+))?(?:-[a-zA-Z0-9.-]+)?$/;
 
 export interface AgentUpdateOffer {
   version: string;
@@ -34,29 +34,32 @@ interface CacheEntry {
 }
 
 const CACHE_TTL_MS = 10_000;
-let cached: CacheEntry | null = null;
+let cachedAgent: CacheEntry | null = null;
+let cachedViewer: CacheEntry | null = null;
 
-export function parseSemver(raw: string): [number, number, number] | null {
+export function parseSemver(raw: string): [number, number, number, number] | null {
   const m = String(raw || '').trim().match(SEMVER_RE);
   if (!m) return null;
   const major = Number(m[1]);
   const minor = Number(m[2]);
   const patch = Number(m[3]);
+  const build = m[4] ? Number(m[4]) : 0;
   if (
     !Number.isSafeInteger(major) ||
     !Number.isSafeInteger(minor) ||
-    !Number.isSafeInteger(patch)
+    !Number.isSafeInteger(patch) ||
+    !Number.isSafeInteger(build)
   ) {
     return null;
   }
-  return [major, minor, patch];
+  return [major, minor, patch, build];
 }
 
 export function compareSemver(a: string, b: string): number {
   const pa = parseSemver(a);
   const pb = parseSemver(b);
   if (!pa || !pb) return 0;
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < 4; i++) {
     if (pa[i] !== pb[i]) return pa[i] > pb[i] ? 1 : -1;
   }
   return 0;
@@ -128,11 +131,17 @@ function detectArchFromFilename(filename: string): 'x64' | 'x32' | null {
 }
 
 function extractVersionFromFilename(filename: string): string {
-  const m = filename.match(/(\d+\.\d+\.\d+)/);
+  const m = filename.match(/(\d+\.\d+\.\d+(?:\.\d+)?)/);
   return m ? m[1] : '';
 }
 
-export function getAvailableAgentUpdates(baseDir: string): AvailableAgentUpdate[] {
+function getAvailableUpdates(baseDir: string, kind: 'agent' | 'viewer'): AvailableAgentUpdate[] {
+  const cacheSlot = kind === 'viewer' ? 'viewer' : 'agent';
+  const cached = cacheSlot === 'viewer' ? cachedViewer : cachedAgent;
+  const setCached = (entry: CacheEntry) => {
+    if (cacheSlot === 'viewer') cachedViewer = entry;
+    else cachedAgent = entry;
+  };
   const now = Date.now();
   if (cached && cached.baseDir === baseDir && now - cached.checkedAt < CACHE_TTL_MS) {
     return cached.items;
@@ -142,7 +151,7 @@ export function getAvailableAgentUpdates(baseDir: string): AvailableAgentUpdate[
   try {
     realBase = fs.realpathSync(baseDir);
   } catch {
-    cached = { baseDir, checkedAt: now, items: [] };
+    setCached({ baseDir, checkedAt: now, items: [] });
     return [];
   }
 
@@ -161,8 +170,7 @@ export function getAvailableAgentUpdates(baseDir: string): AvailableAgentUpdate[
 
     for (const filename of entries) {
       const lower = filename.toLowerCase();
-      // Host-agent packages only — never offer desktop viewer as an agent self-update
-      if (lower.includes('viewer')) continue;
+      if (kind === 'viewer' ? !lower.includes('viewer') : lower.includes('viewer')) continue;
       if (!PLATFORM_AGENT_PACKAGE_RE[platform].test(filename)) continue;
 
       const arch = detectArchFromFilename(filename);
@@ -224,8 +232,16 @@ export function getAvailableAgentUpdates(baseDir: string): AvailableAgentUpdate[
     return a.arch === b.arch ? 0 : a.arch === 'x64' ? -1 : 1;
   });
 
-  cached = { baseDir, checkedAt: now, items };
+  setCached({ baseDir, checkedAt: now, items });
   return items;
+}
+
+export function getAvailableAgentUpdates(baseDir: string): AvailableAgentUpdate[] {
+  return getAvailableUpdates(baseDir, 'agent');
+}
+
+export function getAvailableViewerUpdates(baseDir: string): AvailableAgentUpdate[] {
+  return getAvailableUpdates(baseDir, 'viewer');
 }
 
 export function normalizeAgentPlatform(

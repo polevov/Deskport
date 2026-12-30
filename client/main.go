@@ -42,7 +42,7 @@ import (
 
 // Значения, задаваемые при сборке через -ldflags в Docker.
 var (
-	Version                   = "2.0.0"
+	Version                   = "2.0.0.1"
 	BuildDate                 = "dev"
 	DefaultServerURL          = "https://deskport.corp.local"
 	DefaultVNCPort            = "5950"

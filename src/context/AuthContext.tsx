@@ -10,6 +10,7 @@ interface AuthContextValue {
   user: SessionUser | null;
   loading: boolean;
   initialized: boolean;
+  serverVersion: string;
   authError: string | null;
   clearAuthError: () => void;
   login: (username: string, password: string) => Promise<void>;
@@ -28,6 +29,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<SessionUser | null>(null);
   const [loading, setLoading] = useState(true);
   const [initialized, setInitialized] = useState(true);
+  const [serverVersion, setServerVersion] = useState<string>('');
   const [authError, setAuthError] = useState<string | null>(null);
 
   const handleForcedSignOut = useCallback(() => {
@@ -47,12 +49,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         const status = await api.getAuthStatus();
         if (cancelled) return;
         setInitialized(status.initialized);
+        if (status.serverVersion) setServerVersion(status.serverVersion);
 
         if (status.initialized) {
           try {
             const restoredUser = await api.getMe();
             if (!cancelled) {
-              setUser(restoredUser);
+              const { serverVersion: meServerVersion, ...sessionUser } = restoredUser;
+              if (meServerVersion) setServerVersion(meServerVersion);
+              setUser(sessionUser);
             }
           } catch {
             // No active session cookie or session expired -> show login screen without error banner
@@ -83,6 +88,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setAuthError(null);
     try {
       const result = await api.login(username, password);
+      if (result.serverVersion) setServerVersion(result.serverVersion);
       setSessionToken(result.token);
       setUser(result.user);
       setInitialized(true);
@@ -136,6 +142,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         user,
         loading,
         initialized,
+        serverVersion,
         authError,
         clearAuthError,
         login,

@@ -6,7 +6,7 @@ services:
     image: deskport-client-builder:latest
     environment:
       # Версия клиентских пакетов
-      VERSION: ${VERSION:-2.0.0}
+      VERSION: ${VERSION:-2.0.0.1}
       # Значения по умолчанию, вшиваемые в бинарники и шаблон agent.example.json
       # (при установке/запуске переопределяются agent.json или флагами CLI)
       DEFAULT_SERVER_URL: ${DEFAULT_SERVER_URL:-https://deskport.corp.local}

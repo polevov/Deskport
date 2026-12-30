@@ -42,8 +42,34 @@ type viewerPrefs struct {
 	ServerURL        string `json:"serverUrl"`
 	Username         string `json:"username"`
 	Insecure         bool   `json:"insecure"`
+	ServerVersion    string `json:"serverVersion,omitempty"`
 	RememberPassword bool   `json:"rememberPassword,omitempty"`
 	PasswordEnc      string `json:"passwordEnc,omitempty"`
+}
+
+func fetchServerVersion(client *http.Client, serverURL string) string {
+	if client == nil || strings.TrimSpace(serverURL) == "" {
+		return ""
+	}
+	req, err := http.NewRequest(http.MethodGet, strings.TrimRight(serverURL, "/")+"/api/client/ping", nil)
+	if err != nil {
+		return ""
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return ""
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		return ""
+	}
+	var out struct {
+		ServerVersion string `json:"serverVersion"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&out); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(out.ServerVersion)
 }
 
 func viewerKeyPath() string {
@@ -363,6 +389,7 @@ func (s *viewerServer) handler() http.Handler {
 		defer s.mu.Unlock()
 		writeJSON(w, http.StatusOK, map[string]any{
 			"version":          Version,
+			"serverVersion":    s.prefs.ServerVersion,
 			"serverUrl":        s.prefs.ServerURL,
 			"username":         s.prefs.Username,
 			"insecure":         s.prefs.Insecure,
@@ -440,10 +467,12 @@ func (s *viewerServer) handler() http.Handler {
 			return
 		}
 
+		serverVersion := fetchServerVersion(client, req.ServerURL)
 		prefs := viewerPrefs{
 			ServerURL:        req.ServerURL,
 			Username:         req.Username,
 			Insecure:         req.Insecure,
+			ServerVersion:    serverVersion,
 			RememberPassword: req.RememberPassword,
 		}
 		if req.RememberPassword {
@@ -469,6 +498,7 @@ func (s *viewerServer) handler() http.Handler {
 
 		writeJSON(w, http.StatusOK, map[string]any{
 			"ok":               true,
+			"serverVersion":    prefs.ServerVersion,
 			"serverUrl":        prefs.ServerURL,
 			"username":         prefs.Username,
 			"insecure":         prefs.Insecure,

@@ -81,7 +81,7 @@ function readInitialSection(): NavSection {
 }
 
 function ConsoleWorkspace() {
-  const { user, logout } = useAuth();
+  const { user, logout, serverVersion } = useAuth();
   const [activeSection, setActiveSection] = useState<NavSection>(readInitialSection);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
@@ -282,6 +282,9 @@ function ConsoleWorkspace() {
           <div className="truncate font-mono text-[11px] text-[#89b9e6]">
             {user?.username} · {user?.email}
           </div>
+          <div className="mt-1 font-mono text-[10px] text-[#7fa8d0]">
+            Сервер v{serverVersion || '—'}
+          </div>
           <div className="mt-3 flex flex-col gap-1.5">
             <a
               href="/docs/user-guide.html"
@@ -374,6 +377,9 @@ function ConsoleWorkspace() {
               <div className="truncate font-mono text-xs text-[#9fd4f5]">
                 {user?.username}
               </div>
+              <div className="truncate font-mono text-[10px] text-[#7fa8d0]">
+                Сервер v{serverVersion || '—'}
+              </div>
               <a
                 href="/docs/user-guide.html"
                 target="_blank"
@@ -438,7 +444,7 @@ function ConsoleWorkspace() {
                 {sectionMeta.breadcrumb}
               </h1>
               <div className="hidden truncate text-[11px] text-[#b9d4ee] sm:block">
-                Корпоративная система удалённого доступа Дескпорт
+                Корпоративная система удалённого доступа Дескпорт · сервер v{serverVersion || '—'}
               </div>
             </div>
           </div>
@@ -615,7 +621,9 @@ function ConsoleWorkspace() {
                   settings={workspace.workspaceSettings}
                   deviceGroups={workspace.deviceGroups}
                   devices={workspace.devices}
+                  serverVersion={workspace.serverVersion || serverVersion}
                   availableAgentUpdates={workspace.availableAgentUpdates ?? []}
+                  availableViewerUpdates={workspace.availableViewerUpdates ?? []}
                   onRefresh={loadWorkspace}
                   onNotify={showToast}
                   onNavigate={handleSelectNav}
@@ -728,7 +736,7 @@ function ConsoleWorkspace() {
 }
 
 function UserActivityPortal() {
-  const { user, logout } = useAuth();
+  const { user, logout, serverVersion } = useAuth();
   const [activeTab, setActiveTab] = useState<'devices' | 'activity'>('devices');
   const [activeVncDevice, setActiveVncDevice] = useState<Device | null>(null);
   const [peerStatsVersion, setPeerStatsVersion] = useState(0);
@@ -813,7 +821,7 @@ function UserActivityPortal() {
                 : 'Дескпорт · Моя активность'}
             </h1>
             <div className="hidden truncate text-[11px] text-[#b9d4ee] sm:block">
-              Личный кабинет · ОАО «Уралтрубпром»
+              Личный кабинет · ОАО «Уралтрубпром» · сервер v{serverVersion || '—'}
             </div>
           </div>
         </div>

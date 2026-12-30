@@ -92,7 +92,7 @@ async function apiRequest<T>(
 export const api = {
   // Local Closed-Contour Auth
   getAuthStatus: () =>
-    apiRequest<{ initialized: boolean; envConfigured: boolean }>(
+    apiRequest<{ initialized: boolean; envConfigured: boolean; serverVersion?: string }>(
       '/api/auth/status',
       { method: 'GET' },
       { requireAuth: false }
@@ -106,7 +106,7 @@ export const api = {
     ),
 
   getMe: () =>
-    apiRequest<SessionUser>(
+    apiRequest<SessionUser & { serverVersion?: string }>(
       '/api/auth/me',
       { method: 'GET' },
       { requireAuth: true, suppressUnauthorizedHandler: true }
@@ -118,7 +118,7 @@ export const api = {
     displayName: string;
     email: string;
   }) =>
-    apiRequest<{ token: string; user: SessionUser }>(
+    apiRequest<{ token: string; serverVersion?: string; user: SessionUser }>(
       '/api/auth/setup',
       {
         method: 'POST',
@@ -128,7 +128,7 @@ export const api = {
     ),
 
   login: (username: string, password: string) =>
-    apiRequest<{ token: string; user: SessionUser }>(
+    apiRequest<{ token: string; serverVersion?: string; user: SessionUser }>(
       '/api/auth/login',
       {
         method: 'POST',

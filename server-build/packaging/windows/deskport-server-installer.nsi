@@ -6,7 +6,7 @@
 !include "x64.nsh"
 
 !ifndef APP_VERSION
-  !define APP_VERSION "1.4.0"
+  !define APP_VERSION "2.0.0.1"
 !endif
 !ifndef STAGE_DIR
   !define STAGE_DIR "/tmp/deskport-server-build/win-x64"

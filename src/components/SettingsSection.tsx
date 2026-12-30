@@ -29,7 +29,9 @@ interface SettingsSectionProps {
   settings: WorkspaceSettings;
   deviceGroups: DeviceGroup[];
   devices: Device[];
+  serverVersion?: string;
   availableAgentUpdates?: AvailableAgentUpdate[];
+  availableViewerUpdates?: AvailableAgentUpdate[];
   onRefresh: () => Promise<void>;
   onNotify: (message: string) => void;
   onNavigate: (section: NavSection) => void;
@@ -39,7 +41,9 @@ export function SettingsSection({
   settings,
   deviceGroups,
   devices,
+  serverVersion = '',
   availableAgentUpdates = [],
+  availableViewerUpdates = [],
   onRefresh,
   onNotify,
   onNavigate,
@@ -443,41 +447,43 @@ export function SettingsSection({
             </div>
           </div>
 
-          <div className="rounded-lg border border-[#d8e0eb] bg-white p-5 space-y-2.5">
-            <h4 className="text-xs font-semibold text-slate-900">
-              Пакеты хост-агентов в dist-clients/
-            </h4>
-            {availableAgentUpdates.length === 0 ? (
-              <p className="text-xs leading-relaxed text-slate-500">
-                Актуальные установщики агентов пока не найдены. После сборки через{' '}
-                <code className="font-mono text-slate-700">client-builder</code> пакеты и{' '}
-                <code className="font-mono text-slate-700">SHA256SUMS.txt</code> появятся здесь
-                автоматически.
-              </p>
-            ) : (
-              <ul className="divide-y divide-slate-100 text-xs">
-                {availableAgentUpdates.map((item) => (
-                  <li
-                    key={`${item.platform}-${item.arch}`}
-                    className="flex items-center justify-between gap-2 py-1.5"
-                  >
-                    <span className="text-slate-700">
-                      {UPDATE_PLATFORM_LABELS[item.platform]} {item.arch}
-                    </span>
-                    <span className="flex items-center gap-1.5 font-mono text-[11px]">
-                      <span className="text-slate-900">v{item.version}</span>
-                      <span
-                        className={
-                          item.hasChecksum ? 'text-emerald-700' : 'text-amber-700'
-                        }
-                      >
-                        {item.hasChecksum ? 'SHA-256' : 'нет хэша'}
-                      </span>
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            )}
+          <div className="rounded-lg border border-[#d8e0eb] bg-white p-5 space-y-3">
+            <div>
+              <h4 className="text-xs font-semibold text-slate-900">Версии компонентов</h4>
+              <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px] text-slate-600">
+                <span>Сервер <span className="font-semibold text-slate-900">v{serverVersion || '—'}</span></span>
+              </div>
+            </div>
+            <div className="border-t border-slate-100 pt-2.5">
+              <h5 className="text-xs font-semibold text-slate-800">Хост-агенты</h5>
+              {availableAgentUpdates.length === 0 ? (
+                <p className="mt-1 text-xs text-slate-500">Пакеты агентов не найдены в dist-clients/.</p>
+              ) : (
+                <ul className="mt-1 divide-y divide-slate-100 text-xs">
+                  {availableAgentUpdates.map((item) => (
+                    <li key={`${item.platform}-${item.arch}`} className="flex items-center justify-between gap-2 py-1">
+                      <span className="text-slate-700">{UPDATE_PLATFORM_LABELS[item.platform]} {item.arch}</span>
+                      <span className="font-mono text-[11px] text-slate-900">v{item.version}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+            <div className="border-t border-slate-100 pt-2.5">
+              <h5 className="text-xs font-semibold text-slate-800">Просмотрщик</h5>
+              {availableViewerUpdates.length === 0 ? (
+                <p className="mt-1 text-xs text-slate-500">Пакеты просмотрщика не найдены в dist-clients/.</p>
+              ) : (
+                <ul className="mt-1 divide-y divide-slate-100 text-xs">
+                  {availableViewerUpdates.map((item) => (
+                    <li key={`${item.platform}-${item.arch}`} className="flex items-center justify-between gap-2 py-1">
+                      <span className="text-slate-700">{UPDATE_PLATFORM_LABELS[item.platform]} {item.arch}</span>
+                      <span className="font-mono text-[11px] text-slate-900">v{item.version}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
           </div>
         </div>
       </div>

@@ -5,7 +5,7 @@
 ; проверки связи в прокручиваемом поле, открывает брандмауэр и запускает службу Windows.
 ;
 ; Тихая установка:
-;   deskport-vnc-agent-2.0.0-windows-x64-setup.exe /S /SERVER=http://192.168.10.50:3030 /GROUP=WS-HQ-LAN /PORT=5950 /INSECURE=1
+;   deskport-vnc-agent-2.0.0.1-windows-x64-setup.exe /S /SERVER=http://192.168.10.50:3030 /GROUP=WS-HQ-LAN /PORT=5950 /INSECURE=1
 
 !include "MUI2.nsh"
 !include "nsDialogs.nsh"
@@ -13,10 +13,10 @@
 !include "FileFunc.nsh"
 
 !ifndef APP_VERSION
-  !define APP_VERSION "2.0.0"
+  !define APP_VERSION "2.0.0.1"
 !endif
 !ifndef APP_VERSION_QUAD
-  !define APP_VERSION_QUAD "${APP_VERSION}.0"
+  !define APP_VERSION_QUAD "${APP_VERSION}"
 !endif
 !ifndef ARCH_LABEL
   !define ARCH_LABEL "x64"

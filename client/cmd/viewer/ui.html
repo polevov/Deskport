@@ -183,6 +183,7 @@
     }
     .tab-close:hover { background: rgba(239,68,68,.28); color: #fff; }
     .tabbar-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+    .version-meta { font-size: 11px; color: var(--muted); white-space: nowrap; }
     .tab-count { font-size: 11.5px; color: #9fd4f5; white-space: nowrap; }
     .user-meta { font-size: 12.5px; font-weight: 600; color: #eaf4ff; white-space: nowrap; max-width: 160px; overflow: hidden; text-overflow: ellipsis; }
     .tabbar-actions .btn { height: 29px; padding: 0 11px; font-size: 12px; }
@@ -216,7 +217,7 @@
     .list-footer-actions { display: inline-flex; align-items: center; gap: 6px; }
     .list-sentinel { height: 1px; width: 100%; }
     .group-meta { display: block; margin-top: 2px; font-size: 11px; color: #64748b; font-weight: 500; }
-    table { width: 100%; border-collapse: collapse; min-width: 900px; }
+    table { width: 100%; border-collapse: collapse; min-width: 1010px; }
     thead th {
       position: sticky; top: 0; z-index: 2;
       background: #04254a; color: #f8fbff;
@@ -532,6 +533,7 @@
         <span id="tabCount" class="tab-count">Сеансов: 0</span>
         <div class="corp-divider" style="height:20px;"></div>
         <span class="user-meta" id="userMeta"></span>
+        <span class="version-meta mono" id="versionMeta"></span>
         <button id="installMenuBtn" class="btn btn-ghost hidden" type="button">В меню «Интернет»</button>
         <button id="refreshBtn" class="btn btn-ghost" type="button">Обновить</button>
         <button id="logoutBtn" class="btn btn-ghost" type="button">Выход</button>
@@ -570,6 +572,7 @@
                     <th style="width:225px">Имя хоста</th>
                     <th style="width:155px">IP:Порт</th>
                     <th style="width:115px">Инв. №</th>
+                    <th style="width:105px">Версия агента</th>
                     <th>ФИО пользователя</th>
                     <th style="width:100px">Статус</th>
                     <th style="width:120px; text-align:right">Подключение</th>
@@ -722,7 +725,7 @@
   const SESSIONS_PAGE_SIZE = 50;
 
   const app = {
-    version: '', serverUrl: '', username: '',
+    version: '', serverVersion: '', serverUrl: '', username: '',
     peers: [], tabs: new Map(), activeTabId: 'home',
     homeFilter: 'all',
     groupFilter: 'all',
@@ -1095,6 +1098,7 @@
 
       const ipTd = document.createElement('td'); ipTd.className = 'mono'; ipTd.textContent = `${p.ipAddress || '—'}:${p.vncPort || 5950}`;
       const invTd = document.createElement('td'); invTd.className = 'mono'; invTd.textContent = p.inventoryNumber || '—';
+      const verTd = document.createElement('td'); verTd.className = 'mono'; verTd.textContent = p.clientVersion ? ('v' + p.clientVersion) : '—';
       const fioTd = document.createElement('td'); fioTd.textContent = p.userFullName || '—';
       const stTd = document.createElement('td');
       const dot = document.createElement('span'); dot.className = 'status-dot ' + (p.status === 'online' ? 'online' : (p.status === 'busy' ? 'busy' : ''));
@@ -1110,7 +1114,7 @@
 
       wrap.append(bVnc);
       actTd.appendChild(wrap);
-      tr.append(idTd, hostTd, ipTd, invTd, fioTd, stTd, actTd);
+      tr.append(idTd, hostTd, ipTd, invTd, verTd, fioTd, stTd, actTd);
       tr.ondblclick = () => openVncTab(p);
       body.appendChild(tr);
     }
@@ -2588,7 +2592,7 @@
           useSavedPassword: useSaved,
         }),
       });
-      app.serverUrl = res.serverUrl; app.username = res.username; $('password').value = '';
+      app.serverUrl = res.serverUrl; app.username = res.username; if (res.serverVersion) app.serverVersion = res.serverVersion; updateVersionLabels(); $('password').value = '';
       app.activity.data = null; app.activity.scopeInitialized = false; app.activity.operator = ''; app.activity.device = '';
       $('rememberPassword').checked = !!res.rememberPassword;
       updateSavedPasswordUI(!!res.hasSavedPassword);
@@ -2652,11 +2656,20 @@
 
   setInterval(() => api('/api/ping', { method: 'POST' }).catch(() => {}), 20000);
 
+  function updateVersionLabels() {
+    const viewerText = `Просмотрщик v${app.version || '—'}`;
+    const serverText = app.serverVersion ? ` · Сервер v${app.serverVersion}` : '';
+    const loginVer = document.getElementById('loginVersion');
+    if (loginVer) loginVer.textContent = `ОАО «Уралтрубпром» · ${viewerText}${serverText}`;
+    const versionMeta = document.getElementById('versionMeta');
+    if (versionMeta) versionMeta.textContent = `${serverText ? 'Сервер v' + app.serverVersion + ' · ' : ''}${viewerText}`;
+  }
+
   async function init() {
     try {
       const st = await api('/api/state');
-      app.version = st.version || ''; app.serverUrl = st.serverUrl || ''; app.username = st.username || '';
-      $('loginVersion').textContent = `ОАО «Уралтрубпром» · Версия ${app.version}`;
+      app.version = st.version || ''; app.serverVersion = st.serverVersion || ''; app.serverUrl = st.serverUrl || ''; app.username = st.username || '';
+      updateVersionLabels();
       $('serverUrl').value = app.serverUrl; $('username').value = app.username; $('insecure').checked = !!st.insecure;
       $('rememberPassword').checked = !!st.rememberPassword;
       updateSavedPasswordUI(!!st.hasSavedPassword);
@@ -2679,7 +2692,7 @@
               useSavedPassword: true,
             }),
           });
-          app.serverUrl = res.serverUrl; app.username = res.username;
+          app.serverUrl = res.serverUrl; app.username = res.username; if (res.serverVersion) app.serverVersion = res.serverVersion; updateVersionLabels();
           updateSavedPasswordUI(!!res.hasSavedPassword);
           $('serverMeta').textContent = app.serverUrl; $('userMeta').textContent = app.username;
           showRoot('app'); setActiveTab('home'); await loadPeers(''); $('searchInput').focus();

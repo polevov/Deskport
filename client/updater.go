@@ -133,17 +133,17 @@ func (u *agentUpdater) setStatus(status, errMsg string, attemptVersion string) {
 	u.saveStateLocked()
 }
 
-func parseSemverSimple(raw string) ([3]int, bool) {
-	var out [3]int
+func parseSemverSimple(raw string) ([4]int, bool) {
+	var out [4]int
 	s := strings.TrimPrefix(strings.TrimSpace(raw), "v")
 	if idx := strings.IndexByte(s, '-'); idx >= 0 {
 		s = s[:idx]
 	}
 	parts := strings.Split(s, ".")
-	if len(parts) != 3 {
+	if len(parts) < 3 || len(parts) > 4 {
 		return out, false
 	}
-	for i := 0; i < 3; i++ {
+	for i := 0; i < len(parts); i++ {
 		n, err := strconv.Atoi(parts[i])
 		if err != nil || n < 0 {
 			return out, false
@@ -159,7 +159,7 @@ func compareSemverSimple(a, b string) int {
 	if !oka || !okb {
 		return 0
 	}
-	for i := 0; i < 3; i++ {
+	for i := 0; i < 4; i++ {
 		if pa[i] > pb[i] {
 			return 1
 		}

@@ -10,6 +10,7 @@ import {
 import { useAuth } from '../context/AuthContext.tsx';
 import { api } from '../lib/api.ts';
 import type { DownloadPlatform, PublicDownloadItem } from '../types.ts';
+import { AGENT_VERSION, VIEWER_VERSION } from '../lib/version.ts';
 import { BrandMark } from './BrandMark.tsx';
 import { Modal } from './Modal.tsx';
 
@@ -41,7 +42,7 @@ function detectClientPlatform(): DownloadPlatform {
 }
 
 export function LoginScreen() {
-  const { initialized, authError, clearAuthError, login, setupAdmin } = useAuth();
+  const { initialized, authError, clearAuthError, login, setupAdmin, serverVersion } = useAuth();
 
   // Login form state
   const [username, setUsername] = useState('');
@@ -109,6 +110,14 @@ export function LoginScreen() {
     () => activeItems.filter((item) => item.kind === 'viewer'),
     [activeItems]
   );
+  const latestAgentVersion = useMemo(() => {
+    const versions = downloads.filter((i) => i.kind === 'agent' && i.version).map((i) => i.version);
+    return versions.sort((a, b) => a.localeCompare(b, undefined, { numeric: true })).pop() || AGENT_VERSION;
+  }, [downloads]);
+  const latestViewerVersion = useMemo(() => {
+    const versions = downloads.filter((i) => i.kind === 'viewer' && i.version).map((i) => i.version);
+    return versions.sort((a, b) => a.localeCompare(b, undefined, { numeric: true })).pop() || VIEWER_VERSION;
+  }, [downloads]);
 
   function openDownloads(platform: DownloadPlatform) {
     setActivePlatform(platform);
@@ -351,7 +360,7 @@ export function LoginScreen() {
                     Вход в систему
                   </h1>
                   <p className="text-xs text-[#546e8a]">
-                    Дескпорт ОАО «Уралтрубпром»
+                    Дескпорт ОАО «Уралтрубпром» · Сервер v{serverVersion || '—'}
                   </p>
                 </div>
               </div>
@@ -460,6 +469,9 @@ export function LoginScreen() {
 
         <p className="mt-5 text-center text-xs text-[#64809e]">
           ОАО «Уралтрубпром» · Уральский трубный завод
+        </p>
+        <p className="mt-1 text-center font-mono text-[11px] text-[#7a94b0]">
+          Сервер v{serverVersion || '—'} · Агент v{latestAgentVersion} · Просмотрщик v{latestViewerVersion}
         </p>
         <div className="mt-2 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs">
           <a
