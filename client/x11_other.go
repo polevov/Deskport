@@ -19,6 +19,37 @@ import (
 	"time"
 )
 
+func x11EnvDuration(name string, fallback time.Duration) time.Duration {
+	raw := strings.TrimSpace(os.Getenv(name))
+	if raw == "" {
+		return fallback
+	}
+	secs, err := strconv.ParseFloat(raw, 64)
+	if err != nil || secs <= 0 {
+		return fallback
+	}
+	return time.Duration(secs * float64(time.Second))
+}
+
+func x11EnvBool(name string) bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(name))) {
+	case "1", "true", "yes", "on":
+		return true
+	}
+	return false
+}
+
+var (
+	x11CaptureTimeout = x11EnvDuration("DESKPORT_X11_CAPTURE_TIMEOUT_SEC", 4*time.Second)
+	x11AttachTimeout  = x11EnvDuration("DESKPORT_X11_ATTACH_TIMEOUT_SEC", 2*time.Second)
+	x11ForceGetImage  = x11EnvBool("DESKPORT_X11_FORCE_GETIMAGE")
+)
+
+func isX11Timeout(err error) bool {
+	var ne net.Error
+	return errors.As(err, &ne) && ne.Timeout()
+}
+
 type x11VisualInfo struct {
 	redMask   uint32
 	greenMask uint32
@@ -583,7 +614,23 @@ func (c *x11Client) nextXIDLocked() uint32 {
 	return c.ridBase | ((c.ridCounter * step) & c.ridMask)
 }
 
+func (c *x11Client) ShmFailed() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.shmFailed
+}
+
+func (c *x11Client) DisableShm() {
+	c.mu.Lock()
+	c.shmFailed = true
+	c.mu.Unlock()
+}
+
 func (c *x11Client) initShmLocked() {
+	if x11ForceGetImage {
+		log.Printf("x11-shm: принудительно отключён (DESKPORT_X11_FORCE_GETIMAGE), используется GetImage")
+		return
+	}
 	ok, major := c.queryExtensionLocked("MIT-SHM")
 	if !ok {
 		log.Printf("x11-shm: расширение MIT-SHM недоступно на X-сервере, используется GetImage")
@@ -654,7 +701,7 @@ func (c *x11Client) ensureShmLocked(need int) bool {
 	binary.LittleEndian.PutUint32(req[8:12], uint32(shmID))
 	req[12] = 0 // readOnly = false (Xorg пишет кадр в сегмент)
 
-	_ = c.conn.SetDeadline(time.Now().Add(2 * time.Second))
+	_ = c.conn.SetDeadline(time.Now().Add(x11AttachTimeout))
 	defer func() { _ = c.conn.SetDeadline(time.Time{}) }()
 	if _, err := c.conn.Write(req[:]); err != nil {
 		sysvShmDetach(data)
@@ -1322,10 +1369,8 @@ func (c *x11Client) captureFrame(dst []byte, comparePrev bool) ([]byte, int, int
 	}
 
 	total := w * h * 4
-	reusedDst := comparePrev && c.prevHasDst && len(dst) == total && c.prevW == w && c.prevH == h
 	if cap(dst) < total {
 		dst = make([]byte, total)
-		reusedDst = false
 	} else {
 		dst = dst[:total]
 	}
@@ -1342,6 +1387,15 @@ func (c *x11Client) captureFrame(dst []byte, comparePrev bool) ([]byte, int, int
 		c.visual.greenMask == 0x0000FF00 &&
 		c.visual.blueMask == 0x000000FF
 
+	reusedDst := comparePrev && c.prevHasDst && len(dst) == total && c.prevW == w && c.prevH == h
+	if cap(dst) < total {
+		dst = make([]byte, total)
+		reusedDst = false
+	} else {
+		dst = dst[:total]
+	}
+
+	prevShapeMatches := len(c.prevFrame) == total && c.prevW == w && c.prevH == h
 	syncDiff := func(src []byte, copyChangedToDst bool) bool {
 		if !comparePrev {
 			if copyChangedToDst {
@@ -1350,51 +1404,51 @@ func (c *x11Client) captureFrame(dst []byte, comparePrev bool) ([]byte, int, int
 			c.prevHasDst = false
 			return false
 		}
-		if len(c.prevFrame) == total && c.prevW == w && c.prevH == h {
-			if copyChangedToDst && reusedDst {
-				anyChanged := false
-				for off := 0; off < total; off += dstStride {
-					end := off + dstStride
-					sRow := src[off:end]
-					pRow := c.prevFrame[off:end]
-					if bytes.Equal(sRow, pRow) {
-						continue
-					}
-					anyChanged = true
-					copy(pRow, sRow)
-					copy(dst[off:end], sRow)
-				}
-				c.prevHasDst = true
-				return !anyChanged
-			}
-			if bytes.Equal(src, c.prevFrame) {
-				c.prevHasDst = reusedDst
-				return true
-			}
+		if !prevShapeMatches {
 			if copyChangedToDst {
 				copy(dst, src)
 			}
+			if cap(c.prevFrame) < total {
+				c.prevFrame = make([]byte, total)
+			} else {
+				c.prevFrame = c.prevFrame[:total]
+			}
+			copy(c.prevFrame, src)
+			c.prevW, c.prevH = w, h
+			c.prevHasDst = true
+			return false
+		}
+		if copyChangedToDst && reusedDst {
+			anyChanged := false
 			for off := 0; off < total; off += dstStride {
 				end := off + dstStride
 				sRow := src[off:end]
 				pRow := c.prevFrame[off:end]
-				if !bytes.Equal(sRow, pRow) {
-					copy(pRow, sRow)
+				if bytes.Equal(sRow, pRow) {
+					continue
 				}
+				anyChanged = true
+				copy(pRow, sRow)
+				copy(dst[off:end], sRow)
 			}
 			c.prevHasDst = true
-			return false
+			return !anyChanged
+		}
+		if bytes.Equal(src, c.prevFrame) {
+			c.prevHasDst = reusedDst
+			return true
 		}
 		if copyChangedToDst {
 			copy(dst, src)
 		}
-		if cap(c.prevFrame) < total {
-			c.prevFrame = make([]byte, total)
-		} else {
-			c.prevFrame = c.prevFrame[:total]
+		for off := 0; off < total; off += dstStride {
+			end := off + dstStride
+			sRow := src[off:end]
+			pRow := c.prevFrame[off:end]
+			if !bytes.Equal(sRow, pRow) {
+				copy(pRow, sRow)
+			}
 		}
-		copy(c.prevFrame, src)
-		c.prevW, c.prevH = w, h
 		c.prevHasDst = true
 		return false
 	}
@@ -1402,7 +1456,7 @@ func (c *x11Client) captureFrame(dst []byte, comparePrev bool) ([]byte, int, int
 	// 1. Быстрый путь MIT-SHM: один запрос ShmGetImage прямо в общую память (без пересылки 8–33 МБ по сокету).
 	shmNeed := srcStride * h
 	shmReady := c.ensureShmLocked(shmNeed)
-	_ = c.conn.SetDeadline(time.Now().Add(4 * time.Second))
+	_ = c.conn.SetDeadline(time.Now().Add(x11CaptureTimeout))
 	defer func() { _ = c.conn.SetDeadline(time.Time{}) }()
 	if shmReady {
 		var sreq [32]byte
@@ -1434,6 +1488,9 @@ func (c *x11Client) captureFrame(dst []byte, comparePrev bool) ([]byte, int, int
 			c.drawCursorOverlayLocked(dst, x0, y0, w, h)
 			unchanged := syncDiff(dst, false)
 			return dst, w, h, unchanged, nil
+		}
+		if isX11Timeout(err) {
+			c.shmFailed = true
 		}
 		var pe *x11ProtocolError
 		if errors.As(err, &pe) && (pe.code == 10 || pe.code == 17 || pe.code >= 128) {
@@ -1534,6 +1591,12 @@ func (c *x11Client) sendFakeInputLocked(evType, detail byte, rootX, rootY int) e
 	_ = c.conn.SetWriteDeadline(time.Now().Add(500 * time.Millisecond))
 	defer func() { _ = c.conn.SetWriteDeadline(time.Time{}) }()
 	_, err := c.conn.Write(req[:])
+	if err == nil {
+		// XTEST FakeInput — полноценный X11-запрос (пусть и без ответа):
+		// он увеличивает sequence number на стороне X-сервера.
+		// Без этого счётчик расходится, и следующий readReplyLocked ждёт чужой seq до таймаута.
+		_ = c.nextSeq()
+	}
 	return err
 }
 

@@ -1431,6 +1431,7 @@ func handleVNCConnection(
 			prevH         int
 			lastFullSend  time.Time
 			lastFastSend  time.Time
+			lastFrameSent time.Time
 			lastChangeAt  = time.Now()
 			lastSlowLogAt time.Time
 			lastCursorX   int
@@ -1581,26 +1582,34 @@ func handleVNCConnection(
 				}
 				if unchanged && !wantFull && w == curW && h == curH && len(prevFrame) == w*h*4 {
 					nowIdle := time.Now()
-					pollWait := idlePollShort
-					sinceAct := nowIdle.Sub(lastChangeAt)
-					if !inputAt.IsZero() && nowIdle.Sub(inputAt) < sinceAct {
-						sinceAct = nowIdle.Sub(inputAt)
-					}
-					if sinceAct < time.Second {
-						pollWait = activeIdlePoll
-					} else if sinceAct >= 15*time.Second {
-						pollWait = idlePollLong
-					} else if sinceAct >= 5*time.Second {
-						pollWait = idlePollMid
-					}
-					resetWait(pollWait)
-					select {
-					case <-sessCtx.Done():
-						return
-					case <-waitTimer.C:
-						continue
-					case <-updateCh:
-						continue
+					// Страховка: если недавно был ввод, но кадры давно не уходили,
+					// принудительно отправляем полный кадр, чтобы экран не «застыл».
+					if !lastFrameSent.IsZero() &&
+						nowIdle.Sub(lastFrameSent) >= 2*time.Second &&
+						!inputAt.IsZero() && nowIdle.Sub(inputAt) < 5*time.Second {
+						wantFull = true
+					} else {
+						pollWait := idlePollShort
+						sinceAct := nowIdle.Sub(lastChangeAt)
+						if !inputAt.IsZero() && nowIdle.Sub(inputAt) < sinceAct {
+							sinceAct = nowIdle.Sub(inputAt)
+						}
+						if sinceAct < time.Second {
+							pollWait = activeIdlePoll
+						} else if sinceAct >= 15*time.Second {
+							pollWait = idlePollLong
+						} else if sinceAct >= 5*time.Second {
+							pollWait = idlePollMid
+						}
+						resetWait(pollWait)
+						select {
+						case <-sessCtx.Done():
+							return
+						case <-waitTimer.C:
+							continue
+						case <-updateCh:
+							continue
+						}
 					}
 				}
 				curFrame = frame
@@ -1918,6 +1927,7 @@ func handleVNCConnection(
 				}
 
 				sentAt := time.Now()
+				lastFrameSent = sentAt
 				lastFastSend = sentAt
 				if !doFastOnly {
 					lastFullSend = sentAt

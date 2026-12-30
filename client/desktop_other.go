@@ -713,18 +713,22 @@ func runCLICapture(ctx context.Context, sess linuxSessionInfo, mode cliCaptureMo
 }
 
 type linuxDesktop struct {
-	mu           sync.Mutex
-	ctx          context.Context
-	sess         linuxSessionInfo
-	x11          *x11Client
-	cliMode      cliCaptureMode
-	w            int
-	h            int
-	lastAttachAt time.Time
-	lastWarnMsg  string
-	lastBtnMask  byte
-	grabbedInput []*os.File
-	closed       bool
+	mu               sync.Mutex
+	ctx              context.Context
+	sess             linuxSessionInfo
+	sessAt           time.Time
+	sessValid        bool
+	x11              *x11Client
+	x11Input         *x11Client
+	cliMode          cliCaptureMode
+	w                int
+	h                int
+	lastAttachAt     time.Time
+	lastWarnMsg      string
+	lastBtnMask      byte
+	grabbedInput     []*os.File
+	shmDisabledUntil time.Time
+	closed           bool
 }
 
 func openDesktopBackend(ctx context.Context) (desktopBackend, error) {
@@ -748,6 +752,10 @@ func (d *linuxDesktop) logWarnOnce(msg string) {
 }
 
 func (d *linuxDesktop) closeBackendLocked() {
+	if d.x11Input != nil {
+		d.x11Input.Close()
+		d.x11Input = nil
+	}
 	if d.x11 != nil {
 		d.x11.Close()
 		d.x11 = nil
@@ -765,8 +773,15 @@ func (d *linuxDesktop) attachLocked(force bool) {
 	d.lastAttachAt = time.Now()
 	d.closeBackendLocked()
 
-	sess := discoverLinuxSession()
-	d.sess = sess
+	sess := d.sess
+	sessStale := !d.sessValid || force || time.Since(d.sessAt) > 30*time.Second ||
+		(sess.display == "" && sess.waylandDisplay == "")
+	if sessStale {
+		sess = discoverLinuxSession()
+		d.sess = sess
+		d.sessAt = time.Now()
+		d.sessValid = true
+	}
 
 	if sess.display == "" && sess.waylandDisplay == "" {
 		d.logWarnOnce("графическая сессия (DISPLAY/WAYLAND_DISPLAY) не найдена — ожидание входа пользователя")
@@ -828,12 +843,26 @@ func (d *linuxDesktop) attachLocked(force bool) {
 				sess.xauthority = used
 				d.sess.xauthority = used
 			}
+			if time.Now().Before(d.shmDisabledUntil) {
+				xc.DisableShm()
+				log.Printf("x11-shm: временно отключён до %s после недавнего таймаута", d.shmDisabledUntil.Format("15:04:05"))
+			}
 			d.x11 = xc
 			d.w, d.h = xc.Size()
+			if inp, inErr := dialX11(sess.display, used, sess.uid, sess.gid, sess.hasUID); inErr == nil {
+				d.x11Input = inp
+			} else {
+				// Не критично: ввод продолжит работать через соединение захвата.
+				log.Printf("linux-capture: отдельное X11-соединение для ввода не открыто (%v)", inErr)
+			}
 			d.lastWarnMsg = ""
 			log.Printf("linux-capture: подключено к X11 %s (%dx%d, bpp=%d, XTEST=%v, RANDR=%v, XFIXES=%v, auth=%q)",
 				sess.display, d.w, d.h, xc.bpp, xc.hasXTest, xc.hasRANDR, xc.hasXFixes, used)
 			return
+		}
+		if !sessStale {
+			// Переподключение по кэшированной сессии не удалось — в следующий раз найдём сессию заново.
+			d.sessValid = false
 		}
 		log.Printf("linux-capture: прямое подключение к X11 %s не удалось: %v", sess.display, lastErr)
 
@@ -899,8 +928,15 @@ func (d *linuxDesktop) CaptureBGRA(dst []byte) ([]byte, int, int, error) {
 			d.mu.Unlock()
 			return frame, fw, fh, nil
 		}
-		log.Printf("linux-capture: ошибка кадра X11 (%v), переподключение...", err)
+		if isX11Timeout(err) {
+			log.Printf("linux-capture: таймаут кадра X11 (%v), переподключение...", err)
+		} else {
+			log.Printf("linux-capture: ошибка кадра X11 (%v), переподключение...", err)
+		}
 		d.mu.Lock()
+		if xc.ShmFailed() {
+			d.shmDisabledUntil = time.Now().Add(2 * time.Minute)
+		}
 		d.attachLocked(false)
 		d.mu.Unlock()
 		return nil, 0, 0, err
@@ -960,8 +996,15 @@ func (d *linuxDesktop) CaptureBGRADiff(dst []byte) ([]byte, int, int, bool, erro
 			d.mu.Unlock()
 			return frame, fw, fh, unchanged, nil
 		}
-		log.Printf("linux-capture: ошибка кадра X11 (%v), переподключение...", err)
+		if isX11Timeout(err) {
+			log.Printf("linux-capture: таймаут кадра X11 (%v), переподключение...", err)
+		} else {
+			log.Printf("linux-capture: ошибка кадра X11 (%v), переподключение...", err)
+		}
 		d.mu.Lock()
+		if xc.ShmFailed() {
+			d.shmDisabledUntil = time.Now().Add(2 * time.Minute)
+		}
 		d.attachLocked(false)
 		d.mu.Unlock()
 		return nil, 0, 0, false, err
@@ -974,6 +1017,9 @@ func (d *linuxDesktop) CaptureBGRADiff(dst []byte) ([]byte, int, int, bool, erro
 func (d *linuxDesktop) PointerEvent(x, y int, mask byte) {
 	d.mu.Lock()
 	xc := d.x11
+	if d.x11Input != nil {
+		xc = d.x11Input
+	}
 	sess := d.sess
 	prev := d.lastBtnMask
 	d.lastBtnMask = mask
@@ -1010,6 +1056,9 @@ func (d *linuxDesktop) PointerEvent(x, y int, mask byte) {
 func (d *linuxDesktop) KeyEvent(down bool, keysym uint32) {
 	d.mu.Lock()
 	xc := d.x11
+	if d.x11Input != nil {
+		xc = d.x11Input
+	}
 	sess := d.sess
 	d.mu.Unlock()
 
@@ -1055,11 +1104,15 @@ func (d *linuxDesktop) ListMonitors() ([]dpMonitorInfo, int) {
 func (d *linuxDesktop) SelectMonitor(index int) (int, int, error) {
 	d.mu.Lock()
 	xc := d.x11
+	xi := d.x11Input
 	w, h := d.w, d.h
 	d.mu.Unlock()
 	if xc != nil {
 		nw, nh, err := xc.SelectMonitor(index)
 		if err == nil {
+			if xi != nil {
+				_, _, _ = xi.SelectMonitor(index)
+			}
 			d.mu.Lock()
 			d.w, d.h = nw, nh
 			d.mu.Unlock()
