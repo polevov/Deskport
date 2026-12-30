@@ -1014,6 +1014,20 @@ func (d *linuxDesktop) CaptureBGRADiff(dst []byte) ([]byte, int, int, bool, erro
 	return frame, fw, fh, false, err
 }
 
+func (d *linuxDesktop) CaptureBranch() string {
+	d.mu.Lock()
+	xc := d.x11
+	mode := d.cliMode
+	d.mu.Unlock()
+	if xc != nil {
+		return xc.CaptureBranch()
+	}
+	if mode != cliCapNone {
+		return mode.String()
+	}
+	return "placeholder"
+}
+
 func (d *linuxDesktop) PointerEvent(x, y int, mask byte) {
 	d.mu.Lock()
 	xc := d.x11
