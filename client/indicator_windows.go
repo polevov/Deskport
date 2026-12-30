@@ -4,7 +4,6 @@ package main
 
 import (
 	"bufio"
-	"context"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -743,16 +742,22 @@ func launchIndicatorHelper(addr, token string) (func(), error) {
 		if err != nil {
 			return nil, fmt.Errorf("не удалось запустить индикатор в Session %d: %w", activeSess, err)
 		}
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			_, _ = syscall.WaitForSingleObject(proc, syscall.INFINITE)
+		}()
 		var once sync.Once
 		cleanup := func() {
 			once.Do(func() {
 				_, _, _ = procTerminateProcess.Call(uintptr(proc), 0)
+				select {
+				case <-done:
+				case <-time.After(2 * time.Second):
+				}
 				_ = syscall.CloseHandle(proc)
 			})
 		}
-		go func() {
-			_, _ = syscall.WaitForSingleObject(proc, syscall.INFINITE)
-		}()
 		return cleanup, nil
 	}
 
@@ -774,9 +779,3 @@ func launchIndicatorHelper(addr, token string) (func(), error) {
 	}
 	return cleanup, nil
 }
-
-// Оставляем заглушку для совместимости со старыми сигнатурами main.go до их удаления.
-func runSessionIndicator(_operator string, _canControl bool) int { return 0 }
-func runInputLockedBanner(_aboveIndicator bool) int            { return 0 }
-func startSessionIndicator(_ context.Context, _ string, _ bool, _ func()) func() { return func() {} }
-func startInputLockedBanner(_ context.Context, _ bool) func() { return func() {} }

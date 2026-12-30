@@ -7,16 +7,18 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"os"
 	"os/exec"
 	"strings"
 	"sync"
 )
 
-const indicatorGtkScript = `import sys, socket, json, threading, gi
+const indicatorGtkScript = `import os, sys, socket, json, threading, gi
 gi.require_version('Gtk', '3.0')
 from gi.repository import Gtk, Gdk, GLib, Pango
 
-addr, port, token = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+addr, port = sys.argv[1], int(sys.argv[2])
+token = os.environ.get('DESKPORT_INDICATOR_TOKEN', '')
 try:
     sock = socket.create_connection((addr, port), timeout=5)
     sock.settimeout(None)
@@ -199,17 +201,19 @@ func launchIndicatorHelper(addr, token string) (func(), error) {
 	if err != nil {
 		return nil, err
 	}
-	cmd := exec.Command(bin, "-c", indicatorGtkScript, host, port, token)
+	cmd := exec.Command(bin, "-c", indicatorGtkScript, host, port)
 	sess.applyToCmd(cmd)
+	if cmd.Env == nil {
+		cmd.Env = os.Environ()
+	}
+	cmd.Env = append(cmd.Env, "DESKPORT_INDICATOR_TOKEN="+token)
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("запуск GTK-индикатора: %w", err)
 	}
 	var once sync.Once
 	go func() {
-		if err := cmd.Wait(); err != nil {
-			if !strings.Contains(err.Error(), "signal: killed") && !strings.Contains(err.Error(), "exit status") {
-				log.Printf("session-indicator: процесс GTK завершился: %v", err)
-			}
+		if err := cmd.Wait(); err != nil && !strings.Contains(err.Error(), "signal: killed") {
+			log.Printf("session-indicator: процесс GTK завершился: %v", err)
 		}
 	}()
 	cleanup := func() {

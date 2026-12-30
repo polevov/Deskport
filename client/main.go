@@ -1414,42 +1414,83 @@ func handleVNCConnection(
 			idlePollShort      = 45 * time.Millisecond
 			idlePollMid        = 120 * time.Millisecond
 			idlePollLong       = 250 * time.Millisecond
+			diagLogInterval    = 5 * time.Second
 		)
 
+		type captureBranchReporter interface {
+			CaptureBranch() string
+		}
+
 		var (
-			curFrame      []byte
-			prevFrame     []byte
-			encBuf        []byte
-			frameOutBuf   []byte
-			jpgImg        *image.YCbCr
-			jpgBuf        bytes.Buffer
-			zStreamBuf    bytes.Buffer
-			zStream       *zlib.Writer
-			zRectBuf      bytes.Buffer
-			zRectWriter   *zlib.Writer
-			tightHdrBuf   [4]byte
-			curW          = fbW
-			curH          = fbH
-			prevW         int
-			prevH         int
-			lastFullSend  time.Time
-			lastFastSend  time.Time
-			lastFrameSent time.Time
-			lastChangeAt  = time.Now()
-			lastSlowLogAt time.Time
-			lastCursorX   int
-			lastCursorY   int
-			hasLastCur    bool
-			smoothWriteMs float64
-			adaptPenalty  int
-			statStart     = time.Now()
-			statFrames    int
-			statBytes     int64
-			statRects     int
-			lastCodecName = "raw"
+			curFrame          []byte
+			prevFrame         []byte
+			encBuf            []byte
+			frameOutBuf       []byte
+			jpgImg            *image.YCbCr
+			jpgBuf            bytes.Buffer
+			zStreamBuf        bytes.Buffer
+			zStream           *zlib.Writer
+			zRectBuf          bytes.Buffer
+			zRectWriter       *zlib.Writer
+			tightHdrBuf       [4]byte
+			curW              = fbW
+			curH              = fbH
+			prevW             int
+			prevH             int
+			lastFullSend      time.Time
+			lastFastSend      time.Time
+			lastFrameSent     time.Time
+			lastChangeAt      = time.Now()
+			lastSlowLogAt     time.Time
+			lastCursorX       int
+			lastCursorY       int
+			hasLastCur        bool
+			smoothWriteMs     float64
+			adaptPenalty      int
+			statStart         = time.Now()
+			statFrames        int
+			statBytes         int64
+			statRects         int
+			lastCodecName     = "raw"
+			diagStart         = time.Now()
+			diagCaps          int
+			diagUnchanged     int
+			diagSent          int
+			diagCapMsSum      float64
+			diagLastCapMs     float64
+			diagLastUnchanged bool
+			diagLastRects     int
+			diagWatchdogs     int
 		)
 
 		diffDesk, hasDiffDesk := desktop.(diffCaptureBackend)
+		branchDesk, hasBranchDesk := desktop.(captureBranchReporter)
+		getBranch := func() string {
+			if hasBranchDesk {
+				return branchDesk.CaptureBranch()
+			}
+			return "native"
+		}
+		maybeLogDiag := func(nowT time.Time) {
+			elapsed := nowT.Sub(diagStart).Seconds()
+			if elapsed < diagLogInterval.Seconds() || (diagCaps == 0 && diagSent == 0) {
+				return
+			}
+			avgCap := 0.0
+			if diagCaps > 0 {
+				avgCap = diagCapMsSum / float64(diagCaps)
+			}
+			log.Printf("vnc[%s]: diag branch=%s cap=%.1fms(avg=%.1fms) unchanged=%v(%d/%d) sent=%d fps=%.1f rects=%d codec=%s watchdogs=%d",
+				conn.RemoteAddr(), getBranch(), diagLastCapMs, avgCap, diagLastUnchanged, diagUnchanged, diagCaps,
+				diagSent, float64(diagSent)/elapsed, diagLastRects, lastCodecName, diagWatchdogs)
+			diagStart = nowT
+			diagCaps = 0
+			diagUnchanged = 0
+			diagSent = 0
+			diagCapMsSum = 0
+			diagWatchdogs = 0
+		}
+
 		waitTimer := time.NewTimer(time.Hour)
 		if !waitTimer.Stop() {
 			select {
@@ -1583,6 +1624,14 @@ func handleVNCConnection(
 						continue
 					}
 				}
+				capMs := float64(capDur.Microseconds()) / 1000.0
+				diagCaps++
+				diagCapMsSum += capMs
+				diagLastCapMs = capMs
+				diagLastUnchanged = unchanged
+				if unchanged {
+					diagUnchanged++
+				}
 				if unchanged && !wantFull && w == curW && h == curH && len(prevFrame) == w*h*4 {
 					nowIdle := time.Now()
 					// Страховка: если недавно был ввод, но кадры давно не уходили,
@@ -1591,7 +1640,9 @@ func handleVNCConnection(
 						nowIdle.Sub(lastFrameSent) >= 2*time.Second &&
 						!inputAt.IsZero() && nowIdle.Sub(inputAt) < 5*time.Second {
 						wantFull = true
+						diagWatchdogs++
 					} else {
+						maybeLogDiag(nowIdle)
 						pollWait := idlePollShort
 						sinceAct := nowIdle.Sub(lastChangeAt)
 						if !inputAt.IsZero() && nowIdle.Sub(inputAt) < sinceAct {
@@ -1737,32 +1788,62 @@ func handleVNCConnection(
 				}
 
 				if len(rects) == 0 {
-					pollWait := idlePollShort
-					if doFastOnly {
-						lastFastSend = nowAfterCap
-						pollWait = cursorFastInterval
+					if !lastFrameSent.IsZero() &&
+						nowAfterCap.Sub(lastFrameSent) >= 2*time.Second &&
+						!inputAt.IsZero() && nowAfterCap.Sub(inputAt) < 5*time.Second {
+						wantFull = true
+						diagWatchdogs++
+						bandHeight := 64
+						tileW := sendW
+						if wantJPEG || wantZlib {
+							bandHeight = 128
+							tileW = 512
+						}
+						if tileW < 1 {
+							tileW = sendW
+						}
+						for y0 := 0; y0 < sendH; y0 += bandHeight {
+							rows := bandHeight
+							if y0+rows > sendH {
+								rows = sendH - y0
+							}
+							for x0 := 0; x0 < sendW; x0 += tileW {
+								tw := tileW
+								if x0+tw > sendW {
+									tw = sendW - x0
+								}
+								rects = append(rects, dirtyRect{x: x0, y: y0, w: tw, h: rows})
+							}
+						}
 					} else {
-						sinceAct := nowAfterCap.Sub(lastChangeAt)
-						if !inputAt.IsZero() && nowAfterCap.Sub(inputAt) < sinceAct {
-							sinceAct = nowAfterCap.Sub(inputAt)
+						maybeLogDiag(nowAfterCap)
+						pollWait := idlePollShort
+						if doFastOnly {
+							lastFastSend = nowAfterCap
+							pollWait = cursorFastInterval
+						} else {
+							sinceAct := nowAfterCap.Sub(lastChangeAt)
+							if !inputAt.IsZero() && nowAfterCap.Sub(inputAt) < sinceAct {
+								sinceAct = nowAfterCap.Sub(inputAt)
+							}
+							if sinceAct < time.Second {
+								pollWait = activeIdlePoll
+							} else if sinceAct >= 15*time.Second {
+								pollWait = idlePollLong
+							} else if sinceAct >= 5*time.Second {
+								pollWait = idlePollMid
+							}
 						}
-						if sinceAct < time.Second {
-							pollWait = activeIdlePoll
-						} else if sinceAct >= 15*time.Second {
-							pollWait = idlePollLong
-						} else if sinceAct >= 5*time.Second {
-							pollWait = idlePollMid
+						resetWait(pollWait)
+						select {
+						case <-sessCtx.Done():
+							return
+						case <-waitTimer.C:
+							// Продолжаем ждать изменения экрана для текущего incremental-запроса
+							continue
+						case <-updateCh:
+							continue
 						}
-					}
-					resetWait(pollWait)
-					select {
-					case <-sessCtx.Done():
-						return
-					case <-waitTimer.C:
-						// Продолжаем ждать изменения экрана для текущего incremental-запроса
-						continue
-					case <-updateCh:
-						continue
 					}
 				}
 
@@ -1882,8 +1963,8 @@ func handleVNCConnection(
 				writeDurMs := float64(time.Since(writeStart).Microseconds()) / 1000.0
 				if capDur > 80*time.Millisecond && time.Since(lastSlowLogAt) >= 10*time.Second {
 					lastSlowLogAt = time.Now()
-					log.Printf("vnc[%s]: медленный кадр capture=%dms encode+write=%.1fms %dx%d codec=%s rects=%d bytes=%d",
-						conn.RemoteAddr(), capDur.Milliseconds(), writeDurMs, sendW, sendH, frameCodec, len(rects), sentFrameBytes)
+					log.Printf("vnc[%s]: медленный кадр branch=%s capture=%dms encode+write=%.1fms %dx%d codec=%s rects=%d bytes=%d",
+						conn.RemoteAddr(), getBranch(), capDur.Milliseconds(), writeDurMs, sendW, sendH, frameCodec, len(rects), sentFrameBytes)
 				}
 				if smoothWriteMs == 0 {
 					smoothWriteMs = writeDurMs
@@ -1900,6 +1981,8 @@ func handleVNCConnection(
 				statFrames++
 				statBytes += sentFrameBytes
 				statRects += len(rects)
+				diagSent++
+				diagLastRects = len(rects)
 				if wantStats {
 					elapsed := time.Since(statStart).Seconds()
 					if elapsed >= 2.0 {
@@ -1939,6 +2022,7 @@ func handleVNCConnection(
 				if !doFastOnly {
 					lastFullSend = sentAt
 				}
+				maybeLogDiag(sentAt)
 
 				// Если за время отправки пришёл новый запрос — обрабатываем сразу, иначе ждём updateCh
 				stateMu.Lock()

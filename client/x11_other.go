@@ -93,30 +93,30 @@ type x11Client struct {
 	hasXFixes   bool
 	shmMajor    byte
 	hasShm      bool
-	shmSegID    uint32
-	shmID       int
-	shmData     []byte
-	shmFailed   bool
-	ridBase     uint32
-	ridMask     uint32
-	ridCounter  uint32
-	isLocalUnix bool
-	ownerUID    uint32
-	ownerGID    uint32
-	hasOwnerUID bool
-	minKeycode  byte
-	maxKeycode  byte
-	keyMap      map[uint32]x11KeyMapping
-	shiftKey    byte
-	lastBtnMask byte
-	hasBtnState bool
+	shmSegID     uint32
+	shmID        int
+	shmData      []byte
+	shmFailed    bool
+	activeBranch string
+	ridBase      uint32
+	ridMask      uint32
+	ridCounter   uint32
+	isLocalUnix  bool
+	ownerUID     uint32
+	ownerGID     uint32
+	hasOwnerUID  bool
+	minKeycode   byte
+	maxKeycode   byte
+	keyMap       map[uint32]x11KeyMapping
+	shiftKey     byte
+	lastBtnMask  byte
+	hasBtnState  bool
 
 	replyBuf  []byte
 	reqBuf    []byte
-	prevFrame  []byte
-	prevW      int
-	prevH      int
-	prevHasDst bool
+	prevFrame []byte
+	prevW     int
+	prevH     int
 
 	monitors      []dpMonitorInfo
 	activeMonitor int // -1 = all monitors (full root screen)
@@ -626,6 +626,25 @@ func (c *x11Client) DisableShm() {
 	c.mu.Unlock()
 }
 
+func (c *x11Client) CaptureBranch() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.activeBranch != "" {
+		return c.activeBranch
+	}
+	if c.hasShm && !c.shmFailed {
+		return "shm"
+	}
+	return "getimage"
+}
+
+func (c *x11Client) setActiveBranchLocked(branch string, w, h int) {
+	if c.activeBranch != branch {
+		c.activeBranch = branch
+		log.Printf("x11-capture: активная ветка %s (%dx%d)", branch, w, h)
+	}
+}
+
 func (c *x11Client) initShmLocked() {
 	if x11ForceGetImage {
 		log.Printf("x11-shm: принудительно отключён (DESKPORT_X11_FORCE_GETIMAGE), используется GetImage")
@@ -661,9 +680,10 @@ func (c *x11Client) releaseShmLocked(sendDetach bool) {
 			binary.LittleEndian.PutUint16(req[2:4], 2)
 			binary.LittleEndian.PutUint32(req[4:8], c.shmSegID)
 			_ = c.conn.SetWriteDeadline(time.Now().Add(500 * time.Millisecond))
-			_, _ = c.conn.Write(req[:])
+			if _, wErr := c.conn.Write(req[:]); wErr == nil {
+				_ = c.nextSeq()
+			}
 			_ = c.conn.SetWriteDeadline(time.Time{})
-			_ = c.nextSeq()
 		}
 		c.shmSegID = 0
 	}
@@ -1387,69 +1407,26 @@ func (c *x11Client) captureFrame(dst []byte, comparePrev bool) ([]byte, int, int
 		c.visual.greenMask == 0x0000FF00 &&
 		c.visual.blueMask == 0x000000FF
 
-	reusedDst := comparePrev && c.prevHasDst && len(dst) == total && c.prevW == w && c.prevH == h
-	if cap(dst) < total {
-		dst = make([]byte, total)
-		reusedDst = false
-	} else {
-		dst = dst[:total]
-	}
-
-	prevShapeMatches := len(c.prevFrame) == total && c.prevW == w && c.prevH == h
-	syncDiff := func(src []byte, copyChangedToDst bool) bool {
+	// Упрощённый надёжный diff: dst всегда содержит полный актуальный кадр,
+	// а unchanged возвращается только при точном совпадении всего буфера с prevFrame.
+	syncDiff := func(frame []byte) bool {
 		if !comparePrev {
-			if copyChangedToDst {
-				copy(dst, src)
-			}
-			c.prevHasDst = false
 			return false
 		}
-		if !prevShapeMatches {
-			if copyChangedToDst {
-				copy(dst, src)
+		if len(c.prevFrame) == total && c.prevW == w && c.prevH == h {
+			if bytes.Equal(frame, c.prevFrame) {
+				return true
 			}
-			if cap(c.prevFrame) < total {
-				c.prevFrame = make([]byte, total)
-			} else {
-				c.prevFrame = c.prevFrame[:total]
-			}
-			copy(c.prevFrame, src)
-			c.prevW, c.prevH = w, h
-			c.prevHasDst = true
+			copy(c.prevFrame, frame)
 			return false
 		}
-		if copyChangedToDst && reusedDst {
-			anyChanged := false
-			for off := 0; off < total; off += dstStride {
-				end := off + dstStride
-				sRow := src[off:end]
-				pRow := c.prevFrame[off:end]
-				if bytes.Equal(sRow, pRow) {
-					continue
-				}
-				anyChanged = true
-				copy(pRow, sRow)
-				copy(dst[off:end], sRow)
-			}
-			c.prevHasDst = true
-			return !anyChanged
+		if cap(c.prevFrame) < total {
+			c.prevFrame = make([]byte, total)
+		} else {
+			c.prevFrame = c.prevFrame[:total]
 		}
-		if bytes.Equal(src, c.prevFrame) {
-			c.prevHasDst = reusedDst
-			return true
-		}
-		if copyChangedToDst {
-			copy(dst, src)
-		}
-		for off := 0; off < total; off += dstStride {
-			end := off + dstStride
-			sRow := src[off:end]
-			pRow := c.prevFrame[off:end]
-			if !bytes.Equal(sRow, pRow) {
-				copy(pRow, sRow)
-			}
-		}
-		c.prevHasDst = true
+		copy(c.prevFrame, frame)
+		c.prevW, c.prevH = w, h
 		return false
 	}
 
@@ -1478,19 +1455,22 @@ func (c *x11Client) captureFrame(dst []byte, comparePrev bool) ([]byte, int, int
 		}
 		_, _, err := c.readReplyLocked(c.nextSeq())
 		if err == nil {
+			c.setActiveBranchLocked("shm", w, h)
+			// Сначала копируем кадр из общей памяти в собственный dst,
+			// чтобы не изменять сегмент X-сервера и исключить гонки при сравнении/отрисовке курсора.
 			if fastBGRX && srcStride == dstStride {
-				buf := c.shmData[:total]
-				c.drawCursorOverlayLocked(buf, x0, y0, w, h)
-				unchanged := syncDiff(buf, true)
-				return dst, w, h, unchanged, nil
+				copy(dst, c.shmData[:total])
+			} else {
+				c.convertImageToBGRA(c.shmData[:shmNeed], dst, w, h, srcStride, fastBGRX)
 			}
-			c.convertImageToBGRA(c.shmData[:shmNeed], dst, w, h, srcStride, fastBGRX)
 			c.drawCursorOverlayLocked(dst, x0, y0, w, h)
-			unchanged := syncDiff(dst, false)
+			unchanged := syncDiff(dst)
 			return dst, w, h, unchanged, nil
 		}
 		if isX11Timeout(err) {
 			c.shmFailed = true
+			log.Printf("x11-shm: таймаут ShmGetImage (%v), переподключение на GetImage", err)
+			return nil, 0, 0, false, err
 		}
 		var pe *x11ProtocolError
 		if errors.As(err, &pe) && (pe.code == 10 || pe.code == 17 || pe.code >= 128) {
@@ -1503,6 +1483,7 @@ func (c *x11Client) captureFrame(dst []byte, comparePrev bool) ([]byte, int, int
 	}
 
 	// 2. Резервный путь GetImage с конвейеризацией (один Write всех полос + прямое чтение в dst без аллокаций).
+	c.setActiveBranchLocked("getimage", w, h)
 	const maxStripBytes = 1536 * 1024
 	stripRows := maxStripBytes / srcStride
 	if stripRows < 16 {
@@ -1571,7 +1552,7 @@ func (c *x11Client) captureFrame(dst []byte, comparePrev bool) ([]byte, int, int
 	}
 
 	c.drawCursorOverlayLocked(dst, x0, y0, w, h)
-	unchanged := syncDiff(dst, false)
+	unchanged := syncDiff(dst)
 	return dst, w, h, unchanged, nil
 }
 
