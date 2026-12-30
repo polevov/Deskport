@@ -1684,7 +1684,11 @@ func handleVNCConnection(
 						}
 					}
 					lastCursorX, lastCursorY, hasLastCur = curX, curY, true
-				} else {
+				}
+				// Если быстрый путь по области курсора не нашёл изменений
+				// (например, курсор/окно изменились вне ожидаемого бокса),
+				// выполняем обычный tile-скан всего экрана как fallback.
+				if len(rects) == 0 {
 					bandHeight := 64
 					tileW := sendW
 					if wantJPEG || wantZlib {
