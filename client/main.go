@@ -1203,17 +1203,45 @@ func handleVNCConnection(
 	} else if operatorLabel == "" {
 		operatorLabel = verified.OperatorUsername
 	}
+
+	sessCtx, sessCancel := context.WithCancel(ctx)
+	defer sessCancel()
+
+	onIndicatorDisconnect := func() {
+		log.Printf("vnc[%s]: сессия %s завершена пользователем через индикатор", conn.RemoteAddr(), verified.SessionID)
+		sessCancel()
+		_ = conn.Close()
+	}
+
+	var indCtrl *indicatorController
 	if requiresApproval {
 		log.Printf("vnc[%s]: сессия %s ожидает подтверждения пользователя (requireApproval=%v, localSilentMode=%v)",
 			conn.RemoteAddr(), verified.SessionID, verified.Capabilities.RequireApproval, cfg.SilentMode)
 		_ = conn.SetDeadline(time.Now().Add(45 * time.Second))
-		approved, reason := requestUserApproval(ctx, operatorLabel, verified.Capabilities.CanControl, 30*time.Second)
+		indCtrl = newIndicatorController(
+			sessCtx,
+			operatorLabel,
+			verified.Capabilities.CanControl,
+			true,
+			onIndicatorDisconnect,
+		)
+		approved, reason := indCtrl.RequestApproval(30 * time.Second)
 		if !approved {
+			indCtrl.Close()
 			log.Printf("vnc[%s]: сессия %s отклонена (%s)", conn.RemoteAddr(), verified.SessionID, reason)
 			return
 		}
 		log.Printf("vnc[%s]: сессия %s разрешена пользователем", conn.RemoteAddr(), verified.SessionID)
+	} else {
+		indCtrl = newIndicatorController(
+			sessCtx,
+			operatorLabel,
+			verified.Capabilities.CanControl,
+			false,
+			onIndicatorDisconnect,
+		)
 	}
+	defer indCtrl.Close()
 
 	log.Printf("vnc[%s]: сессия %s авторизована (оператор=%s, control=%v, clipboard=%v)",
 		conn.RemoteAddr(), verified.SessionID, verified.OperatorUsername,
@@ -1253,37 +1281,12 @@ func handleVNCConnection(
 		return
 	}
 
-	sessCtx, sessCancel := context.WithCancel(ctx)
-	defer sessCancel()
-
 	desktop, err := openDesktopBackend(sessCtx)
 	if err != nil {
 		log.Printf("vnc[%s]: ошибка инициализации захвата экрана: %v", conn.RemoteAddr(), err)
 		return
 	}
 	defer desktop.Close()
-
-	if requiresApproval {
-		stopIndicator := startSessionIndicator(
-			sessCtx,
-			operatorLabel,
-			verified.Capabilities.CanControl,
-			func() {
-				log.Printf("vnc[%s]: сессия %s завершена пользователем через индикатор", conn.RemoteAddr(), verified.SessionID)
-				sessCancel()
-				_ = conn.Close()
-			},
-		)
-		defer stopIndicator()
-	}
-
-	var stopInputLockBanner func()
-	defer func() {
-		if stopInputLockBanner != nil {
-			stopInputLockBanner()
-			stopInputLockBanner = nil
-		}
-	}()
 
 	fbW, fbH := desktop.Size()
 	if fbW <= 0 || fbH <= 0 {
@@ -2195,14 +2198,7 @@ func handleVNCConnection(
 					if err := desktop.SetLocalInputBlocked(pv.Enabled); err != nil {
 						_ = writeDPMessage(dpSubActionResult, dpActionResultMsg{Action: "privacy", OK: false, Message: err.Error()})
 					} else {
-						if pv.Enabled {
-							if stopInputLockBanner == nil {
-								stopInputLockBanner = startInputLockedBanner(sessCtx, requiresApproval)
-							}
-						} else if stopInputLockBanner != nil {
-							stopInputLockBanner()
-							stopInputLockBanner = nil
-						}
+						indCtrl.SetLocked(pv.Enabled)
 						msg := "Локальный ввод разблокирован."
 						if pv.Enabled {
 							msg = "Локальный ввод пользователя заблокирован."
@@ -2318,11 +2314,9 @@ func main() {
 	desktopHelper := flag.Bool("desktop-helper", false, "Внутренний режим захвата экрана в интерактивной сессии Windows")
 	helperAddr := flag.String("helper-addr", "", "Адрес IPC службы для помощника рабочего стола")
 	helperToken := flag.String("helper-token", "", "Токен авторизации помощника рабочего стола")
-	sessionIndicator := flag.Bool("session-indicator", false, "Внутренний режим индикатора активного сеанса")
-	indicatorOperator := flag.String("indicator-operator", "", "Имя оператора для индикатора активного сеанса")
-	indicatorControl := flag.Bool("indicator-control", false, "Признак режима управления для индикатора активного сеанса")
-	inputLockedIndicator := flag.Bool("input-locked-indicator", false, "Внутренний режим уведомления о блокировке локального ввода")
-	indicatorAbove := flag.Bool("indicator-above", false, "Сместить уведомление вверх над индикатором активного сеанса")
+	sessionIndicator := flag.Bool("session-indicator", false, "Внутренний режим окна индикатора сеанса")
+	indicatorIPC := flag.String("indicator-ipc", "", "Адрес IPC агента для окна индикатора")
+	indicatorToken := flag.String("indicator-token", "", "Токен IPC окна индикатора")
 	flag.Parse()
 
 	if *desktopHelper {
@@ -2334,15 +2328,7 @@ func main() {
 	}
 
 	if *sessionIndicator {
-		code := runSessionIndicator(*indicatorOperator, *indicatorControl)
-		if code != 0 {
-			os.Exit(code)
-		}
-		return
-	}
-
-	if *inputLockedIndicator {
-		code := runInputLockedBanner(*indicatorAbove)
+		code := runIndicatorHelper(*indicatorIPC, *indicatorToken)
 		if code != 0 {
 			os.Exit(code)
 		}
