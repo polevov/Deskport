@@ -87,6 +87,7 @@ type HeartbeatPayload struct {
 	Arch            string `json:"arch,omitempty"`
 	UpdateStatus    string `json:"updateStatus,omitempty"`
 	UpdateError     string `json:"updateError,omitempty"`
+	ActiveSessions  *int   `json:"activeSessions,omitempty"`
 }
 
 type HeartbeatResponse struct {
@@ -521,6 +522,10 @@ func sendHeartbeat(
 		updateStatus, updateErr = updater.currentReport()
 	}
 
+	activeCount := int(activeVNCSessions.Load())
+	if activeCount < 0 {
+		activeCount = 0
+	}
 	payload := HeartbeatPayload{
 		DeviceID:        deviceID,
 		Hostname:        hostname,
@@ -537,6 +542,7 @@ func sendHeartbeat(
 		Arch:            archLabel(),
 		UpdateStatus:    updateStatus,
 		UpdateError:     updateErr,
+		ActiveSessions:  &activeCount,
 	}
 
 	body, err := json.Marshal(payload)

@@ -228,6 +228,7 @@
     tbody tr:hover { background: #f3f8fe; }
     .status-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; background: #94a3b8; }
     .status-dot.online { background: #16a34a; }
+    .status-dot.busy { background: #d97706; }
     .row-actions { display: inline-flex; gap: 6px; justify-content: flex-end; }
     .empty-row { text-align: center; padding: 48px 16px; color: var(--muted); }
     .open-pill { display: inline-block; margin-left: 5px; padding: 1px 6px; border-radius: 5px; font-size: 10px; font-weight: 700; background: #e8f3fc; color: #0b66b8; border: 1px solid #b6d9f6; }
@@ -1019,10 +1020,10 @@
           return tb - ta;
         });
     } else if (app.homeFilter === 'online') {
-      list = list.filter((p) => p.status === 'online');
+      list = list.filter((p) => p.status === 'online' || p.status === 'busy');
     }
 
-    const online = list.filter((p) => p.status === 'online').length;
+    const online = list.filter((p) => p.status === 'online' || p.status === 'busy').length;
     $('statsText').innerHTML = `Всего: <b>${list.length}</b> · Онлайн: <b>${online}</b>`;
     app.peersTotalFiltered = list.length;
 
@@ -1096,7 +1097,7 @@
       const invTd = document.createElement('td'); invTd.className = 'mono'; invTd.textContent = p.inventoryNumber || '—';
       const fioTd = document.createElement('td'); fioTd.textContent = p.userFullName || '—';
       const stTd = document.createElement('td');
-      const dot = document.createElement('span'); dot.className = 'status-dot ' + (p.status === 'online' ? 'online' : '');
+      const dot = document.createElement('span'); dot.className = 'status-dot ' + (p.status === 'online' ? 'online' : (p.status === 'busy' ? 'busy' : ''));
       stTd.append(dot, document.createTextNode(p.status === 'online' ? 'Онлайн' : (p.status === 'busy' ? 'Занят' : 'Офлайн')));
 
       const actTd = document.createElement('td'); actTd.style.textAlign = 'right';
@@ -1464,11 +1465,28 @@
       case 'Shift': return e.location === 2 ? 0xFFE2 : 0xFFE1;
       case 'Control': return e.location === 2 ? 0xFFE4 : 0xFFE3;
       case 'Alt': return e.location === 2 ? 0xFFEA : 0xFFE9;
-      case 'Meta': return e.location === 2 ? 0xFFEC : 0xFFEB;
+      case 'Meta': case 'OS': case 'Win': return e.location === 2 ? 0xFFEC : 0xFFEB;
       case 'CapsLock': return 0xFFE5; case 'NumLock': return 0xFF7F; case 'ScrollLock': return 0xFF14;
       case 'Pause': return 0xFF13; case 'ContextMenu': return 0xFF67;
     }
+    switch (e.code) {
+      case 'ShiftLeft': return 0xFFE1; case 'ShiftRight': return 0xFFE2;
+      case 'ControlLeft': return 0xFFE3; case 'ControlRight': return 0xFFE4;
+      case 'AltLeft': return 0xFFE9; case 'AltRight': return 0xFFEA;
+      case 'MetaLeft': case 'OSLeft': return 0xFFEB;
+      case 'MetaRight': case 'OSRight': return 0xFFEC;
+    }
     if (/^F([1-9]|1[0-2])$/.test(e.key)) return 0xFFBE + (parseInt(e.key.slice(1), 10) - 1);
+    if (e.ctrlKey || e.metaKey || e.altKey) {
+      if (e.code && /^Key([A-Z])$/.test(e.code)) return e.code.charCodeAt(3) + 32;
+      if (e.code && /^Digit([0-9])$/.test(e.code)) return e.code.charCodeAt(5);
+      const codePunct = {
+        Minus: 0x2D, Equal: 0x3D, BracketLeft: 0x5B, BracketRight: 0x5D,
+        Semicolon: 0x3B, Quote: 0x27, Backquote: 0x60, Comma: 0x2C,
+        Period: 0x2E, Slash: 0x2F, Backslash: 0x5C, Space: 0x20,
+      };
+      if (e.code && codePunct[e.code]) return codePunct[e.code];
+    }
     if (e.key.length === 1) {
       const cp = e.key.codePointAt(0);
       if (cp >= 0x20 && cp <= 0x7E) return cp;
@@ -2441,6 +2459,8 @@
     sess.clipBtn.classList.add('active');
     await sess.pushClipboardFiles(files);
   });
+  const heldModifiers = new Set();
+  const MODIFIER_KEYSYMS = new Set([0xFFE1, 0xFFE2, 0xFFE3, 0xFFE4, 0xFFE9, 0xFFEA, 0xFFEB, 0xFFEC]);
   window.addEventListener('keydown', (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && app.activeTabId === 'home') {
       e.preventDefault();
@@ -2451,13 +2471,31 @@
     if (app.activeTabId === 'home' || isEditableTarget(e.target)) return;
     const sess = app.tabs.get(app.activeTabId);
     if (!sess || sess.kind !== 'vnc' || !sess.sendKey || !sess.canControl || sess.viewOnly) return;
-    const ks = keysymFromEvent(e); if (ks) { sess.sendKey(true, ks); e.preventDefault(); }
+    const ks = keysymFromEvent(e);
+    if (ks) {
+      if (MODIFIER_KEYSYMS.has(ks)) heldModifiers.add(ks);
+      sess.sendKey(true, ks);
+      e.preventDefault();
+    }
   });
   window.addEventListener('keyup', (e) => {
     if (app.activeTabId === 'home' || isEditableTarget(e.target)) return;
     const sess = app.tabs.get(app.activeTabId);
     if (!sess || sess.kind !== 'vnc' || !sess.sendKey || !sess.canControl || sess.viewOnly) return;
-    const ks = keysymFromEvent(e); if (ks) { sess.sendKey(false, ks); e.preventDefault(); }
+    const ks = keysymFromEvent(e);
+    if (ks) {
+      heldModifiers.delete(ks);
+      sess.sendKey(false, ks);
+      e.preventDefault();
+    }
+  });
+  window.addEventListener('blur', () => {
+    if (heldModifiers.size === 0) return;
+    const sess = app.tabs.get(app.activeTabId);
+    if (sess && sess.kind === 'vnc' && sess.sendKey && sess.canControl && !sess.viewOnly) {
+      for (const ks of heldModifiers) sess.sendKey(false, ks);
+    }
+    heldModifiers.clear();
   });
 
   // ---- Общие обработчики ----

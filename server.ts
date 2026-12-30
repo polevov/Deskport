@@ -50,6 +50,7 @@ import {
   getAuditEventsPage,
   getWorkspaceData,
   mergeDevices,
+  reconcileConnectionStatuses,
   removeDevicesFromGroup,
   runServerPocDiagnostics,
   updateAccessGroup,
@@ -1597,6 +1598,12 @@ app.post('/api/client/heartbeat', async (req: Request, res: Response) => {
       macAddresses: cleanStr(req.body?.macAddresses, 256) || undefined,
       updateStatus: cleanStr(req.body?.updateStatus, 32) || undefined,
       updateError: cleanStr(req.body?.updateError, 400) || undefined,
+      activeSessions:
+        typeof req.body?.activeSessions === 'number' &&
+        Number.isInteger(req.body.activeSessions) &&
+        req.body.activeSessions >= 0
+          ? req.body.activeSessions
+          : null,
     });
 
     const updateOffer = result.autoUpdateEligible
@@ -1834,6 +1841,15 @@ async function startServer() {
   await ensureAuditAppendOnlyTrigger().catch((err) => {
     console.error('Startup append-only audit trigger check failed:', err);
   });
+
+  await reconcileConnectionStatuses(undefined, true).catch((err) => {
+    console.error('Startup connection status reconciliation failed:', err);
+  });
+
+  const reconcileTimer = setInterval(() => {
+    void reconcileConnectionStatuses(undefined, true);
+  }, 30_000);
+  reconcileTimer.unref();
 
   const httpServer = http.createServer(app);
   attachVncWsProxy(httpServer);

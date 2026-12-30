@@ -65,8 +65,13 @@ const (
 	mouseeventfVirtualDesk = 0x4000
 	mouseeventfAbsolute    = 0x8000
 
-	keyeventfKeyUp   = 0x0002
-	keyeventfUnicode = 0x0004
+	keyeventfExtendedKey = 0x0001
+	keyeventfKeyUp       = 0x0002
+	keyeventfUnicode     = 0x0004
+	mapvkVkToVsc         = 0
+
+	modLeftMask  uint8 = 1
+	modRightMask uint8 = 2
 
 	// Протокол локального IPC между службой (Session 0) и помощником рабочего стола (Session 1+)
 	helperCmdInit       byte = 1
@@ -181,6 +186,7 @@ var (
 	procGetIconInfo        = modUser32.NewProc("GetIconInfo")
 	procDrawIconEx          = modUser32.NewProc("DrawIconEx")
 	procSendInput           = modUser32.NewProc("SendInput")
+	procMapVirtualKeyW      = modUser32.NewProc("MapVirtualKeyW")
 	procEnumDisplayMonitors = modUser32.NewProc("EnumDisplayMonitors")
 	procGetMonitorInfoW     = modUser32.NewProc("GetMonitorInfoW")
 	procLockWorkStation     = modUser32.NewProc("LockWorkStation")
@@ -340,9 +346,9 @@ type gdiDesktop struct {
 	virtW       int
 	virtH       int
 	prevMask    byte
-	ctrlDown    bool
-	altDown     bool
-	winDown     bool
+	ctrlMask    uint8
+	altMask     uint8
+	winMask     uint8
 
 	memDC   uintptr
 	hBitmap uintptr
@@ -772,14 +778,36 @@ func (d *gdiDesktop) PointerEvent(x, y int, mask byte) {
 	sendWinInput(&in)
 }
 
+func isExtendedVK(vk uint16) bool {
+	switch vk {
+	case 0x21, 0x22, 0x23, 0x24, // PageUp, PageDown, End, Home
+		0x25, 0x26, 0x27, 0x28, // Left, Up, Right, Down
+		0x2C, 0x2D, 0x2E, // PrintScreen, Insert, Delete
+		0x5B, 0x5C, 0x5D, // LWin, RWin, Apps/Menu
+		0x6F,       // Numpad Divide
+		0x90,       // NumLock
+		0xA3, 0xA5: // RControl, RAlt
+		return true
+	}
+	return false
+}
+
 func sendVK(vk uint16, down bool) {
 	var in winInput
 	in.Type = inputKeyboard
 	ki := (*winKeybdInput)(unsafe.Pointer(&in.Mi))
 	ki.WVk = vk
-	if !down {
-		ki.DwFlags = keyeventfKeyUp
+	if sc, _, _ := procMapVirtualKeyW.Call(uintptr(vk), uintptr(mapvkVkToVsc)); sc != 0 {
+		ki.WScan = uint16(sc)
 	}
+	var flags uint32
+	if isExtendedVK(vk) {
+		flags |= keyeventfExtendedKey
+	}
+	if !down {
+		flags |= keyeventfKeyUp
+	}
+	ki.DwFlags = flags
 	sendWinInput(&in)
 }
 
@@ -795,17 +823,158 @@ func sendUnicode(r rune, down bool) {
 	sendWinInput(&in)
 }
 
+func shortcutRuneToVK(r rune) (uint16, bool) {
+	if r >= 'a' && r <= 'z' {
+		return uint16(r - 'a' + 'A'), true
+	}
+	if r >= 'A' && r <= 'Z' {
+		return uint16(r), true
+	}
+	if r >= '0' && r <= '9' {
+		return uint16(r), true
+	}
+	switch r {
+	case 'ё', 'Ё':
+		return 0xC0, true // `
+	case 'й', 'Й':
+		return 'Q', true
+	case 'ц', 'Ц':
+		return 'W', true
+	case 'у', 'У':
+		return 'E', true
+	case 'к', 'К':
+		return 'R', true
+	case 'е', 'Е':
+		return 'T', true
+	case 'н', 'Н':
+		return 'Y', true
+	case 'г', 'Г':
+		return 'U', true
+	case 'ш', 'Ш':
+		return 'I', true
+	case 'щ', 'Щ':
+		return 'O', true
+	case 'з', 'З':
+		return 'P', true
+	case 'х', 'Х':
+		return 0xDB, true // [
+	case 'ъ', 'Ъ':
+		return 0xDD, true // ]
+	case 'ф', 'Ф':
+		return 'A', true
+	case 'ы', 'Ы':
+		return 'S', true
+	case 'в', 'В':
+		return 'D', true
+	case 'а', 'А':
+		return 'F', true
+	case 'п', 'П':
+		return 'G', true
+	case 'р', 'Р':
+		return 'H', true
+	case 'о', 'О':
+		return 'J', true
+	case 'л', 'Л':
+		return 'K', true
+	case 'д', 'Д':
+		return 'L', true
+	case 'ж', 'Ж':
+		return 0xBA, true // ;
+	case 'э', 'Э':
+		return 0xDE, true // '
+	case 'я', 'Я':
+		return 'Z', true
+	case 'ч', 'Ч':
+		return 'X', true
+	case 'с', 'С':
+		return 'C', true
+	case 'м', 'М':
+		return 'V', true
+	case 'и', 'И':
+		return 'B', true
+	case 'т', 'Т':
+		return 'N', true
+	case 'ь', 'Ь':
+		return 'M', true
+	case 'б', 'Б':
+		return 0xBC, true // ,
+	case 'ю', 'Ю':
+		return 0xBE, true // .
+	case '-', '_':
+		return 0xBD, true
+	case '=', '+':
+		return 0xBB, true
+	case '[', '{':
+		return 0xDB, true
+	case ']', '}':
+		return 0xDD, true
+	case ';', ':':
+		return 0xBA, true
+	case '\'', '"':
+		return 0xDE, true
+	case '`', '~':
+		return 0xC0, true
+	case ',', '<':
+		return 0xBC, true
+	case '.', '>':
+		return 0xBE, true
+	case '/', '?':
+		return 0xBF, true
+	case '\\', '|':
+		return 0xDC, true
+	}
+	return 0, false
+}
+
+func (d *gdiDesktop) releaseModifiersLocked() {
+	if d.ctrlMask&modLeftMask != 0 {
+		sendVK(0xA2, false)
+	}
+	if d.ctrlMask&modRightMask != 0 {
+		sendVK(0xA3, false)
+	}
+	if d.altMask&modLeftMask != 0 {
+		sendVK(0xA4, false)
+	}
+	if d.altMask&modRightMask != 0 {
+		sendVK(0xA5, false)
+	}
+	if d.winMask&modLeftMask != 0 {
+		sendVK(0x5B, false)
+	}
+	if d.winMask&modRightMask != 0 {
+		sendVK(0x5C, false)
+	}
+	d.ctrlMask = 0
+	d.altMask = 0
+	d.winMask = 0
+}
+
+func setModBit(mask *uint8, bit uint8, down bool) {
+	if down {
+		*mask |= bit
+	} else {
+		*mask &^= bit
+	}
+}
+
 func (d *gdiDesktop) KeyEvent(down bool, keysym uint32) {
 	d.mu.Lock()
 	switch keysym {
-	case 0xFFE3, 0xFFE4:
-		d.ctrlDown = down
-	case 0xFFE9, 0xFFEA:
-		d.altDown = down
-	case 0xFFEB, 0xFFEC:
-		d.winDown = down
+	case 0xFFE3:
+		setModBit(&d.ctrlMask, modLeftMask, down)
+	case 0xFFE4:
+		setModBit(&d.ctrlMask, modRightMask, down)
+	case 0xFFE9:
+		setModBit(&d.altMask, modLeftMask, down)
+	case 0xFFEA:
+		setModBit(&d.altMask, modRightMask, down)
+	case 0xFFEB:
+		setModBit(&d.winMask, modLeftMask, down)
+	case 0xFFEC:
+		setModBit(&d.winMask, modRightMask, down)
 	}
-	shortcut := d.ctrlDown || d.altDown || d.winDown
+	shortcut := d.ctrlMask != 0 || d.altMask != 0 || d.winMask != 0
 	d.mu.Unlock()
 
 	if vk, ok := keysymToVK(keysym); ok {
@@ -817,17 +986,23 @@ func (d *gdiDesktop) KeyEvent(down bool, keysym uint32) {
 		return
 	}
 	if shortcut {
-		if keysym >= 'a' && keysym <= 'z' {
-			sendVK(uint16(keysym-'a'+'A'), down)
-			return
+		if keysym >= 0x20 && keysym <= 0x7E {
+			if vk, ok := shortcutRuneToVK(rune(keysym)); ok {
+				sendVK(vk, down)
+				return
+			}
 		}
-		if keysym >= 'A' && keysym <= 'Z' {
-			sendVK(uint16(keysym), down)
-			return
+		if keysym >= 0x01000000 && keysym <= 0x0110FFFF {
+			if vk, ok := shortcutRuneToVK(rune(keysym - 0x01000000)); ok {
+				sendVK(vk, down)
+				return
+			}
 		}
-		if keysym >= '0' && keysym <= '9' {
-			sendVK(uint16(keysym), down)
-			return
+		if r, ok := cyrillicKeysymToRune(keysym); ok {
+			if vk, ok := shortcutRuneToVK(r); ok {
+				sendVK(vk, down)
+				return
+			}
 		}
 	}
 	if keysym >= 0x20 && keysym <= 0x7E {
@@ -871,6 +1046,7 @@ func (d *gdiDesktop) RebootSystem() error {
 func (d *gdiDesktop) Close() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	d.releaseModifiersLocked()
 	_, _, _ = procBlockInput.Call(0)
 	d.releaseSurface()
 }

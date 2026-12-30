@@ -212,7 +212,7 @@ export function UserPeersSection({
   });
 
   const onlineCount = useMemo(
-    () => filteredPeers.filter((p) => p.status === 'online').length,
+    () => filteredPeers.filter((p) => p.status === 'online' || p.status === 'busy').length,
     [filteredPeers]
   );
 

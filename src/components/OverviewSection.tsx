@@ -124,7 +124,7 @@ export function OverviewSection({ data, onNavigate }: OverviewSectionProps) {
               {data.devices.length}
             </span>
             <span className="text-xs text-slate-500 tabular-nums">
-              {onlineDevices} в сети · {busyDevices} заняты
+              {onlineDevices + busyDevices} в сети · {busyDevices} заняты
             </span>
           </div>
           <button
@@ -251,7 +251,7 @@ export function OverviewSection({ data, onNavigate }: OverviewSectionProps) {
                     (d) => getDeviceGroupIds(d).includes(dg.id)
                   );
                   const online = groupDevices.filter(
-                    (d) => d.status === 'online'
+                    (d) => d.status === 'online' || d.status === 'busy'
                   ).length;
                   return (
                     <tr

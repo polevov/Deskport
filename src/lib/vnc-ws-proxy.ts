@@ -2,7 +2,7 @@ import http from 'http';
 import net from 'net';
 import tls from 'tls';
 import { WebSocketServer, WebSocket } from 'ws';
-import { and, eq, gt } from 'drizzle-orm';
+import { and, eq, gt, inArray } from 'drizzle-orm';
 import { db } from '../db/index.ts';
 import { auditEvents, devices, remoteSessions } from '../db/schema.ts';
 import { hashSessionToken, timingSafeStringEqual } from './crypto.ts';
@@ -637,15 +637,27 @@ export function attachVncWsProxy(server: http.Server) {
           .where(eq(remoteSessions.id, sessionRecord.id));
 
         if (sessionRecord.deviceDbId) {
-          await db
-            .update(devices)
-            .set({ status: 'online' })
+          const remainingActive = await db
+            .select({ id: remoteSessions.id })
+            .from(remoteSessions)
             .where(
               and(
-                eq(devices.id, sessionRecord.deviceDbId),
-                eq(devices.status, 'busy')
+                eq(remoteSessions.deviceDbId, sessionRecord.deviceDbId),
+                inArray(remoteSessions.status, ['active', 'awaiting_approval', 'proxy_connecting'])
               )
-            );
+            )
+            .limit(1);
+          if (remainingActive.length === 0) {
+            await db
+              .update(devices)
+              .set({ status: 'online' })
+              .where(
+                and(
+                  eq(devices.id, sessionRecord.deviceDbId),
+                  eq(devices.status, 'busy')
+                )
+              );
+          }
         }
 
         await db.insert(auditEvents).values({

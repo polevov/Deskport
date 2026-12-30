@@ -1,6 +1,6 @@
 import crypto from 'crypto';
 import { Request, Response, Router } from 'express';
-import { and, asc, desc, eq, gt, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, or, sql } from 'drizzle-orm';
 import { db } from '../db/index.ts';
 import {
   accessGroups,
@@ -22,7 +22,10 @@ import {
   evaluateEffectiveAccess,
   isAllDevicesGroup,
 } from '../lib/policy-engine.ts';
-import { ensureAllDevicesGroup } from '../db/repository.ts';
+import {
+  ensureAllDevicesGroup,
+  reconcileConnectionStatuses,
+} from '../db/repository.ts';
 import {
   getWebSessionStats,
   requestWebSessionMonitors,
@@ -144,7 +147,10 @@ export function createVncBrokerRouter(): Router {
   router.get('/peers', requireAuth, async (req: AuthRequest, res: Response) => {
     try {
       const s = req.session!;
-      await ensureAllDevicesGroup(s.ownerUid);
+      await Promise.all([
+        ensureAllDevicesGroup(s.ownerUid),
+        reconcileConnectionStatuses(s.ownerUid),
+      ]);
 
       const normalizedUser = s.username.trim().toLowerCase();
       const [
@@ -1055,15 +1061,27 @@ export function createVncBrokerRouter(): Router {
             .set({ status: 'busy', lastSessionAt: now })
             .where(eq(devices.id, existing.deviceDbId));
         } else if (isTerminal && existing.deviceDbId) {
-          await db
-            .update(devices)
-            .set({ status: 'online' })
+          const remainingActive = await db
+            .select({ id: remoteSessions.id })
+            .from(remoteSessions)
             .where(
               and(
-                eq(devices.id, existing.deviceDbId),
-                eq(devices.status, 'busy')
+                eq(remoteSessions.deviceDbId, existing.deviceDbId),
+                inArray(remoteSessions.status, ['active', 'awaiting_approval', 'proxy_connecting'])
               )
-            );
+            )
+            .limit(1);
+          if (remainingActive.length === 0) {
+            await db
+              .update(devices)
+              .set({ status: 'online' })
+              .where(
+                and(
+                  eq(devices.id, existing.deviceDbId),
+                  eq(devices.status, 'busy')
+                )
+              );
+          }
         }
 
         if (status === 'denied' || status === 'closed') {

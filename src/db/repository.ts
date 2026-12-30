@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, lt, sql } from 'drizzle-orm';
 import { db } from './index.ts';
 import {
   accessGroups,
@@ -1321,6 +1321,7 @@ export async function getWorkspaceData(ownerUid: string) {
       ensurePocGatesSeeded(ownerUid),
       ensureAllDevicesGroup(ownerUid),
       ensureConsoleAdminInUsers(ownerUid),
+      reconcileConnectionStatuses(ownerUid),
     ]);
     const consoleAdmin = await getConsoleAdminAccount(ownerUid);
     const consoleAdminUsername = consoleAdmin
@@ -2255,13 +2256,23 @@ export async function updateDevice(
       await assertUserOwnership(ownerUid, input.assignedUserId);
     }
 
+    const [existingBefore] = await db
+      .select({ status: devices.status })
+      .from(devices)
+      .where(and(eq(devices.id, id), eq(devices.ownerUid, ownerUid)))
+      .limit(1);
+    if (!existingBefore) return null;
+
     const {
       unattendedPassword,
       clearUnattendedPassword,
       deviceGroupIds: _ignoredGroupIds,
       ...rest
     } = input;
-    const updateSet: Record<string, unknown> = { ...rest, lastSeenAt: new Date() };
+    const updateSet: Record<string, unknown> = { ...rest };
+    if (input.status === 'online' && existingBefore.status !== 'online') {
+      updateSet.lastSeenAt = new Date();
+    }
     if (validGroupIds !== undefined) {
       updateSet.deviceGroupId = validGroupIds[0] ?? null;
     }
@@ -2341,6 +2352,122 @@ const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const MAC_PATTERN = /^([0-9A-F]{2}:){5}[0-9A-F]{2}$/;
 const STALE_REBIND_THRESHOLD_MS = 3 * 60 * 1000;
+
+export const DEVICE_OFFLINE_THRESHOLD_MS = (() => {
+  const raw = Number(process.env.DESKPORT_OFFLINE_THRESHOLD_MS);
+  if (Number.isFinite(raw) && raw >= 30_000) return Math.floor(raw);
+  return 3 * 60 * 1000; // 3 минуты (3x стандартного интервала heartbeat 60 с)
+})();
+
+const ACTIVE_SESSION_STATUSES = ['active', 'awaiting_approval', 'proxy_connecting'] as const;
+const PENDING_SESSION_STATUSES = ['ticket_issued', 'proxy_connecting', 'awaiting_approval'] as const;
+
+let lastReconcileAtMs = 0;
+
+/**
+ * Актуализирует статусы устройств (online/busy/offline) и завершает зависшие/истёкшие сеансы.
+ */
+export async function reconcileConnectionStatuses(ownerUid?: string, force = false) {
+  const nowMs = Date.now();
+  if (!force && ownerUid === undefined && nowMs - lastReconcileAtMs < 15_000) {
+    return;
+  }
+  lastReconcileAtMs = nowMs;
+
+  const now = new Date(nowMs);
+  const offlineCutoff = new Date(nowMs - DEVICE_OFFLINE_THRESHOLD_MS);
+
+  try {
+    // 1. Помечаем просроченные неподтверждённые/неподключённые сеансы как expired
+    await db
+      .update(remoteSessions)
+      .set({
+        status: 'expired',
+        endedAt: now,
+        endReason: 'Время ожидания подключения истекло.',
+      })
+      .where(
+        and(
+          ...(ownerUid ? [eq(remoteSessions.ownerUid, ownerUid)] : []),
+          inArray(remoteSessions.status, [...PENDING_SESSION_STATUSES]),
+          lt(remoteSessions.expiresAt, now)
+        )
+      );
+
+    // 2. Переводим в offline устройства, от которых давно не было heartbeat
+    const staleDevices = await db
+      .update(devices)
+      .set({ status: 'offline' })
+      .where(
+        and(
+          ...(ownerUid ? [eq(devices.ownerUid, ownerUid)] : []),
+          inArray(devices.status, ['online', 'busy']),
+          lt(devices.lastSeenAt, offlineCutoff)
+        )
+      )
+      .returning({ id: devices.id });
+
+    // 3. Закрываем зависшие active-сессии на устройствах, ушедших в offline
+    if (staleDevices.length > 0) {
+      const staleIds = staleDevices.map((d) => d.id);
+      await db
+        .update(remoteSessions)
+        .set({
+          status: 'closed',
+          endedAt: now,
+          endReason: 'Связь с агентом потеряна.',
+        })
+        .where(
+          and(
+            inArray(remoteSessions.deviceDbId, staleIds),
+            eq(remoteSessions.status, 'active')
+          )
+        );
+    }
+
+    // 4. Синхронизируем статус busy для онлайн-устройств на основании реально активных сеансов
+    const busyDevices = await db
+      .select({ id: devices.id })
+      .from(devices)
+      .where(
+        and(
+          ...(ownerUid ? [eq(devices.ownerUid, ownerUid)] : []),
+          eq(devices.status, 'busy')
+        )
+      );
+
+    if (busyDevices.length > 0) {
+      const busyIds = busyDevices.map((d) => d.id);
+      const activeRows = await db
+        .select({ deviceDbId: remoteSessions.deviceDbId })
+        .from(remoteSessions)
+        .where(
+          and(
+            inArray(remoteSessions.deviceDbId, busyIds),
+            inArray(remoteSessions.status, [...ACTIVE_SESSION_STATUSES])
+          )
+        );
+      const stillBusySet = new Set<number>();
+      for (const r of activeRows) {
+        if (r.deviceDbId !== null) stillBusySet.add(r.deviceDbId);
+      }
+      const freeIds = busyIds.filter((id) => !stillBusySet.has(id));
+      if (freeIds.length > 0) {
+        await db
+          .update(devices)
+          .set({ status: 'online' })
+          .where(
+            and(
+              inArray(devices.id, freeIds),
+              eq(devices.status, 'busy')
+            )
+          );
+      }
+    }
+  } catch (err) {
+    console.error('reconcileConnectionStatuses error:', err);
+  }
+}
 
 function normalizeHardwareUuid(raw?: string): string {
   const cleaned = (raw || '').trim().toLowerCase();
@@ -2650,6 +2777,7 @@ export async function upsertDeviceFromAgent(input: {
   macAddresses?: string;
   updateStatus?: string;
   updateError?: string;
+  activeSessions?: number | null;
 }) {
   try {
     const accounts = await db.select().from(consoleAccounts).limit(1);
@@ -2736,6 +2864,50 @@ export async function upsertDeviceFromAgent(input: {
           })
           .onConflictDoNothing();
       }
+      // Определяем реальный статус устройства (не сбрасываем busy в online во время активной сессии)
+      const now = new Date();
+      const hasAgentActiveCount =
+        typeof input.activeSessions === 'number' &&
+        Number.isFinite(input.activeSessions) &&
+        input.activeSessions >= 0;
+      if (hasAgentActiveCount && input.activeSessions === 0) {
+        // Агент явно сообщил об отсутствии активных VNC-подключений — закрываем осиротевшие desktop-сессии
+        const desktopGraceCutoff = new Date(now.getTime() - 15_000);
+        await db
+          .update(remoteSessions)
+          .set({
+            status: 'closed',
+            endedAt: now,
+            endReason: 'Сеанс завершён (по данным хост-агента активных подключений нет).',
+          })
+          .where(
+            and(
+              eq(remoteSessions.deviceDbId, existing[0].id),
+              eq(remoteSessions.transport, 'desktop'),
+              eq(remoteSessions.status, 'active'),
+              lt(remoteSessions.startedAt, desktopGraceCutoff)
+            )
+          );
+      }
+      let nextStatus: 'online' | 'busy' = 'online';
+      if (hasAgentActiveCount && input.activeSessions! > 0) {
+        nextStatus = 'busy';
+      } else {
+        const activeSessionRows = await db
+          .select({ id: remoteSessions.id })
+          .from(remoteSessions)
+          .where(
+            and(
+              eq(remoteSessions.deviceDbId, existing[0].id),
+              inArray(remoteSessions.status, [...ACTIVE_SESSION_STATUSES])
+            )
+          )
+          .limit(1);
+        if (activeSessionRows.length > 0) {
+          nextStatus = 'busy';
+        }
+      }
+
       const [updated] = await db
         .update(devices)
         .set({
@@ -2743,8 +2915,8 @@ export async function upsertDeviceFromAgent(input: {
           os: input.os,
           ipAddress: input.ipAddress,
           clientVersion: input.clientVersion,
-          status: 'online',
-          lastSeenAt: new Date(),
+          status: nextStatus,
+          lastSeenAt: now,
           ...(validPort !== null ? { vncPortOverride: validPort } : {}),
           ...(cleanFp ? { agentCertFingerprint: cleanFp } : {}),
           ...(cleanHardwareUuid ? { hardwareUuid: cleanHardwareUuid } : {}),

@@ -997,7 +997,9 @@ export function DeviceGroupsSection({
               const dgDevices = isAllGroup
                 ? devices
                 : devices.filter((d) => getDeviceGroupIds(d).includes(dg.id));
-              const online = dgDevices.filter((d) => d.status === 'online').length;
+              const online = dgDevices.filter(
+                (d) => d.status === 'online' || d.status === 'busy'
+              ).length;
               return (
                 <div
                   key={dg.id}
